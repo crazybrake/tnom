@@ -4,7 +4,7 @@ use im_cli::{
     CommonArgs, Exit, VERSION,
 };
 use im_core::paths::{client_profile, ensure_parent, Env, ProfileError};
-use im_core::{brand, vault::harden_process};
+use im_core::{brand, client::Bridges, vault::harden_process};
 use im_tui::app::{self, RunOptions};
 use im_tui::setup::SetupPresets;
 use std::ffi::OsString;
@@ -33,6 +33,14 @@ struct Cli {
     /// Report terminal capabilities and exit
     #[arg(long)]
     check_terminal: bool,
+    /// Reach onion servers through the built-in Snowflake bridge; the
+    /// profile keeps this choice
+    #[arg(long, conflicts_with = "bridges")]
+    snowflake: bool,
+    /// Reach onion servers through the bridges of FILE: one obfs4 or
+    /// webtunnel line each, # starts a comment; the profile keeps them
+    #[arg(long, value_name = "FILE")]
+    bridges: Option<std::path::PathBuf>,
     #[command(flatten)]
     common: CommonArgs,
 }
@@ -66,6 +74,23 @@ fn run() -> Exit {
     if print_meta(&cli.common, command(&env)) {
         return Exit::Ok;
     }
+    let bridges = if cli.snowflake {
+        Some(Bridges::Snowflake)
+    } else if let Some(file) = &cli.bridges {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            eprintln!("The bridges file could not be read");
+            return Exit::Usage;
+        };
+        match im_app::commands::read_bridges(&text) {
+            Ok(bridges) => Some(bridges),
+            Err(problem) => {
+                eprintln!("{}", problem.description());
+                return Exit::Usage;
+            }
+        }
+    } else {
+        None
+    };
     let profile = match client_profile(cli.profile.as_deref(), &env) {
         Ok(profile) => profile,
         Err(ProfileError::MissingHome) => {
@@ -135,7 +160,7 @@ fn run() -> Exit {
     );
     let presets = if cli.debug { presets() } else { Default::default() };
     let options =
-        RunOptions { debug: cli.debug, color, password, presets };
+        RunOptions { debug: cli.debug, color, password, presets, bridges };
     match app::run(profile, options) {
         Ok(()) => Exit::Ok,
         Err(_) => {

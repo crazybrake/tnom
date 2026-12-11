@@ -20,6 +20,7 @@ mod shell_keys;
 mod sidebar;
 mod theme;
 mod toast;
+mod tor;
 mod verify;
 pub mod windows;
 pub use about::{title as about_title, version_text};
@@ -632,6 +633,8 @@ fn action_name(action: &Action) -> String {
             format!("SetName {}", name.as_deref().unwrap_or(""))
         }
         Action::SetCodeWarning(on) => format!("SetCodeWarning {on}"),
+        Action::SetBridges(bridges) => format!("SetBridges {bridges:?}"),
+        Action::AddBridge(line) => format!("AddBridge {line}"),
         Action::LoadAppearance => "LoadAppearance".into(),
         Action::SetAppearance(..) => "SetAppearance".into(),
         Action::Send(text) | Action::PreviewSend(text) => {

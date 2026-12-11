@@ -69,6 +69,21 @@ if [ ! -f "$icns" ] || [ "$icon_png" -nt "$icns" ]; then
     in_work make_icon 2>/dev/null || echo "sign-gui: no app icon file" >&2
 fi
 
+# The Tor bridge programs live next to tnom-gui inside the bundle; build
+# them with scripts/build-pt.sh.
+arch=$(uname -m)
+[ "$arch" = arm64 ] && arch=aarch64
+programs="$root/target/pt/$arch-apple-darwin"
+for pt in lyrebird snowflake-client; do
+    if [ -f "$programs/$pt" ]; then
+        rm -f "$app/Contents/MacOS/$pt"
+        /bin/cp -c "$programs/$pt" "$app/Contents/MacOS/$pt" 2>/dev/null ||
+            /bin/cp "$programs/$pt" "$app/Contents/MacOS/$pt"
+    else
+        echo "sign-gui: no $pt; Tor bridges need scripts/build-pt.sh" >&2
+    fi
+done
+
 if [ "${TNOM_NO_SIGN:-}" = 1 ]; then
     exec "$inner" "$@"
 fi
@@ -122,6 +137,13 @@ if ! valid; then
 fi
 
 if valid; then
+    # the programs inside are signed first, then the bundle
+    for pt in lyrebird snowflake-client; do
+        if [ -f "$app/Contents/MacOS/$pt" ]; then
+            codesign --force --sign "$name" "$app/Contents/MacOS/$pt" \
+                2>/dev/null || echo "sign-gui: $pt is not signed" >&2
+        fi
+    done
     codesign --force --sign "$name" "$app" \
         2>/dev/null || echo "sign-gui: the signature failed" >&2
 else

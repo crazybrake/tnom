@@ -1,11 +1,12 @@
 use anyhow::{anyhow, Result};
 use clap::{Command, CommandFactory, Parser};
 use im_cli::{
-    init_logs, parse_args, print_meta, read_password_fd, CommonArgs, Exit,
-    LogGuard, VERSION,
+    init_logs_from, parse_args, print_meta, read_password_fd, CommonArgs,
+    Exit, LogGuard, VERSION,
 };
 use im_core::brand;
 use im_core::client::ConnectionInfo;
+use im_core::mailbox::is_onion;
 use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
 use im_core::profile_lock::ProfileBusy;
 use im_core::server_code::ServerCode;
@@ -466,6 +467,68 @@ fn code_endpoint(
     Ok(endpoint.to_owned())
 }
 
+/// The host of an endpoint `HOST:PORT`, with no `tls://`.
+fn endpoint_host(endpoint: &str) -> &str {
+    let endpoint = endpoint.strip_prefix("tls://").unwrap_or(endpoint);
+    endpoint.rsplit_once(':').map_or(endpoint, |(host, _)| host)
+}
+
+/// A v3 onion name: 56 characters of base32 that end in `d` (version
+/// 3), then `.onion`.
+fn is_v3_onion(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    host.strip_suffix(".onion").is_some_and(|name| {
+        name.len() == 56
+            && name.ends_with('d')
+            && name.bytes().all(|b| {
+                b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b)
+            })
+    })
+}
+
+/// An endpoint of a code is `HOST:PORT` with a port of 1 to 65535: a
+/// client cannot reach an endpoint with no port.
+fn has_port(endpoint: &str) -> bool {
+    let endpoint = endpoint.strip_prefix("tls://").unwrap_or(endpoint);
+    endpoint.rsplit_once(':').is_some_and(|(host, port)| {
+        !host.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port > 0)
+    })
+}
+
+/// Each endpoint has a port, and an onion server does not give away its
+/// host: each of its endpoints is a v3 onion address.
+fn check_onion(
+    public: Option<&str>,
+    objects: Option<&str>,
+) -> Result<(), &'static str> {
+    for endpoint in [public, objects].into_iter().flatten() {
+        if !has_port(endpoint) {
+            return Err("An endpoint must be HOST:PORT, for example \
+                        NAME.onion:443");
+        }
+    }
+    for endpoint in [public, objects].into_iter().flatten() {
+        let host = endpoint_host(endpoint);
+        if is_onion(host) && !is_v3_onion(host) {
+            return Err("The onion address must be a v3 address");
+        }
+    }
+    let onion =
+        public.is_some_and(|endpoint| is_onion(endpoint_host(endpoint)));
+    if onion
+        && objects
+            .is_some_and(|endpoint| !is_onion(endpoint_host(endpoint)))
+    {
+        return Err(
+            "With an onion public endpoint, the objects endpoint \
+                    must be an onion address",
+        );
+    }
+    Ok(())
+}
+
 /// Width of the empty border around a QR code, in modules.
 const QR_QUIET: usize = 4;
 
@@ -704,6 +767,10 @@ fn serve(
             Ok(endpoint) => endpoint,
             Err(text) => return Ok(fail(Exit::Usage, text)),
         };
+    tracing::info!("the codes name the server {endpoint}");
+    if let Some(objects) = &cli.store.objects_endpoint {
+        tracing::info!("the objects endpoint is {objects}");
+    }
     let (enrollment, shown) = enrollment_plan(&mut vault, cli)?;
     let created =
         cli.setup && !cli.rotate_enrollment && enrollment.is_some();
@@ -742,6 +809,7 @@ fn serve(
     }
     println!("Pin: {}", pin.encode());
     println!("Listening: {}", listener.local_addr()?);
+    tracing::info!("listening on {}", listener.local_addr()?);
     io::stdout().flush()?;
     run_async(listener, config, service, cli.net.settings(), logs, data)?;
     Ok(Exit::Ok)
@@ -832,6 +900,12 @@ fn run() -> Exit {
     if let Err(text) = cli.store.settings() {
         return fail(Exit::Usage, text);
     }
+    if let Err(text) = check_onion(
+        cli.public_endpoint.as_deref(),
+        cli.store.objects_endpoint.as_deref(),
+    ) {
+        return fail(Exit::Usage, text);
+    }
     let profile = match server_profile(cli.profile.as_deref(), &env) {
         Ok(profile) => profile,
         Err(ProfileError::MissingHome) => {
@@ -847,7 +921,21 @@ fn run() -> Exit {
     if cli.stats {
         return show_stats(&profile);
     }
-    let logs = match init_logs(&cli.common, brand::SERVER_LOG_ENV, true) {
+    // a running server shows what it does with no -v: the info lines;
+    // -v adds each connection and request. a one-time command stays quiet
+    let one_time = cli.check
+        || cli.print_pin
+        || cli.show_enrollment
+        || cli.voucher.is_some()
+        || cli.rotate_token_keys
+        || cli.stats;
+    let base = u8::from(!one_time);
+    let logs = match init_logs_from(
+        &cli.common,
+        brand::SERVER_LOG_ENV,
+        true,
+        base,
+    ) {
         Ok(logs) => logs,
         Err(exit) => return fail(exit, "The log file could not open"),
     };
@@ -897,6 +985,7 @@ fn run() -> Exit {
     if newer_database(&mut vault) {
         return fail(Exit::Config, &NewerDatabase.to_string());
     }
+    tracing::info!("profile opened: {}", profile.display());
     let creates = cli.setup || cli.rotate_enrollment;
     let mut tls = match tls_record(&mut vault, creates) {
         Ok(record) => record,

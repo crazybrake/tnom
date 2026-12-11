@@ -18,9 +18,12 @@ fixes from the load tests are merged to `master`. the iOS branches
 `feat/ios-swipe-mask` and `feat/ios-message-menu` are merged too
 (`33e1a33`); iOS stays out of 0.1.
 
-next: the live checks of the owner, then the release steps; the order is in
-[release 0.1](../release.md), "blockers". an async client core is out of
-0.1. see [the next stages](#the-next-stages).
+Tor (onion servers and bridges) is merged to `master` (2026-12-11).
+
+next: the GUI defects of [BUGS.md](../../BUGS.md), the change of the server
+code from `ims1:` to `tnom:`, then the live checks of the owner, then the
+release steps; the order is in [release 0.1](../release.md), "blockers". an
+async client core is out of 0.1. see [the next stages](#the-next-stages).
 
 ## how a stage goes
 
@@ -87,6 +90,7 @@ state is in the table below.
 | device removal security residuals | [design](specs/2026-12-05-removal-security-design.md) | [plan](plans/2026-12-05-removal-security.md) | merged |
 | load tests | [design](specs/2026-12-05-load-tests-design.md) | [plan](plans/2026-12-05-load-tests.md) | merged; run 1 passed, report in `docs/load.md` |
 | fixes from the load tests: group limit, reconnect, setup | [design](specs/2026-12-10-load-fixes-design.md) | [plan](plans/2026-12-10-load-fixes.md) | merged to `master` on 2026-12-10 |
+| Tor: onion servers and bridges | [design](specs/2026-12-10-tor-design.md) | [plan](plans/2026-12-10-tor.md) | done on `feat/tor`: tasks 1-8, final review and its fix, the owner's live check (onion server on Linux, macOS GUI, 2026-12-11); merged to `master` |
 | iOS client | [design](specs/2026-11-14-ios-client-design.md) | [plan](plans/2026-11-14-ios-client.md) | merged to `master` with `feat/ios-client` (`6ed5549`); live checks in progress |
 | iOS keyboard dismissal | existing iOS design | [plan](plans/2026-11-21-ios-keyboard-dismissal.md) | implemented and live checked; merged to `master` (`862d447`) |
 | iOS password input | existing iOS design | [plan](plans/2026-11-21-ios-password-input.md) | implemented and live checked; merged to `master` (`862d447`) |
@@ -107,8 +111,8 @@ state is in the table below.
 
 ## the next stages
 
-the order: the fixes from the load tests, live checks, the release
-([release 0.1](../release.md)). the iOS client comes later.
+the order: Tor, live checks, the release ([release 0.1](../release.md)).
+the iOS client comes later.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last

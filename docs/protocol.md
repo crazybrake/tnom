@@ -144,6 +144,13 @@ box IDs and all tokens are random 32-byte values.
   the request. a client asks it only when `hello` names `transfer-v1`. the
   reply of `hello` has no field for this, because a client of before
   refuses an unknown field there.
+- an endpoint can be an onion address, `NAME.onion:PORT` (a Tor v3 onion
+  service; `tls://` is allowed in front). the wire and the codes do not
+  change: the address decides the path. a client opens a connection to an
+  onion host only through Tor, and to any other host only directly; TLS and
+  the pin are the same on both paths. `tnomd` refuses an onion
+  `--public-endpoint` that is not a v3 name, and an onion public endpoint
+  with a direct `--objects-endpoint`.
 - the limits of a transfer log are flags of `tnomd`: `--transfer-log-bytes`
   (default `2GiB`), `--transfer-rate` (default `64MiB` in each minute), and
   `--total-bytes` for all records (default `8GiB`), and

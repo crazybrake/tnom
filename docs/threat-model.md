@@ -174,6 +174,10 @@ authenticity in that case.
 - control: SQLCipher with no plaintext fallback, encrypted key wrappers,
   memory-only temporary stores, secret-free errors, protected file modes,
   encrypted backups, and disabled application plaintext exports.
+- control: the log of `tnomd` names a connection by a number of the process
+  and a request by its kind and its outcome; it never writes the address of
+  a client, a token, or a log ID
+  (`the_console_shows_what_the_server_does`).
 - evidence: `wrong_password_does_not_open_profile`,
   `sqlcipher_required_before_schema_access`, and
   `profile_outputs_contain_no_plaintext_markers` while transactions and
@@ -208,7 +212,8 @@ authenticity in that case.
 
 - accepted exposure: the server sees one network address for the logs of
   one client and can guess that they have one reader. members of a chat
-  cannot see this. Tor will close it later. see ADR 0004.
+  cannot see this. a server with an onion address closes it (see n1). see
+  ADR 0004.
 
 - accepted exposure: `y` in the invitation panel gives the code to a system
   clipboard program from `PATH`, or to the terminal with OSC 52. the
@@ -760,6 +765,52 @@ registered people.
   any invitation. the right does not name the chat.
 - limit: an ask and its answers are records in the log of the chat; the
   gateway sees their size and time, not their kind.
+
+### n1: network addresses and Tor
+
+- attack: a censor blocks the address of a server, or finds its host and
+  takes it down; a server or a network observer learns the network address
+  of each client.
+- control: a server with an onion address (`NAME.onion:PORT`) is a Tor v3
+  onion service: the codes hold only the onion address, so neither the
+  clients nor a censor learn its host, and the server sees no client
+  address. `tnomd` has no Tor code; a standard `tor` publishes it, and in
+  `deploy/tor` `tnomd` has no route out of its internal network.
+- control: the address decides the path, with no setting. an onion host
+  goes only to the Tor of the client; the direct dialer and the resolver
+  refuse it before any lookup, so it never reaches DNS or a direct
+  connection. while Tor is not ready, the server shows "waiting for Tor"
+  and nothing falls back. the TLS pin of the server still proves the
+  server; Tor adds the hidden path.
+- control: `tnomd` refuses an onion public endpoint with a direct objects
+  endpoint: the objects endpoint would give away the host.
+- control: each server is its own Tor isolation group: two servers do not
+  share a circuit, so they cannot link a person by it.
+- control: with no bridge, a Tor that makes no progress for 20 s goes to
+  Snowflake by itself, so a person in a censored network needs no setting.
+  the cost: a short failure of the network moves a profile to Snowflake,
+  which is slower; `/tor off` moves it back.
+- control: bridges (Snowflake, obfs4, webtunnel) reach Tor where the
+  network blocks it. the choice of the person is a record of the encrypted
+  profile.
+- accepted exposure: the Tor state of a profile (`<profile>.tor/`: the
+  guards and the directory cache) is not encrypted. it shows that the
+  profile uses Tor and which guards it has. Arti caches the bridges in use
+  there, so a person with the disk reads each own bridge line (address and
+  `cert=`), also after `/tor off`; a private bridge is as safe as the disk.
+  see [backlog](backlog.md), "Tor state on disk".
+- accepted exposure: a bridge sees the network address of the client, and
+  the network sees a connection to the bridge (Snowflake: to the broker
+  through a front domain, then WebRTC to a volunteer).
+- accepted exposure: a server with a direct address sees the network
+  address of each client: Tor to a direct server is not in 0.1.
+- limit: timing and sizes still pass through Tor; a server and a global
+  observer can try to match them. the iOS app has no Tor in 0.1.
+- evidence: `the_direct_dial_refuses_an_onion_host_before_a_lookup`,
+  `an_onion_endpoint_with_no_dialer_is_not_ready`,
+  `an_onion_server_with_tor_not_ready_waits_for_tor`,
+  `an_onion_server_with_a_direct_objects_endpoint_is_refused`, and the live
+  tests of `crates/im-tor/tests/live.rs`.
 
 ## explicit limits and review points
 

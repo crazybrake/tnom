@@ -34,6 +34,9 @@ pub struct RunOptions {
     pub password: Option<Zeroizing<String>>,
     /// Service values for the setup steps, only in debug mode.
     pub presets: SetupPresets,
+    /// The Tor bridges of `--snowflake` or `--bridges`, set before the
+    /// profile opens.
+    pub bridges: Option<im_core::client::Bridges>,
 }
 
 /// Prints only the source location. A panic message can hold user data.
@@ -742,6 +745,9 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         presets: options.presets,
     };
     app.sync();
+    if let Some(bridges) = options.bridges {
+        app.perform(Action::SetBridges(bridges));
+    }
     if let Some(password) = &options.password {
         app.feed_password(password);
     }

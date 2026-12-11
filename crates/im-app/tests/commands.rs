@@ -162,7 +162,7 @@ fn contact_takes_a_name_and_a_note() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 33);
+    assert_eq!(REGISTRY.len(), 34);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
@@ -1031,4 +1031,68 @@ fn leave_here_is_the_delete_here_action() {
 fn an_im_word_is_no_code() {
     let input = format!("see im:{}", "a".repeat(70));
     assert_eq!(secret_kind(&input), None);
+}
+
+#[test]
+fn tor_commands_parse() {
+    use im_core::client::Bridges;
+    assert!(matches!(run("/tor"), Action::ShowTor));
+    assert!(matches!(run("/tor off"), Action::SetBridges(Bridges::Off)));
+    assert!(matches!(
+        run("/tor  snowflake "),
+        Action::SetBridges(Bridges::Snowflake)
+    ));
+    let line = "obfs4 192.0.2.1:443 ABC cert=x iat-mode=0";
+    assert!(matches!(
+        run(&format!("/tor bridge {line}")),
+        Action::AddBridge(added) if added == line
+    ));
+    assert!(usage("/tor bridge"));
+    assert!(usage("/tor bridge   "));
+    assert!(usage("/tor maybe"));
+    assert!(usage("/tor off now"));
+}
+
+#[test]
+fn tor_lines_show_the_state_and_the_bridges() {
+    use im_app::commands::tor_lines;
+    use im_core::client::Bridges;
+    use im_net::TorStatus;
+    assert_eq!(
+        tor_lines(&TorStatus::Connecting(40), &Bridges::Snowflake),
+        ["Tor: connecting 40%", "bridges: snowflake"]
+    );
+    assert_eq!(
+        tor_lines(&TorStatus::Off, &Bridges::Off),
+        [
+            "Tor: not in use (no onion server)",
+            "bridges: none (Snowflake if Tor is blocked)"
+        ]
+    );
+    let two = Bridges::Lines(vec!["obfs4 a".into(), "webtunnel b".into()]);
+    assert_eq!(
+        tor_lines(&TorStatus::Failed("no bridge".into()), &two),
+        ["Tor: failed: no bridge", "bridges: 2 own lines"]
+    );
+    assert_eq!(
+        tor_lines(&TorStatus::Ready, &Bridges::Off)[0],
+        "Tor: ready"
+    );
+}
+
+#[test]
+fn a_bridges_file_skips_comments() {
+    use im_app::commands::read_bridges;
+    use im_core::client::{BridgeProblem, Bridges};
+    let text = "# my bridges\n\nobfs4 192.0.2.1:443 ABC cert=x\n  \
+                webtunnel [2001:db8::1]:443 DEF url=https://e/x  \n";
+    assert_eq!(
+        read_bridges(text),
+        Ok(Bridges::Lines(vec![
+            "obfs4 192.0.2.1:443 ABC cert=x".into(),
+            "webtunnel [2001:db8::1]:443 DEF url=https://e/x".into(),
+        ]))
+    );
+    assert_eq!(read_bridges("# none\n\n"), Err(BridgeProblem::Empty));
+    assert_eq!(read_bridges("meek_lite x"), Err(BridgeProblem::Transport));
 }

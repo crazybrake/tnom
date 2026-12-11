@@ -13,6 +13,11 @@ im-wire = { path = "../im-wire" }
 tracing.workspace = true
 zeroize.workspace = true
 
+# Tor is not in the iOS app of release 0.1: it cannot run a bridge
+# program there.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+im-tor = { path = "../im-tor" }
+
 [dev-dependencies]
 base64.workspace = true
 im-server = { path = "../im-server" }

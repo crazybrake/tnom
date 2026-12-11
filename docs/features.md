@@ -1933,6 +1933,72 @@ change. the state is of 2026-11-21. the file of each module is in the
   `the_first_sync_keeps_the_data_of_both_devices`,
   `data_set_on_a_new_chat_of_the_other_device_arrives`.
 
+## Tor: onion servers and bridges
+
+- path by address: `crates/im-net/src/onion.rs` (`OnionDialer`,
+  `TorStatus`, `BOOTSTRAP_WAIT`, `tor_dirs`), `connect_cancellable` in
+  `tls.rs` (an onion host goes only to the dialer, with the isolation
+  `host:port`), `resolve` in `resolver.rs` and `dial` refuse an onion host;
+  `TorNotReady`, `is_onion`, `is_tor_wait` in `im-core/src/mailbox.rs`;
+  `Problem::WaitingForTor` from `Mailboxes::end_pass`. rule: no fallback;
+  an onion host never reaches DNS. tests: `im-net` unit tests of `tls.rs`
+  (`the_direct_dial_refuses_an_onion_host_before_a_lookup`,
+  `an_onion_endpoint_with_no_dialer_is_not_ready`).
+- bridges of a profile: `im-core/src/client/tor.rs` (`Bridges`,
+  `check_bridges`, record `tor/bridges`); at most 32 lines of 1024 bytes,
+  each `obfs4` or `webtunnel`. tests:
+  `cargo test -p im-core --lib client::tor`.
+- Arti: `crates/im-tor` (`ArtiDialer`, `arti`, `programs_dir` with
+  `TNOM_PT_DIR`, `bridges.rs`, `pipe.rs`, `snowflake.txt`); Manual
+  bootstrap in a task, a std channel with the deadline for each dial, a
+  missing bridge program fails at once with its name. tests:
+  `cargo test -p im-tor --lib`; live (ignored, network):
+  `cargo test -p im-tor --test live -- --ignored`, with
+  `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` for Snowflake.
+- worker: `im-app/src/tor.rs` (`Tor`, `TorFactory`), `Command::SetBridges`,
+  `Event::Tor`, `Event::Bridges` in `worker.rs`; `AppState.tor`,
+  `AppState.bridges`; no Tor on iOS. tests: `im-app` worker tests
+  (`an_onion_server_is_reached_through_the_dialer`,
+  `an_onion_server_with_tor_not_ready_waits_for_tor`,
+  `bridges_set_before_unlock_reach_the_first_connection`,
+  `new_bridges_restart_tor_and_the_watch_comes_back`,
+  `a_profile_with_no_onion_server_starts_no_tor`).
+- terminal: `/tor [off | snowflake | bridge LINE]` (`tor_action`,
+  `tor_lines` in `im-app/src/commands.rs`), `--snowflake` and
+  `--bridges FILE` in `im-tui/src/main.rs`, the Tor span of the status line
+  in `view/frame.rs`, "via Tor" and "waiting for Tor" in `gateway_line`.
+  tests: `im-app/tests/commands.rs` (`tor_commands_parse`),
+  `im-tui/tests/screen.rs` (`the_status_line_shows_tor_progress`),
+  `im-tui/tests/cli.rs` (`snowflake_and_bridges_flags_conflict`).
+- automatic Snowflake: `Tor::fallback` in `im-app/src/tor.rs`; a Tor with
+  no bridge and no progress for `FALLBACK_AFTER` (20 s) goes to Snowflake,
+  a dial that waits goes on through it, and the worker saves it in the
+  profile. tests: `a_stalled_direct_tor_falls_back_to_snowflake`,
+  `a_direct_tor_that_moves_or_is_ready_stays`.
+- macOS: `im-gui/src/views/tor.rs`, the Tor section in Devices; the
+  progress of Tor on the screen "Opening the profile";
+  `scripts/build-pt.sh` builds the bridge programs, `scripts/sign-gui.sh`
+  puts them into the app. tests:
+  `opening_a_profile_shows_the_progress_of_tor`,
+  `the_settings_set_tor_bridges`.
+- setup failures by cause: `connection_failure` in `im-app/src/worker.rs`
+  (`UnlockFailure::Endpoint`, `ServerKey`, `Tor`, `Refused`, `NoAnswer`;
+  fixed texts), `InvalidEndpoint` and `PIN_MISMATCH` in `im-net`; a voucher
+  with no `HOST:PORT` is refused at entry (`onboard::NO_ADDRESS`); a
+  request after a slow connect (Tor) gets its own time again
+  (`after_connect`). tests: `a_connection_failure_names_its_cause`,
+  `a_slow_connect_leaves_the_request_its_time`,
+  `a_voucher_with_no_port_is_refused_at_once`.
+- server log: `init_logs_from` in `im-cli` (a running `tnomd` shows info
+  with no `-v`), connection lines in `im-server/src/net.rs`. test:
+  `the_console_shows_what_the_server_does`.
+- server: each endpoint is `HOST:PORT` (`has_port`); test:
+  `a_public_endpoint_with_no_port_is_refused`.
+- server: `check_onion` in `im-server/src/main.rs`, `deploy/tor/`. tests:
+  `server_process.rs` (`an_onion_public_endpoint_is_accepted`,
+  `a_short_onion_name_is_refused`,
+  `an_onion_server_with_a_direct_objects_endpoint_is_refused`).
+
 ## open work
 
 - future iOS remote notifications use a separate relay with a different

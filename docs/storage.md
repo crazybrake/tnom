@@ -61,14 +61,21 @@ return to the chat list so the list reopens after unlock. an older
 the file. the setting `code_warning` (a warning before a code goes into a
 chat) is in the encrypted client state too, so the terminal and the GUI of
 one profile share it; a state of before the field loads with the default,
-`true`. the worker reads the encrypted `gui-appearance-v1` record before
-opening the chat screen. the record holds iOS app colors and each chat's
-optional overrides. automatic circle palette indices use the same record.
-earlier group assignments are kept, and missing chat assignments are filled
-when the iOS client loads its colors. these choices stay on this device. a
-pending group title change keeps its local preview in the encrypted pending
-commit. a client applies that title to the local view until the commit
-merges or loses a race.
+`true`. the Tor bridges of a profile (off, Snowflake, or own lines) are the
+record `tor/bridges` in the encrypted database; no record means off. the
+state of Arti (guards, directory cache) is in `<profile>.tor/state` and
+`<profile>.tor/cache`, next to the profile and not encrypted: it holds no
+key of the person and no address of a server, but it shows that the profile
+uses Tor, and Arti keeps there the descriptors and the identities of the
+bridges in use, so an own bridge line (address and `cert=`) is readable
+there too, also after `/tor off`. the worker reads the encrypted
+`gui-appearance-v1` record before opening the chat screen. the record holds
+iOS app colors and each chat's optional overrides. automatic circle palette
+indices use the same record. earlier group assignments are kept, and
+missing chat assignments are filled when the iOS client loads its colors.
+these choices stay on this device. a pending group title change keeps its
+local preview in the encrypted pending commit. a client applies that title
+to the local view until the commit merges or loses a race.
 
 the read marker of each chat is `read_seq` in the encrypted client state:
 the log `seq` of the last incoming text that the person read, and 0 when

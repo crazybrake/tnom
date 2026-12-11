@@ -4,6 +4,7 @@ pub use crate::search::{find, Hit};
 use crate::text::{clean_text, preview_line};
 use crate::view::{CodeConfirm, JoinConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
+use im_core::client::Bridges;
 use im_core::client::{
     preview_code, AccessProblem, AskView, ChatId, ChatView, CodePreview,
     Delivery, InviteOptions, JoinProblem, MessageId, MessageView, Problem,
@@ -11,6 +12,7 @@ use im_core::client::{
 };
 use im_core::client::{Appearance, AppearanceField};
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
+pub use im_net::TorStatus;
 use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -161,6 +163,10 @@ pub struct AppState {
     saved_appearance: Appearance,
     pending_appearance: VecDeque<AppearanceChange>,
     pub online: Option<bool>,
+    /// The state of Tor; off while no server needs it.
+    pub tor: TorStatus,
+    /// The Tor bridges of the profile, as the worker last told.
+    pub bridges: Bridges,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
     /// The self log notice showed while `self_log_closed` is on.
@@ -258,6 +264,8 @@ impl AppState {
             self_log_shown: false,
             removal_shown: None,
             online: None,
+            tor: TorStatus::Off,
+            bridges: Bridges::Off,
             path,
             notice: None,
             notice_chat: None,
@@ -1556,6 +1564,8 @@ impl AppState {
                 self.generation = generation;
             }
             Event::Stopped => self.phase = Phase::Stopped,
+            Event::Tor(status) => self.tor = status,
+            Event::Bridges(bridges) => self.bridges = bridges,
         }
     }
 
@@ -2349,6 +2359,21 @@ impl AppState {
             }
             Action::SetCodeWarning(on) => {
                 return vec![Command::SetCodeWarning(on)];
+            }
+            Action::ShowTor => {
+                let lines = commands::tor_lines(&self.tor, &self.bridges);
+                self.cur_mut().panel = Panel::Help(lines);
+            }
+            Action::SetBridges(bridges) => {
+                return vec![Command::SetBridges(bridges)];
+            }
+            Action::AddBridge(line) => {
+                let mut lines = match &self.bridges {
+                    Bridges::Lines(lines) => lines.clone(),
+                    _ => Vec::new(),
+                };
+                lines.push(line);
+                return vec![Command::SetBridges(Bridges::Lines(lines))];
             }
             Action::LoadAppearance => {
                 return vec![Command::LoadAppearance]

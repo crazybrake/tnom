@@ -201,12 +201,25 @@ pub async fn serve(
             tracing::warn!("connection limit reached");
             continue;
         };
-        shared.counters.accepted.fetch_add(1, Ordering::Relaxed);
+        // a number of this process names the connection in the log; the
+        // address of the client is never logged
+        let id =
+            shared.counters.accepted.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::debug!("connection {id} opened");
         let shared = shared.clone();
         let acceptor = acceptor.clone();
         tokio::spawn(async move {
             shared.counters.active.fetch_add(1, Ordering::AcqRel);
-            let _ = connection(socket, acceptor, &shared).await;
+            let end = connection(id, socket, acceptor, &shared).await;
+            match end {
+                Ok(reason) => {
+                    tracing::debug!("connection {id} closed: {reason}");
+                }
+                Err(error) => tracing::debug!(
+                    "connection {id} closed: {}",
+                    format_args!("{error:#}")
+                ),
+            }
             shared.counters.active.fetch_sub(1, Ordering::AcqRel);
             drop(slot);
         });
@@ -214,13 +227,23 @@ pub async fn serve(
 }
 
 async fn connection(
+    id: u64,
     socket: TcpStream,
     acceptor: TlsAcceptor,
     shared: &Shared,
-) -> Result<()> {
+) -> Result<&'static str> {
     socket.set_nodelay(true)?;
     let tls =
-        tokio::time::timeout(HANDSHAKE, acceptor.accept(socket)).await??;
+        match tokio::time::timeout(HANDSHAKE, acceptor.accept(socket))
+            .await
+        {
+            Err(_) => return Ok("no TLS handshake in time"),
+            Ok(Err(error)) => {
+                return Err(anyhow!("TLS handshake failed: {error}"));
+            }
+            Ok(Ok(tls)) => tls,
+        };
+    tracing::debug!("connection {id}: TLS ready");
     let (mut reader, mut writer) = tokio::io::split(tls);
     // the epoch at the start of the last answered watch
     let mut since = None;
@@ -229,22 +252,55 @@ async fn connection(
         let Ok(body) =
             tokio::time::timeout(idle, read_frame(&mut reader)).await
         else {
-            return Ok(());
+            return Ok("idle");
         };
-        let body = body?;
-        let response = match parse(&body)? {
-            Err(refused) => refused,
-            Ok(request) => match &request.operation {
-                Operation::Watch { .. } => {
-                    watch(shared, request, &mut since, &mut reader).await?
-                }
-                _ => run(shared, request).await?,
-            },
+        let body = match body {
+            Ok(body) => body,
+            Err(error) if is_closed(&error) => {
+                return Ok("closed by the client")
+            }
+            Err(error) => return Err(error),
         };
+        let (kind, response) = match parse(&body)? {
+            Err(refused) => ("request of another version", refused),
+            Ok(request) => {
+                let kind = request.operation.kind();
+                let response = match &request.operation {
+                    Operation::Watch { .. } => {
+                        watch(shared, request, &mut since, &mut reader)
+                            .await?
+                    }
+                    _ => run(shared, request).await?,
+                };
+                (kind, response)
+            }
+        };
+        match &response.outcome {
+            Outcome::Ok(_) => {
+                tracing::debug!("connection {id}: {kind} ok")
+            }
+            Outcome::Error(code) => {
+                tracing::debug!("connection {id}: {kind} {code:?}");
+            }
+        }
         // a client that does not read its replies closes as an idle one
         let written = write_frame(&mut writer, &response);
         tokio::time::timeout(idle, written).await??;
     }
+}
+
+/// The client closed the connection between two frames.
+fn is_closed(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::BrokenPipe
+            )
+        })
+    })
 }
 
 // The head first, so that a frame of another version gets its code.

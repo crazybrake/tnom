@@ -1331,3 +1331,55 @@ fn a_group_too_large_for_a_link_shows_its_line() {
         "{text}"
     );
 }
+
+#[test]
+fn the_status_line_shows_tor_progress() {
+    use im_net::TorStatus;
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.online = Some(true);
+    state.tor = TorStatus::Connecting(40);
+    let lines = screen(80, 12, &state, &mut ui);
+    let last = lines.last().unwrap();
+    assert!(last.contains("Tor: connecting 40%"), "{last}");
+    state.tor = TorStatus::Ready;
+    let lines = screen(80, 12, &state, &mut ui);
+    assert!(lines.last().unwrap().contains("Tor: ready"));
+    state.tor = TorStatus::Off;
+    let lines = screen(80, 12, &state, &mut ui);
+    assert!(!lines.last().unwrap().contains("Tor"));
+}
+
+#[test]
+fn status_names_the_path_of_each_server() {
+    use im_core::client::GatewayView;
+    let gateway = |id, name: &str, endpoint: &str, problem| GatewayView {
+        id,
+        name: name.into(),
+        endpoint: endpoint.into(),
+        registered: true,
+        chat_tokens: 0,
+        problem,
+        halted: None,
+        halted_chat: None,
+        invite_balance: None,
+        invite_delayed: false,
+        home: false,
+    };
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.snapshot.gateways = vec![
+        gateway(
+            1,
+            "hidden",
+            "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:443",
+            Some(Problem::WaitingForTor),
+        ),
+        gateway(2, "plain", "203.0.113.5:7443", None),
+    ];
+    state.dispatch(im_app::action::Action::Status);
+    let text = screen(120, 24, &state, &mut ui).join("\n");
+    let hidden = text.lines().find(|l| l.contains("hidden")).unwrap();
+    assert!(hidden.contains("via Tor"), "{hidden}");
+    assert!(hidden.contains("waiting for Tor"), "{hidden}");
+    let plain = text.lines().find(|l| l.contains("plain")).unwrap();
+    assert!(!plain.contains("Tor"), "{plain}");
+}

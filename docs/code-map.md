@@ -13,14 +13,16 @@ adds, removes, or moves a module. the state is of 2026-11-21.
 the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
 -> `im-net` -> `im-app` -> `im-tui`, `im-gui`. `im-server` uses `im-token`,
 `im-wire`, `im-core`, `im-net`, and `im-cli`. the two clients also use
-`im-cli`. `im-app` uses `im-server` only in its tests.
+`im-cli`. `im-tor` uses `im-core` and `im-net`; `im-app` uses it (not on
+iOS). `im-app` uses `im-server` only in its tests.
 
 | crate | role | executable |
 | --- | --- | --- |
 | `im-wire` | wire types, frames, code envelope, voucher, key list | none |
 | `im-token` | VOPRF access tokens (RFC 9497) | none |
 | `im-core` | profile vault, MLS, groups, client library | none |
-| `im-net` | TCP, pinned TLS, the remote mailbox | none |
+| `im-net` | TCP, pinned TLS, the remote mailbox, the onion path | none |
+| `im-tor` | Tor of the clients (Arti), bridges, the loopback pipe | none |
 | `im-server` | the log service, access, vouchers, statistics | `tnomd` |
 | `im-app` | state, commands, and worker that both clients share | none |
 | `im-cli` | options, logs, exit codes, password input | none |
@@ -119,6 +121,8 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   transfer log, the `IMW3` welcome, the upload and the read.
 - [`client/watch.rs`](../crates/im-core/src/client/watch.rs): what a client
   watches: `watch_plan`, `watch_mailbox`.
+- [`client/tor.rs`](../crates/im-core/src/client/tor.rs): the Tor bridges
+  of a profile (`Bridges`, record `tor/bridges`) and their check.
 - [`client/saved.rs`](../crates/im-core/src/client/saved.rs): saved
   messages, the local chat of notes to self, and its self events.
 - [`client/own_data.rs`](../crates/im-core/src/client/own_data.rs): the own
@@ -159,6 +163,21 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   connection.
 - [`mailbox.rs`](../crates/im-net/src/mailbox.rs): `RemoteMailbox`, the
   client side of the service.
+- [`onion.rs`](../crates/im-net/src/onion.rs): `OnionDialer`, `TorStatus`,
+  `BOOTSTRAP_WAIT`, the Tor folders of a profile.
+
+## im-tor
+
+- [`lib.rs`](../crates/im-tor/src/lib.rs): `ArtiDialer`, the Tor of a
+  client on its own runtime; the folder of the bridge programs.
+- [`bridges.rs`](../crates/im-tor/src/bridges.rs): the Arti configuration
+  of the bridges and their programs.
+- [`pipe.rs`](../crates/im-tor/src/pipe.rs): a Tor stream as a loopback
+  `TcpStream`.
+- [`snowflake.txt`](../crates/im-tor/snowflake.txt): the built-in Snowflake
+  bridge lines.
+- [`tests/live.rs`](../crates/im-tor/tests/live.rs): ignored tests on the
+  real Tor network.
 
 ## im-server
 
@@ -193,6 +212,8 @@ the dependencies go in one direction: `im-token` -> `im-wire` -> `im-core`
   worker, ordered commands.
 - [`worker.rs`](../crates/im-app/src/worker.rs): the worker thread that
   calls the client library.
+- [`tor.rs`](../crates/im-app/src/tor.rs): the Tor of the worker: made on
+  the first onion connection, stopped at a new bridge choice and at lock.
 - [`watcher.rs`](../crates/im-app/src/watcher.rs): the watchers of a
   profile: a thread for each server with `watch-v1` that waits on `watch`
   and wakes the worker.
@@ -310,7 +331,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [`views/new_chat.rs`](../crates/im-gui/src/views/new_chat.rs): the "+
   New" menu, the contact code and its QR code.
 - [`views/devices.rs`](../crates/im-gui/src/views/devices.rs): the Devices
-  window and the code warning switch.
+  window, the code warning switch, and the Tor section.
+- [`views/tor.rs`](../crates/im-gui/src/views/tor.rs): the Tor section: its
+  state and the bridges, in Devices.
 - [`views/chat_menu.rs`](../crates/im-gui/src/views/chat_menu.rs),
   [`toast.rs`](../crates/im-gui/src/views/toast.rs),
   [`about.rs`](../crates/im-gui/src/views/about.rs),
@@ -324,6 +347,10 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   crates, with a real server and real clients.
 - [`scripts/prove_first_chat.py`](../scripts/prove_first_chat.py): the
   terminal proof in PTYs.
+- [`scripts/build-pt.sh`](../scripts/build-pt.sh): builds the bridge
+  programs `lyrebird` and `snowflake-client` at pinned versions.
+- [`deploy/tor/`](../deploy/tor/compose.yaml): `tnomd` as a Tor onion
+  service in Docker.
 - [`tests/linux/Dockerfile`](../tests/linux/Dockerfile): the Linux build
   check.
 - [`tools/gui-stand/`](../tools/gui-stand/README.md): the GUI check with

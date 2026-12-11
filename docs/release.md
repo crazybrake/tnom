@@ -41,6 +41,11 @@ the owner decided on 2026-11-21:
   for that feature. clients of two or three versions in one chat are
   normal: a record of a newer kind shows in an older client as a line that
   asks for an update, and the chat goes on.
+- Tor (2026-12-10): `tnom` and `tnom-gui` reach a server with a `.onion`
+  address through Tor built into the client (Arti), with optional bridges
+  (Snowflake, obfs4, webtunnel). the address decides the path: an onion
+  address only through Tor, any other address only directly. the server
+  runs behind a standard `tor` program. an async client core stays out.
 - backup: 0.1 has no backup of a profile. the documents and the first start
   tell the users: a profile lives only on its devices; a lost device with
   no second own device is a lost profile.
@@ -85,6 +90,7 @@ values: yes, part (a part of the scenario is covered), no.
 | 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | release data | yes (`samples.rs`, `schema.rs`, vault tests) | no | the sample of 0.1.0 at the release |
 | 13 | a new user learns that a profile has no backup, at the first start and in the documents | release data | yes (`the_first_start_says_there_is_no_backup` in `im-gui` and `im-tui`; README.md) | no | the owner's look at the first start |
 | 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`) | no | the frames of 0.1.0 at the release |
+| 15 | a friend in a network that blocks Tor reaches the onion server of the owner with Snowflake or own bridges (terminal, macOS); the server host stays hidden | Tor | yes (onion path: `im-net`, `im-app` worker, `server_process.rs`; live onion and Snowflake: `crates/im-tor/tests/live.rs`, ignored) | part: onion `tnomd` on Linux behind `tor`, macOS GUI, direct Tor, setup by voucher and a chat (2026-12-11, `c8927a3`) | Snowflake in a network that blocks Tor; the terminal client |
 
 ## release steps
 
@@ -150,9 +156,11 @@ and 3c are merged. the order of the work up to the release:
 4. the fixes that the load tests ask for: merged on 2026-12-10 (a group
    limit of 300 with the tree out of the welcome, the check before an add,
    reconnect pauses of at most 5 s, `tnomd --setup` with no terminal).
-5. the live checks of the owner, scenario by scenario (a list of steps for
+5. Tor: onion servers and bridges in `tnom` and `tnom-gui`
+   ([design](superpowers/specs/2026-12-10-tor-design.md)).
+6. the live checks of the owner, scenario by scenario (a list of steps for
    each).
-6. the release steps below.
+7. the release steps below.
 
 ## links and references
 

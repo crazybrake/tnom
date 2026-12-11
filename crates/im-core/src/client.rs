@@ -18,6 +18,7 @@ mod saved;
 mod state;
 mod sync;
 mod tokens;
+mod tor;
 mod transfer;
 mod tree_object;
 mod watch;
@@ -32,6 +33,10 @@ pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::HistoryView;
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
+pub use tor::{
+    bridges as vault_bridges, check_bridges,
+    set_bridges as set_vault_bridges, BridgeProblem, Bridges,
+};
 pub use transfer::{TransferState, TransferView};
 pub use watch::{WatchPlan, WatchTarget, WATCH_FEATURE};
 
@@ -153,6 +158,8 @@ pub enum Problem {
     /// A commit took the primary from the chat by mistake; no device
     /// adds it again.
     LostPrimary,
+    /// The server has an onion address and Tor is not ready.
+    WaitingForTor,
 }
 
 /// The line of a chat that a commit took this device from.
@@ -201,6 +208,7 @@ impl Problem {
             }
             Self::Lost => LOST_TEXT,
             Self::LostPrimary => LOST_PRIMARY_TEXT,
+            Self::WaitingForTor => "Waiting for Tor",
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }
@@ -491,6 +499,13 @@ pub struct GatewayView {
     /// The home gateway: the one that holds the self group, or would
     /// hold it. New contacts and invitations are made on it.
     pub home: bool,
+}
+
+impl GatewayView {
+    /// The server has an onion address: it is reached only through Tor.
+    pub fn via_tor(&self) -> bool {
+        crate::mailbox::is_onion_endpoint(&self.endpoint)
+    }
 }
 
 /// An own device that the primary brought back into a chat.

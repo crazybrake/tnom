@@ -60,7 +60,29 @@ impl Connector for TlsConnector {
     }
 }
 
+/// An endpoint that is not `HOST:PORT`: a code that no client can
+/// reach.
+#[derive(Debug)]
+pub struct InvalidEndpoint;
+
+impl std::fmt::Display for InvalidEndpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid endpoint")
+    }
+}
+
+impl std::error::Error for InvalidEndpoint {}
+
+/// The endpoint is `HOST:PORT` with a port of 1 to 65535.
+pub fn valid_endpoint(endpoint: &str) -> bool {
+    parts(endpoint).is_ok()
+}
+
 pub(crate) fn endpoint_parts(endpoint: &str) -> Result<(&str, u16)> {
+    parts(endpoint).map_err(|_| anyhow::Error::new(InvalidEndpoint))
+}
+
+fn parts(endpoint: &str) -> Result<(&str, u16)> {
     ensure!(endpoint.len() <= 1024, "invalid endpoint");
     let endpoint = endpoint.strip_prefix("tls://").unwrap_or(endpoint);
     ensure!(

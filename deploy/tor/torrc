@@ -1,0 +1,7 @@
+# The tor of deploy/tor/compose.yaml: an onion service only, no proxy.
+SocksPort 0
+DataDirectory /var/lib/tor/data
+HiddenServiceDir /var/lib/tor/tnomd
+# tor takes an IP address here, not a name: the address of tnomd on
+# the internal network
+HiddenServicePort 443 172.30.0.10:7443

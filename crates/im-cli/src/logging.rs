@@ -141,9 +141,23 @@ pub fn init_logs(
     filter_env: &str,
     stderr_allowed: bool,
 ) -> Result<LogGuard, Exit> {
+    init_logs_from(common, filter_env, stderr_allowed, 0)
+}
+
+/// As `init_logs`, with `base` steps of `-v` given by default: a server
+/// shows its info lines with no `-v`.
+pub fn init_logs_from(
+    common: &CommonArgs,
+    filter_env: &str,
+    stderr_allowed: bool,
+    base: u8,
+) -> Result<LogGuard, Exit> {
     let environment = std::env::var(filter_env).ok();
-    let directives =
-        level_filter(common.verbose, common.quiet, environment.as_deref());
+    let directives = level_filter(
+        common.verbose.saturating_add(base),
+        common.quiet,
+        environment.as_deref(),
+    );
     let filter =
         EnvFilter::try_new(directives).map_err(|_| Exit::Usage)?;
     if let Some(path) = &common.log_file {

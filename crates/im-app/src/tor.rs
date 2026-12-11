@@ -1,0 +1,282 @@
+//! The Tor of the worker: made at the first dial to an onion server,
+//! with the folders and the bridges of the open profile.
+use anyhow::Result;
+use im_core::{client::Bridges, mailbox::TorNotReady};
+use im_net::{OnionDialer, TorDirs, TorStatus};
+use std::{
+    net::TcpStream,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+/// A Tor with no bridge that makes no progress for this long goes to
+/// Snowflake: the network most likely blocks Tor.
+pub(crate) const FALLBACK_AFTER: Duration = Duration::from_secs(20);
+
+/// Makes a Tor for the folders and the bridges of a profile.
+pub(crate) type TorFactory = Arc<
+    dyn Fn(TorDirs, Bridges) -> Result<Arc<dyn OnionDialer>> + Send + Sync,
+>;
+
+pub(crate) struct Tor {
+    factory: TorFactory,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The Tor folders of the open profile; none while no profile is
+    /// open.
+    dirs: Option<TorDirs>,
+    bridges: Bridges,
+    /// Bridges that the person chose and the profile does not hold yet.
+    unsaved: Option<Bridges>,
+    dialer: Option<Arc<dyn OnionDialer>>,
+    /// Why the last Tor could not be made.
+    failure: Option<String>,
+    /// The best progress of the Tor with no bridge, and since when.
+    progress: Option<(u8, Instant)>,
+}
+
+impl State {
+    fn stop(&mut self) {
+        if let Some(dialer) = self.dialer.take() {
+            dialer.stop();
+        }
+        self.failure = None;
+        self.progress = None;
+    }
+}
+
+impl Tor {
+    pub(crate) fn new(factory: TorFactory) -> Arc<Self> {
+        Arc::new(Self { factory, state: Mutex::default() })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// The person chose bridges: a running Tor stops, and the next dial
+    /// makes one with these bridges.
+    pub(crate) fn choose(&self, bridges: Bridges) {
+        let mut state = self.state();
+        state.stop();
+        state.bridges = bridges.clone();
+        state.unsaved = Some(bridges);
+    }
+
+    /// A profile opened: its folders, and the bridges that it holds,
+    /// unless the person chose others before.
+    pub(crate) fn open(&self, dirs: TorDirs, stored: Bridges) {
+        let mut state = self.state();
+        state.stop();
+        state.dirs = Some(dirs);
+        if state.unsaved.is_none() {
+            state.bridges = stored;
+        }
+    }
+
+    /// The bridges that the profile must keep now.
+    pub(crate) fn take_unsaved(&self) -> Option<Bridges> {
+        self.state().unsaved.take()
+    }
+
+    /// The profile closed: Tor stops and forgets it.
+    pub(crate) fn close(&self) {
+        let mut state = self.state();
+        state.stop();
+        *state = State::default();
+    }
+
+    /// A Tor with no bridge that made no progress for `FALLBACK_AFTER`
+    /// goes to Snowflake, and the profile keeps it. The new bridges are
+    /// returned for the screens.
+    pub(crate) fn fallback(&self, now: Instant) -> Option<Bridges> {
+        let mut state = self.state();
+        let progress = match (&state.dialer, &state.bridges) {
+            (Some(dialer), Bridges::Off) => dialer.status(),
+            _ => return None,
+        };
+        let best = match progress {
+            TorStatus::Ready | TorStatus::Off => {
+                state.progress = None;
+                return None;
+            }
+            TorStatus::Connecting(p) => Some(p),
+            TorStatus::Failed(_) => None,
+        };
+        match (state.progress, best) {
+            (None, p) => state.progress = Some((p.unwrap_or(0), now)),
+            (Some((old, _)), Some(p)) if p > old => {
+                state.progress = Some((p, now));
+            }
+            (Some((_, since)), _)
+                if now.saturating_duration_since(since)
+                    >= FALLBACK_AFTER =>
+            {
+                state.stop();
+                state.bridges = Bridges::Snowflake;
+                state.unsaved = Some(Bridges::Snowflake);
+                return Some(Bridges::Snowflake);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// The Tor of the dial is still the current one.
+    fn current(&self, dialer: &Arc<dyn OnionDialer>) -> bool {
+        self.state()
+            .dialer
+            .as_ref()
+            .is_some_and(|now| Arc::ptr_eq(now, dialer))
+    }
+
+    fn dialer(&self) -> Result<Arc<dyn OnionDialer>> {
+        let mut state = self.state();
+        if let Some(dialer) = &state.dialer {
+            return Ok(dialer.clone());
+        }
+        let dirs = state
+            .dirs
+            .clone()
+            .ok_or_else(|| anyhow::Error::new(TorNotReady))?;
+        match (self.factory)(dirs, state.bridges.clone()) {
+            Ok(dialer) => {
+                state.dialer = Some(dialer.clone());
+                Ok(dialer)
+            }
+            Err(error) => {
+                let reason = format!("{error:#}");
+                state.failure = Some(reason.clone());
+                Err(anyhow::Error::new(TorNotReady).context(reason))
+            }
+        }
+    }
+}
+
+impl OnionDialer for Tor {
+    fn dial(
+        &self,
+        host: &str,
+        port: u16,
+        deadline: Instant,
+        isolation: &str,
+    ) -> Result<TcpStream> {
+        // the lock is not held for the dial: it may take a minute
+        loop {
+            let dialer = self.dialer()?;
+            let result = dialer.dial(host, port, deadline, isolation);
+            // a fallback to Snowflake stopped this Tor: the dial goes on
+            // through the new one in the time left
+            match result {
+                Err(error)
+                    if error.is::<TorNotReady>()
+                        && !self.current(&dialer)
+                        && Instant::now() < deadline => {}
+                result => return result,
+            }
+        }
+    }
+
+    fn status(&self) -> TorStatus {
+        let state = self.state();
+        match (&state.dialer, &state.failure) {
+            (Some(dialer), _) => dialer.status(),
+            (None, Some(reason)) => TorStatus::Failed(reason.clone()),
+            (None, None) => TorStatus::Off,
+        }
+    }
+
+    fn stop(&self) {
+        self.state().stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::time::Duration;
+
+    /// A Tor of the tests: its progress is set by the test, and a dial
+    /// fails as not ready.
+    struct Stalled(Arc<AtomicU8>);
+
+    impl OnionDialer for Stalled {
+        fn dial(
+            &self,
+            _: &str,
+            _: u16,
+            _: Instant,
+            _: &str,
+        ) -> Result<TcpStream> {
+            Err(anyhow::Error::new(TorNotReady))
+        }
+
+        fn status(&self) -> TorStatus {
+            match self.0.load(Ordering::SeqCst) {
+                100 => TorStatus::Ready,
+                p => TorStatus::Connecting(p),
+            }
+        }
+    }
+
+    fn tor(made: &Arc<Mutex<Vec<Bridges>>>) -> (Arc<Tor>, Arc<AtomicU8>) {
+        let progress = Arc::new(AtomicU8::new(5));
+        let shared = progress.clone();
+        let made = made.clone();
+        let tor = Tor::new(Arc::new(move |_, bridges| {
+            made.lock().unwrap().push(bridges);
+            Ok(Arc::new(Stalled(shared.clone())) as Arc<dyn OnionDialer>)
+        }));
+        let dirs = TorDirs { state: "s".into(), cache: "c".into() };
+        tor.open(dirs, Bridges::Off);
+        (tor, progress)
+    }
+
+    fn dial(tor: &Tor) {
+        let soon = Instant::now() + Duration::from_millis(10);
+        let _ = tor.dial("x.onion", 443, soon, "x");
+    }
+
+    #[test]
+    fn a_stalled_direct_tor_falls_back_to_snowflake() {
+        let made = Arc::default();
+        let (tor, _) = tor(&made);
+        assert_eq!(tor.fallback(Instant::now()), None, "no Tor yet");
+        dial(&tor);
+        let start = Instant::now();
+        assert_eq!(tor.fallback(start), None);
+        assert_eq!(tor.fallback(start + FALLBACK_AFTER / 2), None);
+        assert_eq!(
+            tor.fallback(start + FALLBACK_AFTER),
+            Some(Bridges::Snowflake)
+        );
+        assert_eq!(tor.take_unsaved(), Some(Bridges::Snowflake));
+        dial(&tor);
+        assert_eq!(
+            *made.lock().unwrap(),
+            [Bridges::Off, Bridges::Snowflake]
+        );
+        let later = start + FALLBACK_AFTER * 3;
+        assert_eq!(tor.fallback(later), None, "only from no bridge");
+    }
+
+    #[test]
+    fn a_direct_tor_that_moves_or_is_ready_stays() {
+        let made = Arc::default();
+        let (tor, progress) = tor(&made);
+        dial(&tor);
+        let start = Instant::now();
+        assert_eq!(tor.fallback(start), None);
+        progress.store(40, Ordering::SeqCst);
+        let moved = start + FALLBACK_AFTER - Duration::from_secs(1);
+        assert_eq!(tor.fallback(moved), None);
+        assert_eq!(tor.fallback(moved + FALLBACK_AFTER / 2), None);
+        progress.store(100, Ordering::SeqCst);
+        assert_eq!(tor.fallback(moved + FALLBACK_AFTER * 2), None);
+        assert_eq!(*made.lock().unwrap(), [Bridges::Off]);
+    }
+}

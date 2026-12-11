@@ -1,7 +1,9 @@
+use crate::tor::{Tor, TorFactory};
 use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
 use im_core::client::{Appearance, AppearanceField, WatchPlan};
 use im_core::{
+    client::{check_bridges, vault_bridges, Bridges},
     client::{
         ChatId, ChatServerDown, Client, ConnectionInfo, Connector,
         DeviceProblem, GatewayId, GroupProblem, InviteOptions,
@@ -12,11 +14,14 @@ use im_core::{
     profile_lock::ProfileBusy,
     vault::{Vault, WrongPassword},
 };
-use im_net::{Cancellation, RemoteMailbox};
+use im_net::{Cancellation, OnionDialer, RemoteMailbox, TorStatus};
 use im_wire::{Operation, Reply, Token};
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -91,33 +96,34 @@ impl Start {
         self,
         vault: Vault,
         cancellation: &Cancellation,
+        tor: &Arc<Tor>,
     ) -> Result<(Client, Option<&'static str>)> {
         let opened = |client| Ok((client, None));
         match self {
             Self::Server(setup) => Client::initialize(
                 vault,
-                connector(cancellation),
+                connector(cancellation, tor),
                 setup.connection,
                 setup.enrollment,
             )
             .and_then(opened),
             Self::Link(link) => Client::initialize_from_link(
                 vault,
-                connector(cancellation),
+                connector(cancellation, tor),
                 &link.code,
                 &link.name,
             )
             .map(|(client, _)| (client, None)),
             Self::Voucher(voucher) => Client::initialize_with_voucher(
                 vault,
-                connector(cancellation),
+                connector(cancellation, tor),
                 &voucher.code,
             )
             .and_then(opened),
             Self::Code(chat) => {
                 let (client, joined) = Client::start_from_code(
                     vault,
-                    connector(cancellation),
+                    connector(cancellation, tor),
                     &chat.code,
                 )?;
                 let notice = match joined {
@@ -196,6 +202,9 @@ pub enum Command {
     ConfirmLink(bool),
     AskHistory,
     OpenSaved,
+    /// The Tor bridges of the profile. Before a profile opens they are
+    /// kept for it and its first connection.
+    SetBridges(Bridges),
 }
 
 pub enum Event {
@@ -244,6 +253,10 @@ pub enum Event {
     Problem(&'static str),
     /// A leave could not reach the server of this chat; the chat stays.
     ServerDown(ChatId),
+    /// The state of Tor changed.
+    Tor(TorStatus),
+    /// The Tor bridges of the profile, after an unlock or a change.
+    Bridges(Bridges),
     Stopped,
 }
 
@@ -259,6 +272,16 @@ pub enum UnlockFailure {
     Code(&'static str),
     Storage,
     Connection,
+    /// The code names no `HOST:PORT`.
+    Endpoint,
+    /// The key of the server is not the pin of the code.
+    ServerKey,
+    /// Tor did not reach the onion server.
+    Tor,
+    /// Nothing listens at the address.
+    Refused,
+    /// No answer before the deadline.
+    NoAnswer,
     Service,
     Device(DeviceProblem),
     /// A newer version made the profile; it stays as it is.
@@ -275,6 +298,21 @@ impl UnlockFailure {
             Self::Connection => {
                 "Could not connect securely to the server; \
                  check network access and try again"
+            }
+            Self::Endpoint => crate::onboard::NO_ADDRESS,
+            Self::ServerKey => {
+                "The server key does not match the code; ask for a new \
+                 code"
+            }
+            Self::Tor => {
+                "Tor could not reach the server; check the network and \
+                 try again"
+            }
+            Self::Refused => {
+                "The server refused the connection; it may be down"
+            }
+            Self::NoAnswer => {
+                "The server did not answer in time; try again"
             }
             Self::Service => {
                 "The server refused the setup request; try again later"
@@ -314,13 +352,40 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
         UnlockFailure::Device(*problem)
     } else if error.is::<ServiceError>() {
         UnlockFailure::Service
-    } else if error.is::<TransportFailure>() {
-        UnlockFailure::Connection
+    } else if let Some(failure) = error.downcast_ref::<TransportFailure>()
+    {
+        connection_failure(&failure.0)
     } else {
         error
             .downcast_ref::<UnlockFailure>()
             .copied()
             .unwrap_or(UnlockFailure::Other)
+    }
+}
+
+/// The cause of a failed connection, in fixed words: no address, key,
+/// or text of a library goes out.
+fn connection_failure(error: &anyhow::Error) -> UnlockFailure {
+    use std::io::ErrorKind;
+    if error.is::<im_net::InvalidEndpoint>() {
+        return UnlockFailure::Endpoint;
+    }
+    if error.is::<im_core::mailbox::TorNotReady>() {
+        return UnlockFailure::Tor;
+    }
+    if format!("{error:#}").contains(im_net::PIN_MISMATCH) {
+        return UnlockFailure::ServerKey;
+    }
+    let kind = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .map(std::io::Error::kind);
+    match kind {
+        Some(ErrorKind::ConnectionRefused) => UnlockFailure::Refused,
+        Some(ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+            UnlockFailure::NoAnswer
+        }
+        _ => UnlockFailure::Connection,
     }
 }
 
@@ -339,17 +404,29 @@ impl std::error::Error for TransportFailure {
     }
 }
 
+/// A connect may take longer than the request: through Tor it waits up
+/// to `BOOTSTRAP_WAIT`. The request then gets its own time again.
+fn after_connect(deadline: Instant, budget: Duration) -> Instant {
+    deadline.max(Instant::now() + budget)
+}
+
 type Dial = Box<
     dyn FnMut(&ConnectionInfo, Instant) -> Result<Box<dyn Mailbox>> + Send,
 >;
 
-/// The connector of the client: one `LazyMailbox` for each gateway.
-fn connector(cancellation: &Cancellation) -> Box<dyn Connector> {
+/// The connector of the client: one `LazyMailbox` for each gateway. An
+/// onion server goes through `tor`.
+fn connector(
+    cancellation: &Cancellation,
+    tor: &Arc<Tor>,
+) -> Box<dyn Connector> {
     let cancellation = cancellation.clone();
+    let tor = tor.clone();
     Box::new(move |connection: &ConnectionInfo| {
         Ok(Box::new(LazyMailbox::new(
             connection.clone(),
             cancellation.clone(),
+            tor.clone(),
         )) as Box<dyn Mailbox>)
     })
 }
@@ -371,6 +448,7 @@ impl LazyMailbox {
     fn new(
         connection: ConnectionInfo,
         cancellation: Cancellation,
+        tor: Arc<Tor>,
     ) -> Self {
         let signal = cancellation.clone();
         Self {
@@ -381,6 +459,7 @@ impl LazyMailbox {
                     connection.pin.clone(),
                     deadline,
                     signal.clone(),
+                    Some(tor.clone() as Arc<dyn OnionDialer>),
                 )?;
                 Ok(Box::new(remote) as Box<dyn Mailbox>)
             }),
@@ -409,9 +488,13 @@ impl LazyMailbox {
         if self.cancellation.is_cancelled() {
             return Err(anyhow!("network operation cancelled"));
         }
+        let mut deadline = deadline;
         if self.remote.is_none() {
+            let budget =
+                deadline.saturating_duration_since(Instant::now());
             self.remote =
                 Some((self.connect)(&self.connection, deadline)?);
+            deadline = after_connect(deadline, budget);
         }
         let remote = self
             .remote
@@ -431,9 +514,15 @@ impl LazyMailbox {
         operations: Vec<Operation>,
         deadline: Instant,
     ) -> Vec<Result<Reply>> {
+        let mut deadline = deadline;
         if self.remote.is_none() {
+            let budget =
+                deadline.saturating_duration_since(Instant::now());
             match (self.connect)(&self.connection, deadline) {
-                Ok(remote) => self.remote = Some(remote),
+                Ok(remote) => {
+                    self.remote = Some(remote);
+                    deadline = after_connect(deadline, budget);
+                }
                 Err(error) => {
                     let text = format!("{error:#}");
                     return operations
@@ -530,11 +619,58 @@ pub fn spawn() -> Result<(SyncSender<Command>, Receiver<Event>)> {
 pub(crate) fn spawn_cancellable(
     cancellation: Cancellation,
 ) -> Result<(SyncSender<Command>, Receiver<Event>)> {
+    spawn_with(cancellation, arti())
+}
+
+/// The Tor of the clients: Arti built in.
+#[cfg(not(target_os = "ios"))]
+fn arti() -> TorFactory {
+    Arc::new(im_tor::arti)
+}
+
+/// The iOS app of this release has no Tor: an onion server shows why.
+#[cfg(target_os = "ios")]
+fn arti() -> TorFactory {
+    Arc::new(|_, _| Err(anyhow!("Tor is not in this version of the app")))
+}
+
+/// How often the worker looks at the state of Tor.
+const TOR_STATUS_EVERY: Duration = Duration::from_millis(250);
+
+pub(crate) fn spawn_with(
+    cancellation: Cancellation,
+    factory: TorFactory,
+) -> Result<(SyncSender<Command>, Receiver<Event>)> {
     let (commands, incoming) = mpsc::sync_channel(4);
     let (events, output) = mpsc::sync_channel(8);
+    let tor = Tor::new(factory);
+    // The state of Tor shows while a pass waits for a connection.
+    let watched = Arc::downgrade(&tor);
+    let status = events.clone();
+    thread::Builder::new().name("tor-status".into()).spawn(move || {
+        let mut last = TorStatus::Off;
+        while let Some(tor) = watched.upgrade() {
+            let fallback = tor.fallback(Instant::now());
+            let now = tor.status();
+            drop(tor);
+            if let Some(bridges) = fallback {
+                tracing::info!("Tor makes no progress: Snowflake");
+                if status.send(Event::Bridges(bridges)).is_err() {
+                    return;
+                }
+            }
+            if now != last {
+                last = now.clone();
+                if status.send(Event::Tor(now)).is_err() {
+                    return;
+                }
+            }
+            thread::sleep(TOR_STATUS_EVERY);
+        }
+    })?;
     thread::Builder::new()
         .name("profile-worker".into())
-        .spawn(move || run(incoming, events, cancellation))?;
+        .spawn(move || run(incoming, events, cancellation, tor))?;
     Ok((commands, output))
 }
 
@@ -543,6 +679,7 @@ fn unlock(
     password: Zeroizing<String>,
     setup: Option<Start>,
     cancellation: &Cancellation,
+    tor: &Arc<Tor>,
 ) -> Result<Unlocked> {
     let vault = if path.try_exists()? {
         Vault::open(&path, password.as_bytes())
@@ -551,18 +688,31 @@ fn unlock(
     }
     .map_err(|error| error.context(UnlockFailure::Storage))?;
     drop(password);
+    // The bridges are known before the first connection of a setup.
+    tor.open(
+        im_net::tor_dirs(&path),
+        vault_bridges(&vault).unwrap_or_default(),
+    );
     match setup {
-        Some(start) => {
-            start.begin(vault, cancellation).map(|(client, notice)| {
-                Unlocked::Client(Box::new(client), notice)
-            })
-        }
+        Some(start) => start.begin(vault, cancellation, tor).map(
+            |(client, notice)| Unlocked::Client(Box::new(client), notice),
+        ),
         None => {
             if Client::connection(&vault)?.is_none() {
                 return Ok(Unlocked::NeedsSetup(vault));
             }
-            Client::open(vault, connector(cancellation))
+            Client::open(vault, connector(cancellation, tor))
                 .map(|client| Unlocked::Client(Box::new(client), None))
+        }
+    }
+}
+
+/// The profile keeps the bridges that the person chose before it
+/// opened.
+fn keep_bridges(client: &mut Client, tor: &Tor) {
+    if let Some(bridges) = tor.take_unsaved() {
+        if let Err(error) = client.set_bridges(&bridges) {
+            tracing::warn!(error = %format_args!("{error:#}"), "bridges");
         }
     }
 }
@@ -787,6 +937,8 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             Event::Changed("Older messages asked for", client.snapshot()?)
         }
         Command::Quit => return Ok(Some(Event::Stopped)),
+        // the run loop keeps the bridges; it needs the Tor of the worker
+        Command::SetBridges(_) => return Ok(None),
         Command::Unlock { .. }
         | Command::Setup(_)
         | Command::Lock
@@ -901,6 +1053,12 @@ fn sync_online(result: &Result<()>, answered: bool) -> bool {
         || answered
 }
 
+/// The screens learn the bridges of the profile after it is ready.
+fn publish_bridges(client: &Client, events: &SyncSender<Event>) -> bool {
+    let bridges = client.bridges().unwrap_or_default();
+    events.send(Event::Bridges(bridges)).is_ok()
+}
+
 fn publish_ready(
     client: &mut Client,
     snapshot: Snapshot,
@@ -929,6 +1087,7 @@ fn run(
     commands: Receiver<Command>,
     events: SyncSender<Event>,
     cancellation: Cancellation,
+    tor: Arc<Tor>,
 ) {
     let mut client = None;
     let mut pending_vault = None;
@@ -957,6 +1116,10 @@ fn run(
             Duration::from_millis(100)
         };
         let received = commands.recv_timeout(wait);
+        // a fallback of Tor to Snowflake goes into the open profile
+        if let Some(client) = client.as_mut() {
+            keep_bridges(client, &tor);
+        }
         let idle = matches!(received, Err(RecvTimeoutError::Timeout));
         asked |= received.is_ok();
         let mut woken = false;
@@ -969,10 +1132,12 @@ fn run(
             Ok(Command::Unlock { path, password, setup })
                 if client.is_none() =>
             {
-                let result = unlock(path, password, setup, &cancellation);
+                let result =
+                    unlock(path, password, setup, &cancellation, &tor);
                 tracing::info!(opened = result.is_ok(), "unlock");
                 match result {
                     Ok(Unlocked::Client(mut opened, notice)) => {
+                        keep_bridges(&mut opened, &tor);
                         match opened.snapshot() {
                             Ok(snapshot) => {
                                 if !publish_ready(
@@ -980,6 +1145,9 @@ fn run(
                                     snapshot,
                                     &events,
                                 ) {
+                                    return;
+                                }
+                                if !publish_bridges(&opened, &events) {
                                     return;
                                 }
                                 client = Some(*opened);
@@ -1010,9 +1178,11 @@ fn run(
             }
             Ok(Command::Setup(setup)) if client.is_none() => {
                 if let Some(vault) = pending_vault.take() {
-                    let initialized = setup.begin(vault, &cancellation);
+                    let initialized =
+                        setup.begin(vault, &cancellation, &tor);
                     match initialized {
                         Ok((mut opened, notice)) => {
+                            keep_bridges(&mut opened, &tor);
                             match opened.snapshot() {
                                 Ok(snapshot) => {
                                     if !publish_ready(
@@ -1020,6 +1190,9 @@ fn run(
                                         snapshot,
                                         &events,
                                     ) {
+                                        return;
+                                    }
+                                    if !publish_bridges(&opened, &events) {
                                         return;
                                     }
                                     client = Some(opened);
@@ -1061,7 +1234,38 @@ fn run(
                     asked = true;
                 }
             }
+            Ok(Command::SetBridges(bridges)) => {
+                let saved =
+                    match (check_bridges(&bridges), client.as_mut()) {
+                        (Err(problem), _) => Err(problem.description()),
+                        (Ok(()), Some(client)) => client
+                            .set_bridges(&bridges)
+                            .map_err(|_| "The bridges could not be saved"),
+                        (Ok(()), None) => Ok(()),
+                    };
+                match saved {
+                    Ok(()) => {
+                        tor.choose(bridges.clone());
+                        if client.is_some() {
+                            tor.take_unsaved();
+                        }
+                        asked = true;
+                        if events.send(Event::Bridges(bridges)).is_err() {
+                            return;
+                        }
+                    }
+                    Err(problem) => {
+                        if events
+                            .send(Event::Failed(false, problem))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
             Ok(Command::Lock) => {
+                tor.close();
                 network_active = true;
                 watchers.stop();
                 polling = true;
@@ -1080,6 +1284,7 @@ fn run(
                     send_reads(client);
                 }
                 tracing::info!("stop");
+                tor.close();
                 let _ = events.send(Event::Stopped);
                 return;
             }
@@ -1264,13 +1469,15 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use im_core::{client::Bridges, mailbox::TorNotReady};
     use im_core::{
         client::{single, Problem},
         mailbox::ServiceError,
     };
+    use im_net::TorDirs;
     use im_server::QueueService;
     use im_wire::{Code, Fixed, Outcome, Request};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{atomic::Ordering::SeqCst, Arc, Mutex};
 
     const PASSWORD: &[u8] = b"synthetic worker password";
 
@@ -1388,6 +1595,7 @@ mod tests {
         service: Arc<Mutex<QueueService>>,
         config: Arc<rustls::ServerConfig>,
         address: std::net::SocketAddr,
+        pin: im_wire::Hash,
         counters: Arc<im_server::net::NetCounters>,
         stop: Option<tokio::sync::oneshot::Sender<()>>,
         thread: Option<thread::JoinHandle<()>>,
@@ -1395,6 +1603,16 @@ mod tests {
 
     impl Served {
         fn new() -> Self {
+            Self::at(None)
+        }
+
+        /// A server whose profiles know it by `ONION`; it listens on a
+        /// local address that only the Tor of the tests knows.
+        fn onion() -> Self {
+            Self::at(Some(ONION))
+        }
+
+        fn at(endpoint: Option<&str>) -> Self {
             use sha2::{Digest, Sha256};
             let made = rcgen::generate_simple_self_signed(vec![
                 "localhost".into(),
@@ -1410,8 +1628,10 @@ mod tests {
                 std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             drop(listener);
+            let endpoint = endpoint
+                .map_or_else(|| address.to_string(), str::to_owned);
             let (root, alice, bob, chat, service) =
-                pair_with(&address.to_string(), pin);
+                pair_with(&endpoint, pin.clone());
             service
                 .lock()
                 .unwrap()
@@ -1424,6 +1644,7 @@ mod tests {
                 service,
                 config,
                 address,
+                pin,
                 counters: Arc::default(),
                 stop: None,
                 thread: None,
@@ -1479,6 +1700,10 @@ mod tests {
             }
         }
 
+        fn pin(&self) -> im_wire::Hash {
+            self.pin.clone()
+        }
+
         fn requests(&self) -> u64 {
             self.counters
                 .requests
@@ -1487,7 +1712,15 @@ mod tests {
 
         // A worker of alice, unlocked, after its first update.
         fn alice(&self) -> (SyncSender<Command>, Receiver<Event>) {
-            let (commands, events) = spawn().unwrap();
+            self.alice_with(no_tor())
+        }
+
+        fn alice_with(
+            &self,
+            factory: TorFactory,
+        ) -> (SyncSender<Command>, Receiver<Event>) {
+            let (commands, events) =
+                spawn_with(Cancellation::default(), factory).unwrap();
             commands
                 .send(Command::Unlock {
                     path: self.root.path().join("a"),
@@ -1504,12 +1737,26 @@ mod tests {
             (commands, events)
         }
 
+        // Bob through the network and the Tor of the tests.
+        fn bob_via_tor(&self) -> Client {
+            let made = Arc::new(Made::default());
+            let tor = Tor::new(made.factory(self.address, true));
+            let path = self.root.path().join("b");
+            tor.open(im_net::tor_dirs(&path), Bridges::Off);
+            let vault = Vault::open(&path, PASSWORD).unwrap();
+            Client::open(vault, connector(&Cancellation::default(), &tor))
+                .unwrap()
+        }
+
         // Bob through the network, as another client.
         fn bob(&self) -> Client {
             let vault = Vault::open(&self.root.path().join("b"), PASSWORD)
                 .unwrap();
-            Client::open(vault, connector(&Cancellation::default()))
-                .unwrap()
+            Client::open(
+                vault,
+                connector(&Cancellation::default(), &Tor::new(no_tor())),
+            )
+            .unwrap()
         }
     }
 
@@ -1714,6 +1961,243 @@ mod tests {
         commands.send(Command::Quit).unwrap();
         // a pass each second would run 12 passes of two fetches or more
         assert!(spent <= 1, "an idle client ran {spent} requests");
+    }
+
+    /// A well formed onion endpoint of the tests.
+    const ONION: &str =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaam2dqd.onion:443";
+
+    /// A Tor of the tests: each onion host is the local server.
+    struct FakeTor {
+        target: std::net::SocketAddr,
+        ready: bool,
+        dials: Mutex<Vec<String>>,
+        streams: Mutex<Vec<std::net::TcpStream>>,
+        stopped: std::sync::atomic::AtomicBool,
+    }
+
+    impl im_net::OnionDialer for FakeTor {
+        fn dial(
+            &self,
+            host: &str,
+            _port: u16,
+            _deadline: Instant,
+            _isolation: &str,
+        ) -> Result<std::net::TcpStream> {
+            if !self.ready || self.stopped.load(SeqCst) {
+                return Err(anyhow::Error::new(TorNotReady));
+            }
+            self.dials.lock().unwrap().push(host.to_owned());
+            let stream = std::net::TcpStream::connect(self.target)?;
+            self.streams.lock().unwrap().push(stream.try_clone()?);
+            Ok(stream)
+        }
+
+        fn status(&self) -> im_net::TorStatus {
+            if self.ready {
+                im_net::TorStatus::Ready
+            } else {
+                im_net::TorStatus::Connecting(10)
+            }
+        }
+
+        fn stop(&self) {
+            self.stopped.store(true, SeqCst);
+            for stream in self.streams.lock().unwrap().drain(..) {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+
+    /// The Tors that a worker made, with the bridges of each.
+    #[derive(Default)]
+    struct Made {
+        tors: Mutex<Vec<(TorDirs, Bridges, Arc<FakeTor>)>>,
+    }
+
+    impl Made {
+        fn factory(
+            self: &Arc<Self>,
+            target: std::net::SocketAddr,
+            ready: bool,
+        ) -> TorFactory {
+            let made = self.clone();
+            Arc::new(move |dirs, bridges| {
+                let tor = Arc::new(FakeTor {
+                    target,
+                    ready,
+                    dials: Mutex::default(),
+                    streams: Mutex::default(),
+                    stopped: Default::default(),
+                });
+                made.tors.lock().unwrap().push((
+                    dirs,
+                    bridges,
+                    tor.clone(),
+                ));
+                Ok(tor as Arc<dyn im_net::OnionDialer>)
+            })
+        }
+
+        fn count(&self) -> usize {
+            self.tors.lock().unwrap().len()
+        }
+
+        fn bridges(&self, index: usize) -> Bridges {
+            self.tors.lock().unwrap()[index].1.clone()
+        }
+
+        fn tor(&self, index: usize) -> Arc<FakeTor> {
+            self.tors.lock().unwrap()[index].2.clone()
+        }
+    }
+
+    fn no_tor() -> TorFactory {
+        Arc::new(|_, _| panic!("this profile must start no Tor"))
+    }
+
+    fn gateway_problem(events: &Receiver<Event>) -> Option<Problem> {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(10) {
+            if let Ok(Event::Update(snapshot, _)) =
+                events.recv_timeout(Duration::from_secs(1))
+            {
+                if let Some(problem) = snapshot.gateways[0].problem {
+                    return Some(problem);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn an_onion_server_is_reached_through_the_dialer() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        thread::sleep(Duration::from_millis(1500));
+        let mut bob = served.bob_via_tor();
+        bob.send(served.chat.clone(), "via tor").unwrap();
+        bob.push().unwrap();
+        let shown = wait_unread(&events, Duration::from_secs(5));
+        commands.send(Command::Quit).unwrap();
+        assert!(shown.is_some(), "the text did not come through Tor");
+        assert_eq!(made.count(), 1);
+        let dials = made.tor(0).dials.lock().unwrap().clone();
+        assert!(!dials.is_empty());
+        assert!(dials.iter().all(|host| ONION.starts_with(host.as_str())));
+        assert_eq!(
+            made.tors.lock().unwrap()[0].0,
+            im_net::tor_dirs(&served.root.path().join("a"))
+        );
+    }
+
+    #[test]
+    fn an_onion_server_with_tor_not_ready_waits_for_tor() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) = spawn_with(
+            Cancellation::default(),
+            made.factory(served.address, false),
+        )
+        .unwrap();
+        commands
+            .send(Command::Unlock {
+                path: served.root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let problem = gateway_problem(&events);
+        commands.send(Command::Quit).unwrap();
+        assert_eq!(problem, Some(Problem::WaitingForTor));
+        assert_eq!(problem.unwrap().description(), "Waiting for Tor");
+        assert_eq!(served.requests(), 0, "a request went past Tor");
+    }
+
+    #[test]
+    fn bridges_set_before_unlock_reach_the_first_connection() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) = spawn_with(
+            Cancellation::default(),
+            made.factory(served.address, true),
+        )
+        .unwrap();
+        let path = served.root.path().join("new");
+        commands.send(Command::SetBridges(Bridges::Snowflake)).unwrap();
+        commands
+            .send(Command::Unlock {
+                path: path.clone(),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: Some(Start::Server(SetupInput {
+                    connection: ConnectionInfo {
+                        endpoint: ONION.into(),
+                        pin: served.pin(),
+                    },
+                    enrollment: Fixed([7; 32]),
+                })),
+            })
+            .unwrap();
+        let started = Instant::now();
+        let mut ready = false;
+        while !ready && started.elapsed() < Duration::from_secs(10) {
+            ready = matches!(
+                events.recv_timeout(Duration::from_secs(1)),
+                Ok(Event::Ready(_))
+            );
+        }
+        commands.send(Command::Lock).unwrap();
+        while !matches!(
+            events.recv_timeout(Duration::from_secs(4)).unwrap(),
+            Event::Locked
+        ) {}
+        commands.send(Command::Quit).unwrap();
+        assert!(ready, "the profile did not open through Tor");
+        assert_eq!(made.bridges(0), Bridges::Snowflake);
+        assert!(!made.tor(0).dials.lock().unwrap().is_empty());
+        let vault = Vault::open(&path, PASSWORD).unwrap();
+        assert_eq!(
+            im_core::client::vault_bridges(&vault).unwrap(),
+            Bridges::Snowflake
+        );
+    }
+
+    #[test]
+    fn new_bridges_restart_tor_and_the_watch_comes_back() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        thread::sleep(Duration::from_millis(1500));
+        commands.send(Command::SetBridges(Bridges::Snowflake)).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        assert!(made.tor(0).stopped.load(SeqCst), "the old Tor runs");
+        let mut bob = served.bob_via_tor();
+        bob.send(served.chat.clone(), "after the change").unwrap();
+        bob.push().unwrap();
+        let shown = wait_unread(&events, Duration::from_secs(10));
+        commands.send(Command::Quit).unwrap();
+        assert!(shown.is_some(), "the watch did not come back");
+        assert_eq!(made.count(), 2);
+        assert_eq!(made.bridges(1), Bridges::Snowflake);
+        assert!(!made.tor(1).dials.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_profile_with_no_onion_server_starts_no_tor() {
+        let served = Served::new();
+        let made = Arc::new(Made::default());
+        let (commands, _events) =
+            served.alice_with(made.factory(served.address, true));
+        thread::sleep(Duration::from_millis(1500));
+        commands.send(Command::Quit).unwrap();
+        assert_eq!(made.count(), 0);
     }
 
     #[test]
@@ -1995,6 +2479,7 @@ mod tests {
             single(Box::new(LazyMailbox::new(
                 connection,
                 Cancellation::default(),
+                Tor::new(no_tor()),
             ))),
         )
         .unwrap();
@@ -2603,6 +3088,99 @@ mod tests {
         );
         let error = mailbox.request(Operation::Hello {}).unwrap_err();
         assert_eq!(error.to_string(), "synthetic dial failure");
+    }
+
+    /// A mailbox of the tests that keeps the deadline of its request.
+    struct Recorder(Arc<Mutex<Option<Instant>>>);
+
+    impl Mailbox for Recorder {
+        fn request(&mut self, _: Operation) -> Result<Reply> {
+            Err(anyhow!("recorded"))
+        }
+
+        fn set_deadline(&mut self, deadline: Option<Instant>) {
+            *self.0.lock().unwrap() = deadline;
+        }
+    }
+
+    #[test]
+    fn a_slow_connect_leaves_the_request_its_time() {
+        let seen = Arc::new(Mutex::new(None));
+        let shared = seen.clone();
+        let mut mailbox = LazyMailbox::with_connector(
+            ConnectionInfo {
+                endpoint: "gw.test:7443".into(),
+                pin: Fixed([1; 32]),
+            },
+            Box::new(move |_, _| {
+                // Tor builds its circuit: longer than the request may take
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(Box::new(Recorder(shared.clone())) as Box<dyn Mailbox>)
+            }),
+        );
+        let budget = Duration::from_millis(200);
+        let _ = mailbox.send(Operation::Hello {}, Instant::now() + budget);
+        let deadline = seen.lock().unwrap().expect("a deadline");
+        assert!(
+            deadline > Instant::now() + budget / 2,
+            "the request lost its time to the connect"
+        );
+    }
+
+    #[test]
+    fn a_connection_failure_names_its_cause() {
+        use std::io::{Error as Io, ErrorKind};
+        let failure = |make: fn() -> anyhow::Error| {
+            let mut mailbox = LazyMailbox::with_connector(
+                ConnectionInfo {
+                    endpoint: "gw.test:7443".into(),
+                    pin: Fixed([1; 32]),
+                },
+                Box::new(move |_, _| Err(make())),
+            );
+            let error = mailbox.request(Operation::Hello {}).unwrap_err();
+            failure_of(&error)
+        };
+        assert_eq!(
+            failure(|| anyhow::Error::new(im_net::InvalidEndpoint)),
+            UnlockFailure::Endpoint
+        );
+        assert_eq!(
+            failure(|| anyhow::Error::new(TorNotReady).context("no net")),
+            UnlockFailure::Tor
+        );
+        assert_eq!(
+            failure(|| anyhow!(
+                "TLS handshake failed: {}",
+                im_net::PIN_MISMATCH
+            )),
+            UnlockFailure::ServerKey
+        );
+        assert_eq!(
+            failure(|| Io::from(ErrorKind::ConnectionRefused).into()),
+            UnlockFailure::Refused
+        );
+        assert_eq!(
+            failure(|| Io::from(ErrorKind::TimedOut).into()),
+            UnlockFailure::NoAnswer
+        );
+        assert_eq!(
+            failure(|| anyhow!("other")),
+            UnlockFailure::Connection
+        );
+        for each in [
+            UnlockFailure::Endpoint,
+            UnlockFailure::Tor,
+            UnlockFailure::ServerKey,
+            UnlockFailure::Refused,
+            UnlockFailure::NoAnswer,
+        ] {
+            let text = each.setup_description().unwrap();
+            assert_ne!(
+                text,
+                UnlockFailure::Connection.setup_description().unwrap()
+            );
+        }
     }
 
     #[test]

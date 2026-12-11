@@ -396,6 +396,79 @@ mod operator {
         assert!(!text.contains("Listening"), "{text}");
     }
 
+    /// A v3 onion name of the tests: 56 characters of base32.
+    const ONION: &str =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaam2dqd.onion";
+
+    #[test]
+    fn an_onion_public_endpoint_is_accepted() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.args(["--public-endpoint", &format!("{ONION}:443")]);
+        command.args(["--objects-endpoint", &format!("{ONION}:8443")]);
+        let output = finish(command);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+    }
+
+    #[test]
+    fn a_public_endpoint_with_no_port_is_refused() {
+        let (root, profile, _) = prepared();
+        for endpoint in [ONION, "gw.test:", "gw.test:0", "gw.test:http"] {
+            for flag in ["--public-endpoint", "--objects-endpoint"] {
+                let mut command = imd(root.path());
+                command.arg("-p").arg(&profile).arg("--check");
+                command.args([flag, endpoint]);
+                let output = finish(command);
+                assert_eq!(
+                    output.status.code(),
+                    Some(64),
+                    "{flag} {endpoint}"
+                );
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert!(
+                    stderr.contains("must be HOST:PORT"),
+                    "{flag} {endpoint}: {stderr}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_onion_name_is_refused() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.args(["--public-endpoint", "abc.onion:443"]);
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(64));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("The onion address must be a v3 address"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn an_onion_server_with_a_direct_objects_endpoint_is_refused() {
+        let (root, profile, _) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile).arg("--check");
+        command.args(["--public-endpoint", &format!("{ONION}:443")]);
+        command.args(["--objects-endpoint", "203.0.113.5:8443"]);
+        let output = finish(command);
+        assert_eq!(output.status.code(), Some(64));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(
+                "With an onion public endpoint, the objects endpoint must \
+                 be an onion address"
+            ),
+            "{stderr}"
+        );
+    }
+
     #[test]
     fn a_newer_database_stops_tnomd() {
         let (root, profile, _) = prepared();
@@ -911,6 +984,53 @@ mod operator {
         let child = start(command);
         assert!(wait_for(log, "listening"));
         child
+    }
+
+    #[test]
+    fn the_console_shows_what_the_server_does() {
+        use im_core::mailbox::Mailbox;
+        use std::io::{BufRead, BufReader};
+        let (root, profile, pin) = prepared();
+        let mut command = imd(root.path());
+        command.arg("-p").arg(&profile);
+        command.args(["-l", "127.0.0.1:0", "-v"]);
+        let mut child = start(command);
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let endpoint = loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0);
+            if let Some(found) = line.trim().strip_prefix("Listening: ") {
+                break found.to_owned();
+            }
+        };
+        let pin: im_wire::Token =
+            serde_json::from_value(serde_json::Value::String(pin.clone()))
+                .unwrap();
+        let mut mailbox =
+            im_net::RemoteMailbox::connect(&endpoint, pin).unwrap();
+        mailbox.request(im_wire::Operation::Hello {}).unwrap();
+        drop(mailbox);
+        std::thread::sleep(Duration::from_millis(300));
+        signal(&child, libc::SIGTERM);
+        let output = child.wait_with_output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        for needle in [
+            "profile opened",
+            "listening",
+            "connection 1 opened",
+            "connection 1: TLS ready",
+            "connection 1: hello ok",
+            "connection 1 closed",
+            "stopping",
+        ] {
+            assert!(text.contains(needle), "{needle}: {text}");
+        }
+        let connections: Vec<_> =
+            text.lines().filter(|l| l.contains("connection")).collect();
+        assert!(
+            connections.iter().all(|l| !l.contains("127.0.0.1")),
+            "a client address in the log: {text}"
+        );
     }
 
     #[test]

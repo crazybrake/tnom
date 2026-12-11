@@ -1,6 +1,6 @@
 use crate::{
     deadline::{operation_deadline, remaining, request_deadline},
-    Cancellation, Channel, Connector, TlsConnector,
+    Cancellation, Channel, Connector, OnionDialer, TlsConnector,
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use im_core::mailbox::{Mailbox, ServiceError};
@@ -8,7 +8,7 @@ use im_wire::{
     read_frame, write_frame, Operation, Outcome, Reply, Request, Response,
     Token, PROTOCOL_VERSION,
 };
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 pub struct RemoteMailbox {
     channel: Option<Box<dyn Channel>>,
@@ -39,12 +39,14 @@ impl RemoteMailbox {
         pin: Token,
         deadline: Instant,
         cancellation: Cancellation,
+        onion: Option<Arc<dyn OnionDialer>>,
     ) -> Result<Self> {
         let channel = crate::tls::connect_cancellable(
             endpoint,
             pin,
             operation_deadline(Some(deadline)),
             Some(cancellation),
+            onion.as_ref(),
         )?;
         Ok(Self {
             channel: Some(channel),

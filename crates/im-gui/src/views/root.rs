@@ -1136,6 +1136,36 @@ mod tests {
     }
 
     #[gpui::test]
+    fn opening_a_profile_shows_the_progress_of_tor(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge.clone(), platform, window, cx)
+        });
+        root.update(cx, |root, cx| root.begin(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tor-settings").is_none(), "no button");
+        assert!(cx.debug_bounds("tor-section").is_none());
+        root.update(cx, |root, cx| {
+            root.flow.screen = Screen::Working;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tor-progress").is_none(), "Tor is off");
+        bridge.update(cx, |b, _| {
+            b.session.state.tor = im_app::state::TorStatus::Connecting(45)
+        });
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tor-progress").is_some());
+    }
+
+    #[gpui::test]
     fn a_cancelled_touch_id_read_shows_the_password_field(
         cx: &mut TestAppContext,
     ) {
@@ -1164,6 +1194,32 @@ mod tests {
                 assert_eq!(root.flow.screen, Screen::Password);
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn the_password_screen_offers_touch_id_on_the_mac(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, _| {
+            assert_eq!(root.flow.screen, Screen::Password)
+        });
+        let at = cx.debug_bounds("enable-biometrics").expect("switch");
+        cx.simulate_click(at.center(), Default::default());
+        cx.run_until_parked();
+        root.update(cx, |root, _| {
+            assert!(root.flow.biometrics_requested())
+        });
     }
 
     fn field_focused(

@@ -95,8 +95,9 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   channel with the deadline. a Tor stream becomes a `TcpStream` through a
   loopback pipe (`pipe.rs`): a listener on `127.0.0.1:0` takes only the own
   connect, and a task copies both ways. each gateway is its own isolation
-  group (`host:port`). a bridge program (`lyrebird`, `snowflake-client`) is
-  a child process of Arti.
+  group (`host:port`). Arti uses vanguards-lite for onion circuits (the
+  `vanguards` feature). a bridge program (`lyrebird`, `snowflake-client`)
+  is a child process of Arti.
 - the worker holds the Tor (`crates/im-app/src/tor.rs`): a new bridge
   choice stops it, and the next onion connection starts it again; lock and
   quit stop it. a thread `tor-status` reads its state each 250 ms and sends

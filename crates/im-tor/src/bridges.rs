@@ -152,6 +152,19 @@ mod tests {
     }
 
     #[test]
+    fn an_onion_client_uses_vanguards() {
+        // With no `vanguards` feature, Arti keeps the mode disabled, and a
+        // hostile onion service can look for the guard of the client.
+        let dir = tempfile::tempdir().unwrap();
+        for bridges in [Bridges::Off, Bridges::Snowflake] {
+            let config =
+                config(&dirs(&dir), &bridges, Path::new("/pt")).unwrap();
+            let vanguards: &tor_guardmgr::VanguardConfig = config.as_ref();
+            assert_eq!(vanguards.mode().to_string(), "lite");
+        }
+    }
+
+    #[test]
     fn the_dirs_follow_the_vault_path() {
         assert_eq!(
             tor_dirs(Path::new("/p/profile")),

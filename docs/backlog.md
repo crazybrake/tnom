@@ -2166,13 +2166,6 @@ found in a review of the threat model after the merge of `feat/tor`
   example `host:port/KIND/RANDOM`. the cost: a new rendezvous circuit takes
   seconds, so measure the time of a first sync and of a send before the
   choice. with the separate connections of a4.
-- defect: vanguards are off. the workspace takes `arti-client` with
-  `default-features = false` and with no `vanguards` feature, so the
-  vanguard mode is disabled (checked in `arti-client` 0.49 `config.rs` and
-  `cargo tree -e features`). Arti turns on vanguards-lite for an onion
-  client by default when the feature is on. a fix: add `vanguards` to the
-  features in [`Cargo.toml`](../Cargo.toml), and a test that the built
-  config has the mode `Lite`.
 - the start of the [threat model](threat-model.md) now says what Tor hides
   and what it does not; a change of the isolation updates n1, i3, and a4.
 

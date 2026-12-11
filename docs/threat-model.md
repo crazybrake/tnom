@@ -803,12 +803,12 @@ registered people.
   so links the logs of one person and the registration of the voucher that
   the operator gave to that person. this weakens the blind tokens (a4). see
   [backlog](backlog.md), "Tor isolation for each request".
-- limit: the Arti of the client has no vanguards: the build does not turn
-  on the `vanguards` feature of `arti-client`, so the vanguard mode is
-  disabled. a hostile onion server can make a client build many circuits to
-  it and so look for the guard of the client (guard discovery); the guard
-  then gives the network address. see [backlog](backlog.md), "Tor isolation
-  for each request".
+- control: the Arti of the client uses vanguards-lite (the `vanguards`
+  feature of `arti-client`): an onion circuit goes through a small set of
+  second-hop relays that changes slowly, so a hostile onion server that
+  makes a client build many circuits to it does not find the guard of the
+  client fast (guard discovery). with no such feature Arti keeps the mode
+  disabled. evidence: `an_onion_client_uses_vanguards`.
 - limit: the server can be replaced only with its keys. the onion address
   is the hash of the key of the onion service, and the client checks the
   TLS pin of the server too. both keys are on the host of the server, so a
@@ -845,8 +845,9 @@ registered people.
 - evidence: `the_direct_dial_refuses_an_onion_host_before_a_lookup`,
   `an_onion_endpoint_with_no_dialer_is_not_ready`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,
-  `an_onion_server_with_a_direct_objects_endpoint_is_refused`, and the live
-  tests of `crates/im-tor/tests/live.rs`.
+  `an_onion_server_with_a_direct_objects_endpoint_is_refused`,
+  `an_onion_client_uses_vanguards`, and the live tests of
+  `crates/im-tor/tests/live.rs`.
 
 ## explicit limits and review points
 

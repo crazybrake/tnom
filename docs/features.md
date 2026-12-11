@@ -1951,10 +1951,11 @@ change. the state is of 2026-11-21. the file of each module is in the
 - Arti: `crates/im-tor` (`ArtiDialer`, `arti`, `programs_dir` with
   `TNOM_PT_DIR`, `bridges.rs`, `pipe.rs`, `snowflake.txt`); Manual
   bootstrap in a task, a std channel with the deadline for each dial, a
-  missing bridge program fails at once with its name. tests:
-  `cargo test -p im-tor --lib`; live (ignored, network):
-  `cargo test -p im-tor --test live -- --ignored`, with
-  `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` for Snowflake.
+  missing bridge program fails at once with its name. rule: the `vanguards`
+  feature of `arti-client` is on, so an onion client uses vanguards-lite.
+  tests: `cargo test -p im-tor --lib` (`an_onion_client_uses_vanguards`);
+  live (ignored, network): `cargo test -p im-tor --test live -- --ignored`,
+  with `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` for Snowflake.
 - worker: `im-app/src/tor.rs` (`Tor`, `TorFactory`), `Command::SetBridges`,
   `Event::Tor`, `Event::Bridges` in `worker.rs`; `AppState.tor`,
   `AppState.bridges`; no Tor on iOS. tests: `im-app` worker tests

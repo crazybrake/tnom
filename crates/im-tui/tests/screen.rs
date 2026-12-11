@@ -198,17 +198,21 @@ fn bottom_line_shows_offline_when_the_server_of_the_chat_is_down() {
     let (mut state, mut ui) = open(vec![on_old]);
     state.online = Some(true);
     state.snapshot.gateways = vec![GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 1,
         name: "old".into(),
         endpoint: String::new(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem: Some(Problem::Unavailable),
         halted: None,
         halted_chat: None,
         invite_balance: None,
         invite_delayed: false,
-        home: false,
+        self_group: false,
     }];
     let lines = screen(80, 12, &state, &mut ui);
     let last = lines.last().unwrap();
@@ -573,13 +577,13 @@ fn small_terminal_cannot_confirm_a_hidden_verification_code() {
 }
 
 #[test]
-fn status_panel_shows_profile_server_state_and_version() {
+fn status_panel_shows_profile_server_count_state_and_version() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     state.online = Some(true);
     state.dispatch(im_app::action::Action::Status);
     let text = screen(80, 20, &state, &mut ui).join("\n");
     assert!(text.contains("/p/default"), "{text}");
-    assert!(text.contains("127.0.0.1:7443"), "{text}");
+    assert!(text.contains("Servers:  0"), "{text}");
     assert!(text.contains("online"), "{text}");
     assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
 }
@@ -593,17 +597,21 @@ fn status_panel_lists_each_gateway_with_its_invitations() {
     );
     let mut shot = snapshot(vec![chat("a", "bob")]);
     shot.gateways = vec![im_core::client::GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 1,
         name: "home".into(),
         endpoint: String::new(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: Some((3, 0)),
         invite_delayed: false,
-        home: true,
+        self_group: true,
     }];
     state.apply(im_app::worker::Event::Ready(shot));
     let mut ui = im_tui::view::UiState::new(true);
@@ -1353,17 +1361,21 @@ fn the_status_line_shows_tor_progress() {
 fn status_names_the_path_of_each_server() {
     use im_core::client::GatewayView;
     let gateway = |id, name: &str, endpoint: &str, problem| GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id,
         name: name.into(),
         endpoint: endpoint.into(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem,
         halted: None,
         halted_chat: None,
         invite_balance: None,
         invite_delayed: false,
-        home: false,
+        self_group: false,
     };
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     state.snapshot.gateways = vec![

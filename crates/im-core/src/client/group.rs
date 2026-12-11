@@ -310,13 +310,23 @@ fn package(request: &StoredRequest) -> Result<KeyPackage> {
 
 impl Client {
     pub fn create_group(&mut self, title: &str) -> Result<ChatId> {
+        let gateway = self.state()?.creation_gateway()?;
+        self.create_group_on(gateway, title)
+    }
+
+    /// Creates a group on the selected server, without a fallback.
+    pub fn create_group_on(
+        &mut self,
+        gateway: super::GatewayId,
+        title: &str,
+    ) -> Result<ChatId> {
         let state = self.state()?;
+        state.access(gateway)?;
         ensure!(
             state.chats.len() < MAX_CHATS,
             super::ClientProblem(Problem::ProfileFull)
         );
         ensure!(crate::group::valid_title(title), "invalid group title");
-        let gateway = state.home()?.id;
         let (log, manage, paid) =
             self.create_log(gateway, im_wire::LogKind::Chat)?;
         self.vault.transaction(|conn| {

@@ -2,6 +2,10 @@ name: Im
 options:
   deploymentTarget:
     iOS: "17.0"
+packages:
+  IPtProxy:
+    url: https://github.com/tladesignz/IPtProxy
+    revision: 9f533ed6a3946487941e4a4a97fbc3ff8087966b
 settings:
   base:
     PRODUCT_BUNDLE_IDENTIFIER: local.im.client
@@ -11,6 +15,8 @@ targets:
     platform: iOS
     sources:
       - native
+    dependencies:
+      - package: IPtProxy
     configFiles:
       Debug: Local.xcconfig
       Release: Local.xcconfig
@@ -41,10 +47,12 @@ targets:
           - "-force_load"
           - "$(IM_RUST_LIBRARY)"
           - "-lc++"
+          - "-lresolv"
           - "-framework UIKit"
           - "-framework Foundation"
           - "-framework CoreFoundation"
           - "-framework CoreGraphics"
+          - "-framework CoreImage"
           - "-framework CoreText"
           - "-framework Metal"
           - "-framework QuartzCore"

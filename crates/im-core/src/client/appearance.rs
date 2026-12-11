@@ -42,6 +42,8 @@ impl Colors {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Appearance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_group_server: Option<super::ServerKey>,
     app: Colors,
     chats: BTreeMap<ChatId, Colors>,
     #[serde(
@@ -53,6 +55,10 @@ pub struct Appearance {
 }
 
 impl Appearance {
+    pub fn last_group_server(&self) -> Option<super::ServerKey> {
+        self.last_group_server
+    }
+
     /// The automatic circle color assigned to this chat on this device.
     pub fn chat_circle(&self, chat: &str) -> Option<usize> {
         self.chat_circles.get(chat).copied()
@@ -123,7 +129,34 @@ pub(super) fn save_new_chat_circle(
     record_put(conn, RECORD, &appearance)
 }
 
+pub(super) fn forget_gateway(
+    conn: &rusqlite::Connection,
+    key: super::ServerKey,
+) -> Result<()> {
+    if let Some(mut current) = record_get::<Appearance>(conn, RECORD)? {
+        if current.last_group_server == Some(key) {
+            current.last_group_server = None;
+            record_put(conn, RECORD, &current)?;
+        }
+    }
+    Ok(())
+}
+
 impl Client {
+    pub fn remember_group_server(
+        &mut self,
+        key: super::ServerKey,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let state = State::load(conn)?;
+            let id = state.id_for_key(key)?;
+            state.access(id)?;
+            let mut current: Appearance =
+                record_get(conn, RECORD)?.unwrap_or_default();
+            current.last_group_server = Some(key);
+            record_put(conn, RECORD, &current)
+        })
+    }
     pub fn appearance(&self) -> Result<Appearance> {
         Ok(self.vault.get(RECORD)?.unwrap_or_default())
     }

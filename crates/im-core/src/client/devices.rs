@@ -157,7 +157,7 @@ fn link_code(
     own: &OwnDevices,
     offer: &LinkOffer,
 ) -> Result<LinkCode> {
-    let connection = &state.home()?.connection;
+    let connection = &state.self_group_gateway()?.connection;
     Ok(LinkCode {
         endpoint: connection.endpoint.clone(),
         pin: connection.pin.clone(),
@@ -320,7 +320,7 @@ impl Client {
         let own = state.own.clone().ok_or_else(invalid)?;
         let log = own.log.clone().ok_or_else(invalid)?;
         let manage = own.manage.clone().ok_or_else(invalid)?;
-        let gateway = state.home()?.id;
+        let gateway = state.self_group_gateway()?.id;
         let Reply::JoinBox { join_box, write } = self
             .mailboxes
             .get(&state, gateway)?
@@ -359,7 +359,7 @@ impl Client {
     /// of a link.
     fn first_mailbox(&mut self) -> Result<&mut dyn Mailbox> {
         let state = self.state()?;
-        let id = state.home()?.id;
+        let id = state.self_group_gateway()?.id;
         self.mailboxes.get(&state, id)
     }
 
@@ -705,7 +705,7 @@ impl Client {
             let mut state = State::load(conn)?;
             // The home gateway goes first in the grant. A gateway with no
             // secret gives a new device nothing, so it stays out.
-            let first = state.home()?.id;
+            let first = state.self_group_gateway()?.id;
             let can_pay = state.access(first).is_ok();
             let mut held: Vec<&Gateway> = state
                 .gateways
@@ -1408,7 +1408,7 @@ impl Client {
                     continue;
                 };
                 let state = self.state()?;
-                let gateway = state.home()?.id;
+                let gateway = state.self_group_gateway()?.id;
                 let given = self.give_answer(
                     &state, gateway, &log.log, manage, join_box, *number,
                     welcome,

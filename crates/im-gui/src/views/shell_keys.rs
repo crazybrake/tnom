@@ -475,6 +475,26 @@ impl Shell {
             && self.phone_chat_close.is_none()
     }
 
+    pub(super) fn native_info_allowed(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        // The chat-list Info action may still be entering its chat.
+        crate::mobile::is_phone(cx)
+            && !self.covered(cx)
+            && self.layout(window, cx).chat
+            && !self.info.read(cx).open
+            && self.layers(window, cx).iter().all(|layer| {
+                *layer == Layer::Search
+                    && self.search.read(cx).open
+                    && !self.search.read(cx).results
+            })
+            && self.phone_back_offset == px(0.)
+            && self.phone_info_close.is_none()
+            && self.phone_chat_close.is_none()
+    }
+
     pub(super) fn native_message_allowed(
         &self,
         window: &Window,

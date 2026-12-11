@@ -119,13 +119,39 @@ change. the state is of 2026-11-21. the file of each module is in the
   `hello_names_the_range_and_the_features`), `tests/access.rs`
   (`a_listed_key_names_its_suite`), `im-evidence/tests/gateways.rs`
   (`a_client_learns_the_features_of_a_gateway`).
+- key-bound server management uses `ServerKey`, the pinned TLS fingerprint.
+  `set_server_alias`, `remove_server`, and `create_group_at` resolve the
+  key at execution. aliases use encrypted `server-aliases-v1` with
+  compatibility reads of earlier slot-based aliases. default alias: none;
+  example: `Friends`; limit: 64 UTF-8 bytes. the encrypted local appearance
+  record remembers the last chosen group server. removal checks current
+  chats and own-device bindings and makes no network request.
+  [gateway evidence](../crates/im-evidence/tests/gateways.rs) covers
+  persistence, legacy migration, protected servers, and a stale fingerprint
+  after a different server reuses a legacy storage slot. native creation
+  model tests cover key-bound actions and acknowledgments during creation.
+- the native server editor keeps the saved server name and complete
+  endpoint outside the scrolling form, above the keyboard. portrait and
+  landscape geometry checks are `testCreationServerIdentityWithKeyboard`
+  and `testCreationServerIdentityLandscapeWithKeyboard` in the native
+  suite.
+- iOS group creation uses native UIKit pages for title, server choice,
+  alias editing, and invitation output. creation remains on the page; Open
+  chat enters the new group. the session binds results and invitation
+  output to its view and token. display labels keep 12 payload characters
+  at either end; QR, Copy, and Share retain the full code. tests:
+  `participant::creation` and the native no-active-chat handoff in GUI
+  units, `invitation_summary_tests` in app units, and `testCreation` cases
+  in the native participant UI suite.
 - a chat can live on any gateway of the profile: `Chat::new` takes the
-  gateway of its log. `create_contact` and `create_group` use the first
-  gateway; `create_contact_on(gateway)` makes a contact on a named one. a
-  contact or invitation code carries the endpoint and pin of the gateway of
-  its chat, and the enrollment secret that pays for a log or join box is
-  the one of the gateway that gets the request (`State::enrollment` in
-  `client/gateway.rs`; task 5 of stage B replaces it with tokens).
+  gateway of its log. `create_contact_on`, `create_invitation_on`, and
+  `create_group_on` take an explicit gateway ID. implicit creation requires
+  exactly one eligible gateway and never uses the self-group server as a
+  default. a contact or invitation code carries the endpoint and pin of the
+  gateway of its chat, and the enrollment secret that pays for a log or
+  join box is the one of the gateway that gets the request
+  (`State::enrollment` in `client/gateway.rs`; task 5 of stage B replaces
+  it with tokens).
 - `join` finds the gateway of a code by its pin (`Client::gateway_of` in
   `client.rs`). a new pin adds a gateway with no secret; with no way to pay
   there, the join needs no payment: a joiner makes no log. a server that
@@ -308,12 +334,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   `new_chat_asks_for_a_name_first`.
 - screens of a personal invitation: `/contact access`
   (`Action::ContactAccess`, `Command::CreateInvitation`,
-  `Client::create_invitation` on the home gateway, `GatewayView.home`) in
-  `im-app/src/{commands,state,worker}.rs`; the GUI "+ New" menu has
-  "Contact code (the chat only)" and "Invitation with access (uses 1 of N)"
-  (`im-gui/src/views/new_chat.rs`, `model/members.rs` `access_invitation`,
-  off with the reason at no registration, at 0, and in the delay). a state
-  with no registration or no invitation answers locally
+  `Client::create_invitation_on` on the selected server,
+  `GatewayView.can_create`) in `im-app/src/{commands,state,worker}.rs`; the
+  GUI "+ New" menu has "Contact code (the chat only)" and "Invitation with
+  access (uses 1 of N)" (`im-gui/src/views/new_chat.rs`, `model/members.rs`
+  `access_invitation`, off with the reason at no registration, at 0, and in
+  the delay). a state with no registration or no invitation answers locally
   (`AppState::no_invitation`). `Start::begin` shows "This invitation was
   already used; you have the chat only" when `Client::right_used`;
   `failure_of` maps `RedeemProblem` to the first-start form. shared texts
@@ -351,6 +377,21 @@ change. the state is of 2026-11-21. the file of each module is in the
 - tests: `im-evidence/tests/direct_chat.rs`, `chat_view.rs`.
 
 ## groups
+
+- explicit server selection: `im-app/src/servers.rs`,
+  `Action::CreateGroupOn`, `ContactOn`, `ContactAccessOn` and matching
+  worker commands; `im-gui/src/views/new_chat/servers.rs`. no preselection
+  with multiple eligible servers. the group form keeps input until its own
+  view receives success; errors permit retry on the same server. tests:
+  `im-evidence/tests/gateways.rs`
+  `received_server_access_allows_a_group_without_a_chat`,
+  `a_group_uses_the_explicit_second_server`,
+  `implicit_creation_with_two_servers_requires_a_choice`,
+  `an_explicit_ineligible_server_never_falls_back`; app `servers` units,
+  `state.rs` explicit/cross-view creation tests, `commands.rs`
+  `creation_commands_accept_an_explicit_server` and invalid options; GUI
+  `phone_new_group_`, `phone_group_`,
+  `desktop_new_chat_requires_a_target_and_uses_its_invitation_budget`.
 
 - state: `GroupState` (`group/extension.rs`) in the MLS group context:
   title, admin rights, members-invite flag, roles, invitations.
@@ -460,10 +501,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   `an_enrolled_profile_cannot_offer_or_accept_and_gets_the_reason`
   (`im-app/tests/state.rs`),
   `an_unregistered_profile_cannot_invite_or_accept_an_ask` (`im-gui`).
-- the gate of the actions that make a log is `Snapshot.has_access` (access
-  on the home gateway), not `has_self`: an enrolled profile has access
-  before its self group. `has_self` stays for a device link and the devices
-  view.
+- `Snapshot.has_access` means access on any server. authorization to create
+  uses the selected `GatewayView.can_create`, not a profile default or
+  `has_self`: an enrolled profile has access before its self group.
+  `has_self` stays for a device link and the devices view.
 - tests: `im-app/tests/commands.rs` `access_ask_parses_a_member_name`,
   `views.rs` `status_shows_the_invitation_balance`,
   `the_info_line_is_only_the_gateway_of_the_chat`,
@@ -669,6 +710,31 @@ change. the state is of 2026-11-21. the file of each module is in the
   `ParticipantUITests` in
   [the fixture](../apps/ios/tests/participant/ParticipantUITests.m).
   source-bound menu targets remain the validated entry to this flow.
+  direct-chat headers and Info menu actions use the same native flow via
+  [the direct subject](../crates/im-gui/src/views/root/participant/direct.rs).
+  it preserves local rename, verification, server/access details, local
+  colors, and confirmed chat deletion. group participant pages have no
+  appearance item. pending setup disables verification; identity-change
+  warnings and current-code confirmation remain. tests: `direct_info_` in
+  Root and its direct subject, plus `testDirect` native fixture cases.
+
+- native group Info:
+  [group subject](../crates/im-gui/src/views/root/participant/group.rs) and
+  [UIKit pages](../apps/ios/native/GroupInfo.m) reuse the native session
+  for group headers and Info actions. name forms, member profile children,
+  invitations and bounded link options, selectable invitation code/QR,
+  requests, admin rights, and confirmed leave preserve existing app
+  operations. no group appearance item is offered. lists use 25-row pages;
+  member IDs and numbered-row snapshot generations prevent retargeting.
+  cached member ordering avoids a sort on each host poll. all writes
+  recheck readiness, permissions, and pending operations. tests:
+  `group_info_` in Root and its group subject, existing GUI group tests,
+  and `testGroup` cases in the native participant fixture. opt-in app-state
+  output binding drops a dismissed or misrouted late invitation code;
+  unbound terminal/desktop code behavior remains. tests:
+  `bound_invitation_output_` in
+  [app state tests](../crates/im-app/tests/state.rs). cancelled native Back
+  swipes keep the invitation code until the transition completes.
 
 - phone message controls: dialogs hide the chat composer until they close,
   preserving its draft; the composer keeps its own send-code confirmation.
@@ -823,14 +889,14 @@ change. the state is of 2026-11-21. the file of each module is in the
   the redeem itself: `access.rs`
   `an_enrolled_profile_gets_a_registration_by_a_voucher`.
 - GUI "+" menu: "Invitation with access" is off with "Checking the
-  invitations left…" until the worker read the balance of the home gateway,
-  so it does not go on and then off (`access_invitation` in
-  `model/members.rs`); an action that spends an invitation drops the kept
-  balance, and the worker reads it again in the next sync, not an hour
-  later (`balance_dropped` in `im-app/src/worker.rs`, test
-  `a_dropped_balance_is_read_again`); a reason line of a menu wraps in 300
-  px (`MENU_TEXT_WIDTH` in `views/mod.rs`). tests:
-  `the_access_choice_is_off_at_zero_balance`,
+  invitations left…" until the worker read the balance of the sole eligible
+  server; with multiple servers, the form chooses the target, so it does
+  not go on and then off (`access_invitation` in `model/members.rs`); an
+  action that spends an invitation drops the kept balance, and the worker
+  reads it again in the next sync, not an hour later (`balance_dropped` in
+  `im-app/src/worker.rs`, test `a_dropped_balance_is_read_again`); a reason
+  line of a menu wraps in 300 px (`MENU_TEXT_WIDTH` in `views/mod.rs`).
+  tests: `the_access_choice_is_off_at_zero_balance`,
   `a_long_reason_in_the_menu_wraps`.
 - GUI invitation sheet: the QR module is 2 to 4 px from the free width of
   the sheet (`module_size` in `views/new_chat.rs`); Copy and Close are
@@ -1182,7 +1248,8 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 - `im-core/src/client.rs`: `Client::initialize_from_code`,
   `Client::ensure_self`, `Snapshot.has_self`, `ChatView.can_create`;
-  `im-core/src/client/gateway.rs`: `State::{self_gateway, home, has_self}`,
+  `im-core/src/client/gateway.rs`:
+  `State::{self_gateway, self_group_gateway, has_self}`,
   `OwnDevices.gateway`, `AccessProblem`. a contact code or a group code
   starts a profile with the gateway of the code, no secret, and no self
   group. `join` runs at once. a link code or a voucher gives
@@ -1961,8 +2028,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` for Snowflake.
 - worker: `im-app/src/tor.rs` (`Tor`, `TorFactory`), `Command::SetBridges`,
   `Event::Tor`, `Event::Bridges` in `worker.rs`; `AppState.tor`,
-  `AppState.bridges`; no Tor on iOS. tests: `im-app` worker tests
-  (`an_onion_server_is_reached_through_the_dialer`,
+  `AppState.bridges`; the Arti factory also runs on iOS. tests: `im-app`
+  worker tests (`an_onion_server_is_reached_through_the_dialer`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,
   `bridges_set_before_unlock_reach_the_first_connection`,
   `new_bridges_restart_tor_and_the_watch_comes_back`,
@@ -1990,6 +2057,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   puts them into the app. tests:
   `opening_a_profile_shows_the_progress_of_tor`,
   `the_settings_set_tor_bridges`.
+- iOS: [native transport adapter](../apps/ios/native/Tor.m),
+  [Arti adapter](../crates/im-tor/src/ios.rs), pinned IPtProxy 5.10.0,
+  loopback unmanaged PT listeners, generation-bound cleanup, and one
+  controller per process. tests: `im-tor` unmanaged configuration and
+  native lease tests; [native fixture](../apps/ios/tests/tor/TorTests.m).
+  `phone_tor_connection_` tests cover chat/list progress and recovery. Tor
+  settings before login and in Devices share bridge-line validation and
+  Return submission.
+- iOS system-camera links: `CFBundleURLTypes`, scene cold/warm URL
+  delivery, bounded `tnom:` envelope validation, and zeroized pending
+  memory in Root. the code waits for unlock, then opens confirmation; first
+  setup prefills its code field. no automatic join. tests:
+  `phone_url_waits_for_unlock_and_opens_confirmation` and
+  `phone_url_prefills_setup_without_starting_it`.
 - setup failures by cause: `connection_failure` in `im-app/src/worker.rs`
   (`UnlockFailure::Endpoint`, `ServerKey`, `Tor`, `Refused`, `NoAnswer`;
   fixed texts), `InvalidEndpoint` and `PIN_MISMATCH` in `im-net`; a voucher

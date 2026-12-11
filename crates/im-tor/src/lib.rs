@@ -1,6 +1,8 @@
 //! Tor for the clients: Arti on a runtime of its own, behind the
 //! blocking `OnionDialer` of `im-net`.
 mod bridges;
+#[cfg(target_os = "ios")]
+mod ios;
 mod pipe;
 
 pub use im_core::client::Bridges;
@@ -77,6 +79,8 @@ pub struct ArtiDialer {
     bootstrap: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The dials that wait now: while one waits, Tor is connecting.
     waiting: AtomicUsize,
+    #[cfg(target_os = "ios")]
+    native: Option<bridges::Lease>,
 }
 
 impl ArtiDialer {
@@ -90,18 +94,27 @@ impl ArtiDialer {
             .thread_name("tor")
             .enable_all()
             .build()?;
-        // A missing program shows its name, not a silent wait.
-        for program in bridges::transports(&bridges, &programs).programs {
-            if !program.path.is_file() {
-                let name = program
-                    .path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                bail!("The bridge program {name} is missing");
+        #[cfg(not(target_os = "ios"))]
+        let config = {
+            for program in
+                bridges::transports(&bridges, &programs).programs
+            {
+                if !program.path.is_file() {
+                    let name = program
+                        .path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    bail!("The bridge program {name} is missing");
+                }
             }
-        }
-        let config = bridges::config(&dirs, &bridges, &programs)?;
+            bridges::config(&dirs, &bridges, &programs)?
+        };
+        #[cfg(target_os = "ios")]
+        let (config, native) = {
+            drop(programs);
+            ios::configure(&dirs, &bridges)?
+        };
         let client = {
             let _inside = runtime.enter();
             TorClient::with_runtime(TokioRustlsRuntime::current()?)
@@ -117,6 +130,8 @@ impl ArtiDialer {
             failure: Arc::default(),
             bootstrap: Mutex::default(),
             waiting: AtomicUsize::new(0),
+            #[cfg(target_os = "ios")]
+            native,
         }))
     }
 
@@ -126,6 +141,10 @@ impl ArtiDialer {
     /// Tor of the profile: with bridges, Arti cannot start without it.
     pub fn stop(&self) {
         if let Some(runtime) = lock(&self.runtime).take() {
+            #[cfg(target_os = "ios")]
+            if let Some(native) = &self.native {
+                native.stop();
+            }
             runtime.shutdown_timeout(STOP_WAIT);
         }
         lock(&self.client).take();
@@ -447,15 +466,23 @@ mod tests {
         let tor = offline(&dir);
         assert!(tor.dial(NAME, 443, soon(), NAME).is_err());
         assert!(matches!(tor.status(), TorStatus::Failed(_)));
+        // Hold bootstrap entry so the retry stays observable once its
+        // dial starts, independent of thread scheduling or a quick error.
+        let bootstrap = lock(&tor.bootstrap);
         let again = tor.clone();
         let dial = std::thread::spawn(move || {
             again.dial(NAME, 443, soon(), NAME).is_err()
         });
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(
-            !matches!(tor.status(), TorStatus::Failed(_)),
-            "a new dial must start Tor again"
-        );
+        let limit = Instant::now() + Duration::from_secs(10);
+        while tor.waiting.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < limit,
+                "the retry dial did not start"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(tor.status(), TorStatus::Connecting(_)));
+        drop(bootstrap);
         assert!(dial.join().unwrap());
         tor.stop();
     }

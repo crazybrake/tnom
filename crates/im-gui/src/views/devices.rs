@@ -122,6 +122,21 @@ impl DevicesSheet {
         });
         let tor_line = super::tor::line_field(window, cx);
         let subscriptions = vec![
+            cx.subscribe_in(
+                &tor_line,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        super::tor::add_line(
+                            &this.bridge,
+                            this.view,
+                            &this.tor_line,
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ),
             cx.observe(&bridge, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &password,
@@ -1266,6 +1281,25 @@ mod tests {
         cx.simulate_click(at, Default::default());
         cx.run_until_parked();
         assert_eq!(performed(&bridge, cx), ["SetCodeWarning false"]);
+    }
+
+    #[gpui::test]
+    fn the_settings_add_tor_line_by_return(cx: &mut TestAppContext) {
+        let (sheet, bridge, cx) =
+            setup(cx, snapshot(vec![device("Laptop", true, true)]));
+        show(&bridge, cx);
+        sheet.update_in(cx, |s, window, cx| {
+            s.tor_line.update(cx, |f, cx| {
+                f.set_value("obfs4 192.0.2.1:443", window, cx);
+                f.focus(window, cx);
+            });
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            performed(&bridge, cx),
+            ["AddBridge obfs4 192.0.2.1:443"]
+        );
     }
 
     #[gpui::test]

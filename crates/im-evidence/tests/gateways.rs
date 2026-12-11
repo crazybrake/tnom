@@ -98,7 +98,7 @@ fn one_gateway_down_leaves_the_others_working() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = alice.create_contact(&named("Chat"))?;
+    let code = alice.create_contact_on(0, &named("Chat"))?;
     let bob_a = bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let alice_a = alice.snapshot()?.chats[0].id.clone();
@@ -216,7 +216,7 @@ fn a_reopened_profile_keeps_each_chat_on_its_gateway() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = alice.create_contact(&named("Chat"))?;
+    let code = alice.create_contact_on(0, &named("Chat"))?;
     let bob_a = bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let (alice_b, bob_b) = chat_on_b(&mut alice, &mut bob)?;
@@ -245,7 +245,7 @@ fn a_chat_on_another_gateway_goes_to_a_linked_device() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = alice.create_contact(&named("Chat"))?;
+    let code = alice.create_contact_on(0, &named("Chat"))?;
     bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     let alice_a = alice.snapshot()?.chats[0].id.clone();
@@ -296,7 +296,7 @@ fn a_pass_with_each_gateway_down_has_no_answer() -> Result<()> {
     let (fixture, b) = two()?;
     let mut alice = client(&fixture, &b, "a", true)?;
     let mut bob = client(&fixture, &b, "b", true)?;
-    let code = alice.create_contact(&named("Chat"))?;
+    let code = alice.create_contact_on(0, &named("Chat"))?;
     bob.join(&code)?;
     pump(&mut alice, &mut bob)?;
     bob.sync()?;
@@ -305,5 +305,289 @@ fn a_pass_with_each_gateway_down_has_no_answer() -> Result<()> {
     b.shared.fault(Fault::Down);
     assert!(bob.sync().is_err());
     assert!(!bob.last_pass_answered(), "nothing answered");
+    Ok(())
+}
+
+#[test]
+fn a_group_uses_the_explicit_second_server() -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "explicit-group", true)?;
+    let before = fixture.shared.requests();
+    let chat = alice.create_group_on(B, "Second server")?;
+    assert_eq!(gateway_of(&alice.snapshot()?, &chat), b.name());
+    assert_eq!(fixture.shared.requests(), before);
+    Ok(())
+}
+
+#[test]
+fn received_server_access_allows_a_group_without_a_chat() -> Result<()> {
+    let (fixture, b) = two()?;
+    drop(fixture.client("server-access")?);
+    fixture.edit_state("server-access", |state| {
+        state["gateways"][0]["registration"] = serde_json::Value::Null;
+        state["gateways"][0]["enrollment"] = serde_json::Value::Null;
+        state["gateways"][0]["from_code"] = true.into();
+    })?;
+    let mut alice = fixture.reopen("server-access")?;
+    assert!(!alice.snapshot()?.has_access);
+    alice.redeem(&b.voucher())?;
+    let snapshot = alice.snapshot()?;
+    assert!(snapshot.chats.is_empty());
+    assert!(snapshot.has_access);
+    assert!(!view(&snapshot, 0).can_create);
+    assert!(view(&snapshot, B).can_create);
+    let before = fixture.shared.requests();
+    let chat = alice.create_group_on(B, "Granted server")?;
+    assert_eq!(gateway_of(&alice.snapshot()?, &chat), b.name());
+    assert_eq!(fixture.shared.requests(), before);
+    Ok(())
+}
+
+#[test]
+fn implicit_creation_with_two_servers_requires_a_choice() -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "ambiguous", true)?;
+    let a_before = fixture.shared.requests();
+    let b_before = b.shared.requests();
+    assert!(alice.create_group("Choose a server").is_err());
+    assert!(alice.create_contact(&named("Contact")).is_err());
+    assert!(alice.create_invitation(&named("Invitation")).is_err());
+    assert_eq!(fixture.shared.requests(), a_before);
+    assert_eq!(b.shared.requests(), b_before);
+    Ok(())
+}
+
+#[test]
+fn an_explicit_ineligible_server_never_falls_back() -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "no-fallback", false)?;
+    let a_before = fixture.shared.requests();
+    let b_before = b.shared.requests();
+    assert!(alice.create_group_on(B, "No access").is_err());
+    assert!(alice.create_group_on(99, "Missing").is_err());
+    assert_eq!(fixture.shared.requests(), a_before);
+    assert_eq!(b.shared.requests(), b_before);
+    Ok(())
+}
+
+#[test]
+fn server_alias_is_local_persistent_and_does_not_change_routing(
+) -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "aliases", true)?;
+    let before = view(&alice.snapshot()?, B);
+    let requests = (fixture.shared.requests(), b.shared.requests());
+    alice.set_gateway_alias(B, Some("  Friends  "))?;
+    let named = view(&alice.snapshot()?, B);
+    assert_eq!(named.alias.as_deref(), Some("Friends"));
+    assert_eq!(named.display_name(), "Friends");
+    assert_eq!(
+        (named.name, named.endpoint),
+        (before.name, before.endpoint)
+    );
+    assert_eq!((fixture.shared.requests(), b.shared.requests()), requests);
+    drop(alice);
+    let mut alice = fixture.reopen("aliases")?;
+    assert_eq!(
+        view(&alice.snapshot()?, B).alias.as_deref(),
+        Some("Friends")
+    );
+    for bad in [
+        "bad\nname".to_owned(),
+        "x".repeat(65),
+        "bad\u{202e}name".to_owned(),
+    ] {
+        assert!(alice.set_gateway_alias(B, Some(&bad)).is_err());
+    }
+    assert!(alice.set_gateway_alias(999, Some("Missing")).is_err());
+    assert_eq!(
+        view(&alice.snapshot()?, B).alias.as_deref(),
+        Some("Friends")
+    );
+    alice.set_gateway_alias(B, Some("  "))?;
+    assert!(view(&alice.snapshot()?, B).alias.is_none());
+    alice.set_gateway_alias(B, Some("Again"))?;
+    alice.set_gateway_alias(B, None)?;
+    assert!(view(&alice.snapshot()?, B).alias.is_none());
+    let a = fixture.shared.requests();
+    alice.create_group_on(B, "Named server")?;
+    assert_eq!(fixture.shared.requests(), a);
+    Ok(())
+}
+
+#[test]
+fn the_last_group_server_is_a_local_preference_not_a_core_default(
+) -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "last-server", true)?;
+    assert_eq!(alice.appearance()?.last_group_server(), None);
+    let requests = (fixture.shared.requests(), b.shared.requests());
+    alice.remember_group_server(view(&alice.snapshot()?, B).key)?;
+    assert_eq!(
+        alice.appearance()?.last_group_server(),
+        Some(view(&alice.snapshot()?, B).key)
+    );
+    assert_eq!((fixture.shared.requests(), b.shared.requests()), requests);
+    assert!(alice
+        .remember_group_server(im_core::client::ServerKey([99; 32]))
+        .is_err());
+    assert!(alice.create_group("Still choose explicitly").is_err());
+    alice.set_appearance(
+        None,
+        im_core::client::AppearanceField::Background,
+        Some(0x123456),
+    )?;
+    drop(alice);
+    let alice = fixture.reopen("last-server")?;
+    assert_eq!(
+        alice.appearance()?.last_group_server(),
+        Some(view(&alice.snapshot()?, B).key)
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unused_server_is_removed_locally_with_its_alias_and_last_choice(
+) -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "remove-server", true)?;
+    alice.set_gateway_alias(B, Some("Unused"))?;
+    alice.remember_group_server(view(&alice.snapshot()?, B).key)?;
+    assert!(view(&alice.snapshot()?, B).remove_problem.is_none());
+    let requests = (fixture.shared.requests(), b.shared.requests());
+    alice.remove_gateway(B)?;
+    assert_eq!((fixture.shared.requests(), b.shared.requests()), requests);
+    assert_eq!(alice.appearance()?.last_group_server(), None);
+    assert!(!alice.snapshot()?.gateways.iter().any(|g| g.id == B));
+    assert!(alice.remove_gateway(B).is_err());
+    assert!(alice.remove_gateway(0).is_err());
+    drop(alice);
+    let mut alice = fixture.reopen("remove-server")?;
+    assert!(!alice.snapshot()?.gateways.iter().any(|g| g.id == B));
+    assert_eq!(alice.appearance()?.last_group_server(), None);
+    alice.sync()?;
+    assert_eq!(b.shared.requests(), requests.1);
+    Ok(())
+}
+
+#[test]
+fn a_server_with_a_chat_or_device_sync_cannot_be_removed() -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "used-server", true)?;
+    alice.create_group_on(B, "Keep history")?;
+    let before = alice.snapshot()?;
+    assert!(view(&before, B).remove_problem.is_some());
+    assert!(alice.remove_gateway(B).is_err());
+    assert_eq!(alice.snapshot()?.chats.len(), before.chats.len());
+    alice.link_device(common::PASSWORD)?;
+    let own = alice
+        .snapshot()?
+        .gateways
+        .into_iter()
+        .find(|g| g.self_group)
+        .unwrap();
+    assert!(own.remove_problem.is_some());
+    assert!(alice.remove_gateway(own.id).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_removed_server_key_never_selects_a_different_server_after_reopen(
+) -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "counter", true)?;
+    let removed_key = view(&alice.snapshot()?, B).key;
+    alice.remove_server(removed_key)?;
+    drop(alice);
+    let mut alice = fixture.reopen("counter")?;
+    let third = fixture.second()?;
+    let mut sender = client(&fixture, &third, "third-owner", true)?;
+    let invitation =
+        sender.create_contact_on(B, &named("Different server"))?;
+    alice.join(&invitation)?;
+    let server = alice
+        .snapshot()?
+        .gateways
+        .into_iter()
+        .find(|g| g.endpoint == third.connection.endpoint)
+        .unwrap();
+    assert_ne!(server.key, removed_key);
+    assert!(server.alias.is_none());
+    let requests = (
+        fixture.shared.requests(),
+        b.shared.requests(),
+        third.shared.requests(),
+    );
+    assert!(alice
+        .create_group_at(removed_key, "Stale selection")
+        .is_err());
+    assert_eq!(
+        (
+            fixture.shared.requests(),
+            b.shared.requests(),
+            third.shared.requests()
+        ),
+        requests
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_server_aliases_migrate_to_pinned_keys_without_losing_other_names(
+) -> Result<()> {
+    let (fixture, b) = two()?;
+    let alice = client(&fixture, &b, "legacy-aliases", true)?;
+    let first = view(&alice.snapshot()?, 0).key;
+    let second = view(&alice.snapshot()?, B).key;
+    drop(alice);
+    {
+        let mut vault = im_core::vault::Vault::open(
+            &fixture.root.path().join("legacy-aliases"),
+            common::PASSWORD,
+        )?;
+        vault.transaction(|conn| {
+            im_core::vault::record_put(
+                conn,
+                "gateway-aliases-v1",
+                &serde_json::json!({"0":"First", "1":"Old onion"}),
+            )
+        })?;
+    }
+    let mut alice = fixture.reopen("legacy-aliases")?;
+    assert_eq!(
+        view(&alice.snapshot()?, B).alias.as_deref(),
+        Some("Old onion")
+    );
+    alice.set_server_alias(second, Some("Friends"))?;
+    assert_eq!(
+        view(&alice.snapshot()?, 0).alias.as_deref(),
+        Some("First")
+    );
+    drop(alice);
+    {
+        let mut vault = im_core::vault::Vault::open(
+            &fixture.root.path().join("legacy-aliases"),
+            common::PASSWORD,
+        )?;
+        vault.transaction(|conn| {
+            let aliases: serde_json::Value =
+                im_core::vault::record_get(conn, "server-aliases-v1")?
+                    .unwrap();
+            assert_eq!(aliases[first.to_string()], "First");
+            assert_eq!(aliases[second.to_string()], "Friends");
+            assert!(im_core::vault::record_get::<serde_json::Value>(
+                conn,
+                "gateway-aliases-v1"
+            )?
+            .is_none());
+            Ok(())
+        })?;
+    }
+    let mut alice = fixture.reopen("legacy-aliases")?;
+    alice.remove_server(second)?;
+    assert_eq!(
+        view(&alice.snapshot()?, 0).alias.as_deref(),
+        Some("First")
+    );
     Ok(())
 }

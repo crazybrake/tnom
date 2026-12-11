@@ -3,7 +3,7 @@ use super::shell::Shell;
 use super::theme::{self, Icon, PHONE_CONTROL_SIZE};
 use super::windows::TRAFFIC_LIGHTS;
 use crate::model::chat_menu::phone_chat_actions;
-use crate::model::header::{header_lines, Subtitle};
+use crate::model::header::{header_lines, tor_connection, Subtitle};
 use crate::model::layout::Layout;
 use gpui::{
     div, prelude::FluentBuilder, px, Context, Div, InteractiveElement,
@@ -11,6 +11,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::spinner::Spinner;
 use gpui_component::{
     ActiveTheme, FocusableExt, Selectable, Sizable, Size,
 };
@@ -110,7 +111,34 @@ impl Shell {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(title.clone()),
         );
-        if subtitle != Subtitle::None {
+        let progress = crate::mobile::is_phone(cx)
+            .then(|| tor_connection(state, Some(chat)))
+            .flatten();
+        if let Some(progress) = progress {
+            let color = if progress.connecting() { muted } else { warn };
+            text = text.child(
+                div()
+                    .debug_selector(|| "chat-connection-progress".into())
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(t.text_small)
+                    .text_color(color)
+                    .when(
+                        progress.connecting() && !cx.reduce_motion(),
+                        |line| {
+                            line.child(
+                                Spinner::new()
+                                    .with_size(Size::Small)
+                                    .color(color),
+                            )
+                        },
+                    )
+                    .child(
+                        div().min_w_0().truncate().child(progress.text()),
+                    ),
+            );
+        } else if subtitle != Subtitle::None {
             let color = if subtitle.warns() { warn } else { muted };
             text = text.child(
                 div()

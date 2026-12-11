@@ -200,10 +200,9 @@ fn registered_on(
         .is_none_or(|gateway| gateway.registered)
 }
 
-/// " on SERVER" for the home gateway, where a new chat or invitation is
-/// made; empty while no gateway is known.
+/// " on SERVER" only when there is one eligible creation server.
 pub fn on_server(gateways: &[im_core::client::GatewayView]) -> String {
-    im_app::text::home_server(gateways)
+    im_app::text::only_creation_server(gateways)
         .map(|name| format!(" on {name}"))
         .unwrap_or_default()
 }
@@ -222,7 +221,7 @@ pub enum AccessInvitation {
 }
 
 /// The state of the "Invitation with access" choice. The invitation
-/// is made on the home gateway. It needs a registration there (the
+/// is made on the only eligible server. It needs a registration there (the
 /// rule of `chat_registered`) and an invitation left. In the delay of
 /// an invited person, or at 0, the choice is off. An unknown balance
 /// blocks nothing: the core checks again.
@@ -231,17 +230,32 @@ pub fn access_invitation(
 ) -> AccessInvitation {
     use im_core::client::AccessProblem;
     const LABEL: &str = "Invitation with access";
-    let home = gateways.iter().find(|gateway| gateway.home);
-    if let Some(home) = home {
-        if !registered_on(gateways, &home.name) {
+    let eligible: Vec<_> =
+        gateways.iter().filter(|g| g.can_create).collect();
+    if eligible.len() > 1 {
+        if eligible.iter().any(|g| {
+            g.registered
+                && g.invite_balance.is_some_and(|(left, _)| left > 0)
+        }) {
+            return AccessInvitation::On(LABEL.into());
+        }
+        let reason = if eligible.iter().any(|g| g.registered) {
+            "No server has invitations available now"
+        } else {
+            AccessProblem::NoRegistration.description()
+        };
+        return AccessInvitation::Off(LABEL.into(), reason.into());
+    }
+    if let Some(server) = eligible.first() {
+        if !server.registered {
             return AccessInvitation::Off(
                 format!("{LABEL}{}", on_server(gateways)),
                 AccessProblem::NoRegistration.description().to_owned(),
             );
         }
-        if let Some((0, next_at)) = home.invite_balance {
+        if let Some((0, next_at)) = server.invite_balance {
             let day = im_app::time::day(next_at);
-            let reason = if home.invite_delayed && next_at > 0 {
+            let reason = if server.invite_delayed && next_at > 0 {
                 format!("A new member can invite from {day}")
             } else if next_at > 0 {
                 format!(
@@ -256,7 +270,7 @@ pub fn access_invitation(
                 reason,
             );
         }
-        let Some((left, _)) = home.invite_balance else {
+        let Some((left, _)) = server.invite_balance else {
             // the worker reads the balance after the profile opens; until
             // then the item waits, so that it does not go on and then off.
             return AccessInvitation::Off(
@@ -422,6 +436,22 @@ mod tests {
             member(4, "rob", Role::Reader, false),
         ];
         chat
+    }
+
+    #[test]
+    fn a_second_server_with_the_same_name_uses_its_own_registration() {
+        let mut first = gateway(false, None);
+        first.id = 1;
+        first.can_create = false;
+        first.endpoint = "host.test:7443".into();
+        let mut second = gateway(true, Some((3, 0)));
+        second.id = 7;
+        second.self_group = false;
+        second.endpoint = "host.test:8443".into();
+        assert!(matches!(
+            access_invitation(&[first, second]),
+            AccessInvitation::On(_)
+        ));
     }
 
     #[test]
@@ -773,17 +803,21 @@ mod tests {
         balance: Option<(u32, u64)>,
     ) -> im_core::client::GatewayView {
         im_core::client::GatewayView {
+            key: im_core::client::ServerKey([0; 32]),
+            alias: None,
+            remove_problem: None,
             id: 0,
             name: "home".into(),
             endpoint: String::new(),
             registered,
+            can_create: true,
             chat_tokens: 0,
             problem: None,
             halted: None,
             halted_chat: None,
             invite_balance: balance,
             invite_delayed: false,
-            home: true,
+            self_group: true,
         }
     }
 

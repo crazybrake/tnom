@@ -15,6 +15,8 @@ targets:
     sources:
       - main.m
       - ../../native/Participant.m
+      - ../../native/GroupInfo.m
+      - ../../native/GroupCreation.m
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.im.participant-tests

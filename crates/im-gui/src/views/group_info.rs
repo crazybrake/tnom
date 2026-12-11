@@ -38,7 +38,7 @@ use im_core::group::{MemberId, Rights, Role};
 const LINK_RULE: &str = "Each join needs approval by an owner or admin";
 
 /// The rights of the admin role that an owner can change.
-const ADMIN_RIGHTS: [(u8, &str); 6] = [
+pub(super) const ADMIN_RIGHTS: [(u8, &str); 6] = [
     (Rights::SEND, "Send messages"),
     (Rights::INVITE, "Invite and answer requests"),
     (Rights::REMOVE, "Remove members"),

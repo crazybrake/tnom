@@ -42,5 +42,7 @@ PYCONFIG
 xcodegen generate --spec project.yml
 xcodebuild -project Im.xcodeproj -scheme Im -configuration Debug \
   -sdk "$ios_sdk" -destination "$ios_destination" \
-  -derivedDataPath "build/$ios_kind" CODE_SIGNING_ALLOWED=NO \
+  -derivedDataPath "build/$ios_kind" \
+  -clonedSourcePackagesDirPath "build/tor-packages/SourcePackages" \
+  CODE_SIGNING_ALLOWED=NO \
   "IM_RUST_LIBRARY=$CARGO_TARGET_DIR/$ios_target/debug/libim_ios.a" build

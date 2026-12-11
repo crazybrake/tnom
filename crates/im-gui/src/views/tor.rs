@@ -69,20 +69,29 @@ pub(crate) fn section(
     let add = super::form_button("tor-add-line", cx)
         .label("Add bridge line")
         .on_click(move |_, window, cx| {
-            let text = field.read(cx).text().to_string();
-            let text = text.trim();
-            if text.is_empty() {
-                return;
-            }
-            let action = Action::AddBridge(text.to_owned());
-            perform_in(&shared, view, action, cx);
-            field.update(cx, |state, cx| state.set_value("", window, cx));
+            add_line(&shared, view, &field, window, cx);
         });
     column
         .child(row)
         .child(super::form_input(line, cx))
         .child(div().debug_selector(|| "tor-add-line".into()).child(add))
         .into_any_element()
+}
+
+pub(crate) fn add_line(
+    bridge: &Entity<Bridge>,
+    view: ViewId,
+    field: &Entity<InputState>,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) {
+    let text = field.read(cx).text().to_string();
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    perform_in(bridge, view, Action::AddBridge(text.to_owned()), cx);
+    field.update(cx, |state, cx| state.set_value("", window, cx));
 }
 
 /// The field of one own bridge line.

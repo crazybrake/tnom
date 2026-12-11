@@ -11,6 +11,11 @@ work itself goes through the [plans](superpowers/README.md), the
 [backlog](backlog.md), and the [defects](../BUGS.md); this file only points
 to them. it is not a second list of tasks.
 
+the iOS integration `72c2d10` was checked on 2026-12-11 with the full
+workspace: 2255 passed, 16 ignored. it changes shared server selection and
+Tor paths used by scenarios 3, 5, 11, and 15. iOS builds and native tests
+do not change the terminal or macOS live marks, or the release scope.
+
 ## scope
 
 the owner decided on 2026-11-21:

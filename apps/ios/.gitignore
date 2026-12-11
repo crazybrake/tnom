@@ -6,3 +6,6 @@
 Local.xcconfig
 __pycache__/
 /tests/mask/MaskTests.xcodeproj/
+
+/tests/tor/TorTests.xcodeproj/
+/tests/tor/build/

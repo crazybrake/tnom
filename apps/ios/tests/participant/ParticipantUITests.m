@@ -1,23 +1,362 @@
 #import <XCTest/XCTest.h>
 
+static NSString *ServerElement(NSString *prefix, unsigned char value) {
+    NSMutableString *key = [NSMutableString new];
+    for (int i = 0; i < 32; ++i) [key appendFormat:@"%02x", value];
+    return [NSString stringWithFormat:@"%@-%@", prefix, key];
+}
+
 @interface ParticipantUITests : XCTestCase
 @property XCUIApplication *app;
 @end
 @implementation ParticipantUITests
 - (void)setUp {
     self.continueAfterFailure = NO;
+    XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
     self.app = [XCUIApplication new];
+    BOOL creation = [self.name containsString:@"testCreation"];
+    if (creation) self.app.launchArguments = [self.name containsString:@"AliasFailure"] ? @[@"--creation", @"--alias-fails"] : @[@"--creation"];
+    if (creation && [self.name containsString:@"Offline"]) self.app.launchArguments = @[@"--creation", @"--offline"];
+    if (creation && [self.name containsString:@"Landscape"]) self.app.launchArguments = @[@"--creation", @"--landscape"];
+    if (creation && [self.name containsString:@"UnavailableLast"]) self.app.launchArguments = @[@"--creation", @"--unavailable-last"];
+    BOOL direct = [self.name containsString:@"testDirect"];
+    if (direct) {
+        self.app.launchArguments = [self.name containsString:@"Pending"]
+            ? @[@"--direct", @"--pending"] : @[@"--direct"];
+    }
+    BOOL group = [self.name containsString:@"testGroup"];
+    if (group) {
+        self.app.launchArguments = [self.name containsString:@"Leave"]
+            ? @[@"--group", @"--can-leave"] : @[@"--group"];
+    }
     [self.app launch];
     [self.app.buttons[@"Open Amy"] tap];
-    XCTAssertTrue([self.app.navigationBars[@"Participant"]
+    NSString *title = creation ? @"Create group" : (direct || group ? @"Info" : @"Participant");
+    XCTAssertTrue([self.app.navigationBars[title]
         waitForExistenceWithTimeout:5]);
 }
 - (void)capture:(NSString *)name {
     XCTAttachment *image = [XCTAttachment
-        attachmentWithScreenshot:self.app.screenshot];
+        attachmentWithScreenshot:XCUIScreen.mainScreen.screenshot];
     image.name = name;
     image.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:image];
+}
+- (void)testCreationSelectAliasCreateAndShare {
+    XCUIElement *field = self.app.textFields[@"group-name-input"];
+    XCTAssertTrue([self.app.keyboards.firstMatch waitForExistenceWithTimeout:3]);
+    [field typeText:@"Test group"];
+    XCTAssertFalse(self.app.buttons[@"group-creation-primary"].enabled);
+    [self.app.cells[@"group-server-choice"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Choose server"] waitForExistenceWithTimeout:3]);
+    XCTAssertFalse(self.app.keyboards.firstMatch.exists);
+    [self.app.buttons[ServerElement(@"server-alias", 2)] tap];
+    XCUIElement *alias = self.app.textFields[@"server-alias-input"];
+    XCTAssertTrue([alias waitForExistenceWithTimeout:3]);
+    [alias typeText:@"Friends\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Choose server"] waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.staticTexts[@"Friends"].exists);
+    [self.app.cells[ServerElement(@"creation-server", 2)] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Create group"] waitForExistenceWithTimeout:3]);
+    XCTAssertEqualObjects(field.value, @"Test group");
+    XCTAssertTrue([self.app.keyboards.firstMatch waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.staticTexts[@"Friends"].exists);
+    XCTAssertTrue(self.app.buttons[@"group-creation-primary"].enabled);
+    [self capture:@"Create group with chosen alias"];
+    [self.app.buttons[@"group-creation-primary"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Invite participants"] waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"creation-invite-one"] tap];
+    XCTAssertTrue([self.app.cells[@"creation-invitation-summary"] waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.staticTexts[@"tnom:abcdefghijkl...mnopqrstuvwx"].exists);
+    [self.app.tables.firstMatch swipeUp];
+    [self.app.cells[@"creation-invite-copy"] tap];
+    [self.app.cells[@"creation-invite-share"] tap];
+    XCTAssertTrue([self.app.otherElements[@"ActivityListView"] waitForExistenceWithTimeout:3]);
+    [self capture:@"Invitation sharing"];
+    XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
+}
+- (void)checkServerIdentityWithKeyboard {
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.buttons[ServerElement(@"server-alias", 2)] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Server"] waitForExistenceWithTimeout:3]);
+    XCUIElement *address = self.app.staticTexts[@"server-editor-address"];
+    XCTAssertTrue([address waitForExistenceWithTimeout:3]);
+    XCTAssertEqualObjects(address.label, @"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd.onion:443");
+    XCUIElement *field = self.app.textFields[@"server-alias-input"];
+    [field typeText:@"Friends"];
+    XCTAssertTrue(address.hittable);
+    XCTAssertTrue(self.app.staticTexts[@"server-editor-name"].hittable);
+    XCTAssertTrue(field.hittable);
+    XCTAssertTrue(self.app.buttons[@"group-creation-primary"].hittable);
+    XCUIElement *keyboard = self.app.keyboards.firstMatch;
+    XCTAssertTrue([keyboard waitForExistenceWithTimeout:3]);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(address.frame), CGRectGetMinY(keyboard.frame) + 1);
+    XCTAssertGreaterThanOrEqual(CGRectGetMinY(field.frame), CGRectGetMaxY(address.frame));
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(field.frame), CGRectGetMinY(keyboard.frame) + 1);
+    [self capture:@"Server identity with keyboard"];
+    [self.app.tables.firstMatch swipeUp];
+    XCTAssertTrue(address.hittable);
+}
+- (void)testCreationServerIdentityWithKeyboard {
+    [self checkServerIdentityWithKeyboard];
+}
+- (void)testCreationServerIdentityLandscapeWithKeyboard {
+    NSPredicate *wide = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return self.app.frame.size.width > self.app.frame.size.height;
+    }];
+    XCTWaiterResult rotated = [XCTWaiter waitForExpectations:@[[[XCTNSPredicateExpectation alloc] initWithPredicate:wide object:self.app]] timeout:5];
+    XCTAssertEqual(rotated, XCTWaiterResultCompleted);
+    [self checkServerIdentityWithKeyboard];
+}
+- (void)testCreationRemembersLastChoiceWhenReopened {
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.cells[ServerElement(@"creation-server", 2)] tap];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    [self.app.buttons[@"Open Amy"] tap];
+    XCTAssertFalse(self.app.staticTexts[@"Choose server"].exists);
+    NSPredicate *onion = [NSPredicate predicateWithFormat:@"label CONTAINS %@", @".onion"];
+    XCUIElement *chosenName = [self.app.cells[@"group-server-choice"].staticTexts matchingPredicate:onion].firstMatch;
+    XCTAssertTrue(chosenName.exists);
+    [self.app.textFields[@"group-name-input"] typeText:@"Remembered"];
+    XCTAssertTrue(self.app.buttons[@"group-creation-primary"].enabled);
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.cells[ServerElement(@"creation-server", 1)] tap];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    [self.app.buttons[@"Open Amy"] tap];
+    XCTAssertTrue(self.app.staticTexts[@"First server"].exists);
+}
+- (void)testCreationUnavailableLastServerNeedsAChoice {
+    [self.app.textFields[@"group-name-input"] typeText:@"Unavailable"];
+    XCTAssertTrue(self.app.staticTexts[@"Choose server"].exists);
+    XCTAssertFalse(self.app.buttons[@"group-creation-primary"].enabled);
+}
+- (void)testCreationRemoveUnusedServerNeedsConfirmation {
+    [self.app.textFields[@"group-name-input"] typeText:@"Keep draft"];
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.cells[ServerElement(@"creation-server", 2)] tap];
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.buttons[ServerElement(@"server-alias", 2)] tap];
+    [self.app.tables.firstMatch swipeUp];
+    [self.app.cells[@"server-remove"] tap];
+    XCTAssertTrue([self.app.alerts[@"Remove server?"] waitForExistenceWithTimeout:3]);
+    [self.app.alerts.buttons[@"Cancel"] tap];
+    XCTAssertTrue(self.app.cells[@"server-remove"].exists);
+    [self.app.cells[@"server-remove"] tap];
+    [self.app.alerts.buttons[@"Remove"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Choose server"] waitForExistenceWithTimeout:3]);
+    XCTAssertFalse(self.app.cells[ServerElement(@"creation-server", 2)].exists);
+    [self.app.navigationBars.buttons.firstMatch tap];
+    XCTAssertEqualObjects(self.app.textFields[@"group-name-input"].value, @"Keep draft");
+    XCTAssertTrue(self.app.staticTexts[@"Choose server"].exists);
+    XCTAssertFalse(self.app.buttons[@"group-creation-primary"].enabled);
+}
+- (void)testCreationUsedServerCannotBeRemoved {
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.buttons[ServerElement(@"server-alias", 1)] tap];
+    [self.app.tables.firstMatch swipeUp];
+    XCTAssertTrue(self.app.staticTexts[@"Device setup or sync uses this server"].exists);
+    XCTAssertFalse(self.app.cells[@"server-remove"].enabled);
+}
+- (void)testCreationLandscapeKeepsNameAndServerReachable {
+    NSPredicate *wide = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return self.app.frame.size.width > self.app.frame.size.height;
+    }];
+    XCTWaiterResult rotated = [XCTWaiter waitForExpectations:@[[[XCTNSPredicateExpectation alloc] initWithPredicate:wide object:self.app]] timeout:5];
+    XCTAssertEqual(rotated, XCTWaiterResultCompleted);
+    XCUIElement *field = self.app.textFields[@"group-name-input"];
+    [field typeText:@"Landscape group"];
+    XCTAssertTrue([self.app.keyboards.firstMatch waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.cells[ServerElement(@"creation-server", 1)] tap];
+    XCTAssertEqualObjects(field.value, @"Landscape group");
+    XCTAssertTrue(self.app.buttons[@"group-creation-primary"].hittable);
+    [self capture:@"Create group landscape keyboard"];
+    [self.app.buttons[@"group-creation-primary"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Invite participants"] waitForExistenceWithTimeout:3]);
+}
+- (void)testCreationOfflineServerDisablesCreate {
+    [self.app.textFields[@"group-name-input"] typeText:@"Offline test"];
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.cells[ServerElement(@"creation-server", 1)] tap];
+    XCTAssertTrue(self.app.staticTexts[@"Server is offline"].exists);
+    XCTAssertFalse(self.app.buttons[@"group-creation-primary"].enabled);
+}
+- (void)testCreationAliasFailureRetainsKeyboardAndCanRetry {
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.buttons[ServerElement(@"server-alias", 2)] tap];
+    [self.app.textFields[@"server-alias-input"] typeText:@"Friends\n"];
+    XCTAssertTrue([self.app.staticTexts[@"Could not save alias"] waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.keyboards.firstMatch.exists);
+    XCTAssertEqualObjects(self.app.textFields[@"server-alias-input"].value, @"Friends");
+    [self.app.buttons[@"group-creation-primary"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Choose server"] waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.staticTexts[@"Friends"].exists);
+}
+- (void)testCreationCopiesTheFullInvitation {
+    [self.app.textFields[@"group-name-input"] typeText:@"Copy test"];
+    [self.app.cells[@"group-server-choice"] tap];
+    [self.app.cells[ServerElement(@"creation-server", 1)] tap];
+    [self.app.buttons[@"group-creation-primary"] tap];
+    [self.app.cells[@"creation-invite-link"] tap];
+    [self.app.tables.firstMatch swipeUp];
+    [self.app.cells[@"creation-invite-copy"] tap];
+    [self.app.buttons[@"group-creation-primary"] tap];
+    XCUIElement *inspect = self.app.buttons[@"Inspect clipboard"];
+    XCTAssertTrue([inspect waitForExistenceWithTimeout:3]);
+    [inspect tap];
+    XCTAssertEqualObjects(inspect.value, @"tnom:abcdefghijkl0123456789mnopqrstuvwx");
+}
+- (void)testGroupCancelledCodeSwipeKeepsInvitation {
+    [self.app.cells[@"group-info-52"] tap];
+    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+        waitForExistenceWithTimeout:3]);
+    XCUICoordinate *start = [self.app
+        coordinateWithNormalizedOffset:CGVectorMake(.01, .5)];
+    XCUICoordinate *end = [self.app
+        coordinateWithNormalizedOffset:CGVectorMake(.22, .5)];
+    [start pressForDuration:.1 thenDragToCoordinate:end
+        withVelocity:XCUIGestureVelocitySlow thenHoldForDuration:.5];
+    XCTAssertTrue([self.app.navigationBars[@"Invitation"]
+        waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.textViews[@"group-invitation-code"].exists);
+}
+- (void)testGroupNamesUseNativeReturn {
+    [self capture:@"Group Info"];
+    XCTAssertFalse(self.app.staticTexts[@"Appearance"].exists);
+    [self.app.cells[@"group-info-50"] tap];
+    XCUIElement *field = self.app.textFields[@"group-info-name"];
+    XCTAssertTrue([field waitForExistenceWithTimeout:3]);
+    XCTAssertTrue([self.app.keyboards.firstMatch
+        waitForExistenceWithTimeout:3]);
+    [field typeText:@"New Team\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.staticTexts[@"New Team"].exists);
+    [self.app.cells[@"group-info-51"] tap];
+    [self.app.textFields[@"group-info-name"] typeText:@"Local Tony\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+    XCTAssertFalse(self.app.buttons[@"Send"].exists);
+}
+- (void)testGroupMemberReturnsToGroup {
+    [self.app.cells[@"group-info-56"] tap];
+    [self.app.cells[@"group-info-64"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Participant"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"participant-alias"] tap];
+    [self.app.textFields[@"participant-alias-input"]
+        typeText:@"Local Amy\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Participant"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.navigationBars.buttons.firstMatch tap];
+    XCTAssertTrue([self.app.navigationBars[@"Members"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.navigationBars.buttons.firstMatch tap];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+}
+- (void)testGroupLinkUsesNativeFieldsAndCode {
+    [self.app.cells[@"group-info-53"] tap];
+    XCUIElement *uses = self.app.textFields[@"group-link-uses"];
+    XCTAssertTrue([uses waitForExistenceWithTimeout:3]);
+    XCTAssertEqualObjects(uses.value, @"50");
+    XCTAssertEqualObjects(
+        self.app.textFields[@"group-link-days"].value, @"7");
+    [uses typeText:@"10\n"];
+    [self.app.textFields[@"group-link-days"] typeText:@"2\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Invitation"]
+        waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.textViews[@"group-invitation-code"].exists);
+    XCTAssertTrue(self.app.navigationBars.buttons[@"Copy"].hittable);
+    [self capture:@"Group invitation"];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+}
+- (void)testGroupInvitationsRequestsAndRights {
+    [self.app.cells[@"group-info-57"] tap];
+    [self.app.cells[@"group-info-70"] tap];
+    XCTAssertTrue([self.app.alerts[@"Revoke invitation?"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.alerts.buttons[@"Cancel"] tap];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    [self.app.cells[@"group-info-58"] tap];
+    [self.app.cells[@"group-info-71"] tap];
+    XCTAssertTrue([self.app.alerts.buttons[@"Approve"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.alerts.buttons[@"Cancel"] tap];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    [self.app.cells[@"group-info-59"] tap];
+    XCTAssertTrue([self.app.switches[@"Send messages"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.switches[@"Send messages"] tap];
+    XCTAssertEqualObjects(self.app.switches[@"Send messages"].value, @"1");
+}
+- (void)testGroupLeaveRequiresConfirmation {
+    [self.app.tables.firstMatch swipeUp];
+    [self.app.cells[@"group-info-55"] tap];
+    XCTAssertTrue([self.app.alerts[@"Leave group?"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.alerts.buttons[@"Cancel"] tap];
+    XCTAssertTrue(self.app.navigationBars[@"Info"].exists);
+}
+- (void)testDirectInfoUsesChatActions {
+    XCTAssertFalse(self.app.cells[@"participant-role"].exists);
+    XCTAssertTrue(self.app.cells[@"direct-info-server"].exists);
+    XCTAssertTrue(self.app.staticTexts[@"Identity changed"].exists);
+    [self capture:@"Direct Info"];
+    [self.app.cells[@"participant-alias"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Chat name"]
+        waitForExistenceWithTimeout:3]);
+    XCUIElement *field = self.app.textFields[@"participant-alias-input"];
+    XCTAssertTrue([self.app.keyboards.firstMatch
+        waitForExistenceWithTimeout:3]);
+    [field typeText:@"Local Amy\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.staticTexts[@"Local Amy"].exists);
+    XCTAssertFalse(self.app.buttons[@"Send"].exists);
+}
+- (void)testDirectDeletionRequiresNativeConfirmation {
+    [self.app.cells[@"participant-remove"] tap];
+    XCTAssertTrue([self.app.alerts[@"Delete chat?"]
+        waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(self.app.alerts.buttons[@"Delete"].exists);
+    [self.app.alerts.buttons[@"Cancel"] tap];
+    XCTAssertTrue(self.app.navigationBars[@"Info"].exists);
+}
+- (void)testDirectAppearanceStaysNative {
+    [self.app.cells[@"direct-info-appearance"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Appearance"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"direct-info-color-102"] tap];
+    XCTAssertTrue(self.app.navigationBars[@"Appearance"].exists);
+    XCTAssertTrue(self.app.staticTexts[@"Chat circle"].exists);
+    [self capture:@"Direct colors"];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+}
+- (void)testDirectPendingCannotOpenVerification {
+    XCUIElement *verify = self.app.cells[@"participant-verify"];
+    [verify tap];
+    XCTAssertTrue(self.app.navigationBars[@"Info"].exists);
+    XCTAssertFalse(self.app.navigationBars[@"Verify identity"].exists);
+    XCTAssertTrue(self.app.staticTexts[
+        @"Waiting for the other person to connect."].exists);
+}
+- (void)testDirectVerificationShowsChangedIdentityWarning {
+    [self.app.cells[@"participant-verify"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Verify identity"]
+        waitForExistenceWithTimeout:3]);
+    NSPredicate *warning = [NSPredicate
+        predicateWithFormat:@"label BEGINSWITH %@",
+        @"The other person's identity changed."];
+    XCTAssertTrue([self.app.staticTexts matchingPredicate:warning]
+        .firstMatch.exists);
+    [self.app.cells[@"participant-match"] tap];
+    XCTAssertTrue([self.app.staticTexts[@"Verified"]
+        waitForExistenceWithTimeout:3]);
 }
 - (void)testProfileHeaderDoesNotOverlapAvatar {
     XCUIElement *header = [self.app.cells elementBoundByIndex:0];

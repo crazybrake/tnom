@@ -2,6 +2,7 @@
 #import "Composer.h"
 
 int im_ios_start(const char *profile);
+bool im_ios_open_url(const uint8_t *bytes, size_t length);
 bool im_ios_poll(void);
 bool im_ios_back(bool commit, float offset);
 bool im_ios_back_touch_allowed(float x, float y);

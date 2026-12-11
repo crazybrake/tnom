@@ -780,6 +780,13 @@ registered people.
 
 ### n1: network addresses and Tor
 
+new chats require an explicit server choice when several servers permit
+creation. gateway IDs, not display names, carry this choice through the
+worker. failure, missing access, or removal of the selected server does not
+authorize a fallback. this changes no pin, anonymity, or isolation rule:
+the chosen endpoint still decides the direct or onion path.
+
+
 - attack: a censor blocks the address of a server, or finds its host and
   takes it down; a server or a network observer learns the network address
   of each client.
@@ -839,13 +846,18 @@ registered people.
 - accepted exposure: a server with a direct address sees the network
   address of each client: Tor to a direct server is not in 0.1.
 - limit: timing and sizes still pass through Tor; a server and a global
-  observer can try to match them. the watch connection, the read markers,
-  and the time of each send show when the person uses the client; a server
-  together with the guard or the bridge of the client can match this
-  pattern to the network address. the iOS app has no Tor in 0.1.
+  observer can try to match them. the watch connection, read markers, and
+  send times show when the person uses the client. a server together with
+  the client's guard or bridge can match this to the network address. the
+  iOS development client embeds Arti and IPtProxy; iOS remains outside the
+  0.1 release scope. native bridge listeners are loopback-only and stop
+  with their lease, but an upstream transport dial can finish after stop.
+  IPtProxy state inherits iOS file protection and is excluded from backup;
+  transport logging is disabled. its upstream binary adds a pinned SwiftPM
+  supply-chain dependency.
 - limit: a profile with an onion server and a direct server shows its
   address to the direct server. the two servers can link the person only if
-  they share data, for example by the time of the messages of one chat.
+  they share data, for example by the timing of messages in one chat.
 - evidence: `the_direct_dial_refuses_an_onion_host_before_a_lookup`,
   `an_onion_endpoint_with_no_dialer_is_not_ready`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,

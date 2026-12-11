@@ -166,6 +166,19 @@ impl UnlockFlow {
         }
     }
 
+    /// A system link selects the matching code form, before submission.
+    pub fn incoming_code(&mut self, link: bool) {
+        if matches!(
+            self.screen,
+            Screen::Welcome | Screen::ServerCode | Screen::LinkCode
+        ) {
+            self.show(
+                if link { Screen::LinkCode } else { Screen::ServerCode },
+                None,
+            );
+        }
+    }
+
     /// The person compared the check words.
     pub fn link_seen(&mut self) {
         if self.screen != Screen::LinkSas {

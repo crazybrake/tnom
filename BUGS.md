@@ -83,18 +83,6 @@ requested behavior: allow the sender to recall an already sent server
 invitation. the effect on an invitation that has already been accepted
 still needs to be defined.
 
-## iOS chat Settings must open full screen with a swipe transition
-
-owner report on 2026-12-08: chat Settings must open full screen, with the
-same swipe-style transition as opening a chat from the chat list.
-
-cause: not investigated.
-
-requested fix: use full-screen navigation for chat Settings and match the
-chat-entry transition. this makes the existing
-[panel transition request](docs/backlog.md#ios-transitions-for-full-screen-panels)
-more specific.
-
 ## iOS startup failure leaves no clear recovery action
 
 owner report on 2026-12-05: after an in-place update, opening the app
@@ -432,27 +420,6 @@ a Mac app from the Dock does not. keep the log of a GUI in a file when the
 terminal is gone (`--log-file`), because standard output then goes nowhere.
 a check: start two GUI copies from a terminal, close the terminal, and see
 both windows stay.
-
-## the iPhone camera opens an invitation QR code in Messages
-
-found on 2026-11-21: the QR code of an invitation in `tnom-gui`, read with
-the camera of an iPhone.
-
-what a person sees: the camera reads the QR code and offers "Open in
-Messages". the code does not go to our app, and a tap opens Messages, which
-has nothing to do with it.
-
-cause: each code started with `im:`, and iOS registers `im:` as the URL
-scheme of iMessage. the camera treats the text of the QR code as a link of
-that scheme.
-
-state: on `master` each code starts with `tnom:`, a prefix of our own (the
-rename to tnom,
-[design](docs/superpowers/specs/2026-11-24-rename-tnom-design.md)). the
-camera no longer offers Messages. the fix ends when the iOS client
-registers the URL scheme `tnom:`, so that a tap opens our app; what the
-camera offers for a `tnom:` text with no app is not checked yet. the iOS
-client is on its own branch (`feat/ios-client`).
 
 ## a narrow window shows the chat Info and not the chat
 

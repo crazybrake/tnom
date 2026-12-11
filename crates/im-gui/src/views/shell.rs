@@ -80,6 +80,7 @@ pub struct Shell {
     pub(super) phone_info_close: Option<Task<()>>,
     pub(super) native_chat:
         Option<(u64, ChatId, String, gpui::Bounds<Pixels>)>,
+    pub(super) native_info: Option<(u64, ChatId)>,
     phone_open_sequence: u64,
     phone_circle_chats: Option<Vec<ChatId>>,
     /// A chat window moves when a person drags its header; the press
@@ -164,6 +165,14 @@ impl Shell {
             cx.observe_in(&bridge, window, |this, bridge, window, cx| {
                 this.check_gone(window, cx);
                 let state = &bridge.read(cx).session.state;
+                if this.native_info.as_ref().is_some_and(|(_, id)| {
+                    state
+                        .active_chat_of(this.view)
+                        .is_none_or(|c| &c.id != id)
+                        || !matches!(state.phase, Phase::Open)
+                }) {
+                    this.native_info = None;
+                }
                 let stale_menu = this
                     .phone_chat_actions_chat
                     .as_ref()
@@ -362,6 +371,7 @@ impl Shell {
             phone_info_open: None,
             phone_info_close: None,
             native_chat: None,
+            native_info: None,
             phone_open_sequence: 0,
             phone_circle_chats,
             bar_press: None,
@@ -823,6 +833,26 @@ impl Shell {
             || self.info.read(cx).open
         {
             return;
+        }
+        if crate::mobile::is_phone(cx)
+            && crate::mobile::native_member_menus(cx)
+        {
+            let state = &self.bridge.read(cx).session.state;
+            if let Some(chat) =
+                state.active_chat_of(self.view).filter(|chat| {
+                    matches!(
+                        chat.kind,
+                        im_core::group::GroupKind::Direct
+                            | im_core::group::GroupKind::Group
+                    )
+                })
+            {
+                let token = crate::mobile::native_menu_token();
+                self.native_info = Some((token, chat.id.clone()));
+                crate::mobile::present_member_menu(token, cx);
+                cx.notify();
+                return;
+            }
         }
         if crate::mobile::is_phone(cx) && !cx.reduce_motion() {
             self.phone_info_open = Some(cx.spawn(async |this, cx| {
@@ -1488,6 +1518,39 @@ mod tests {
         cx.add_window_view(|window, cx| {
             Shell::new(bridge, ViewId::MAIN, false, window, cx)
         })
+    }
+
+    #[gpui::test]
+    fn phone_tor_connection_is_shown_in_chat_and_list_headers(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |bridge, _| {
+            let state = &mut bridge.session.state;
+            let mut gateway = crate::model::fixtures::gateway(1, "tor");
+            gateway.endpoint = "example.onion:443".into();
+            state.snapshot.gateways = vec![gateway];
+            state.snapshot.chats[0].gateway = "tor".into();
+            state.tor = im_app::state::TorStatus::Connecting(37);
+        });
+        let (shell, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(900.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-connection-progress").is_some());
+        shell.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("app-connection-progress").is_some());
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.tor = im_app::state::TorStatus::Ready;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("app-connection-progress").is_none());
     }
 
     fn check_feed_tap(
@@ -3326,6 +3389,10 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.gateways =
+                vec![crate::model::fixtures::gateway(1, "Server")];
+        });
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
         let (screen, cx) = main_shell(bridge.clone(), cx);
         cx.simulate_resize(gpui::size(px(390.), px(700.)));
@@ -3351,6 +3418,10 @@ mod tests {
         let create = cx.debug_bounds("group-create").unwrap().center();
         cx.simulate_click(create, Default::default());
         cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| b
+            .session
+            .state
+            .group_creation_pending()));
         cx.simulate_click(plus, Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("list-actions-sheet").is_none());

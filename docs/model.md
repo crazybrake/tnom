@@ -42,6 +42,44 @@ is in [architecture.md](architecture.md); the frames are in
   remove when another device rotated the self log tokens first;
   `Client::clear_removal_lost` forgets it after the app showed it.
 
+## servers
+
+a server's canonical identity is `ServerKey`, the pinned TLS fingerprint
+already carried by its invitations. aliases and addresses are display and
+connection data. the native creation, alias, remember, and removal actions
+carry the fingerprint through the worker. legacy numerical gateway slots
+remain adapters for existing stored chat and self-group references; they
+must not become the identity of a new server operation.
+
+all servers of a profile are equal. a new group, new direct contact code,
+or personal invitation chooses its server for that operation. with multiple
+eligible servers the person chooses, or iOS shows the last chosen server if
+it is still usable. one eligible server is shown directly when no
+remembered choice exists. the visible choice can be changed for each
+operation and does not give one server a preferred role. an existing chat
+and its invitations remain bound to their own server.
+
+a server can have a local alias in this device's encrypted profile. it is
+only a display name; the endpoint, pinned key, and gateway ID retain their
+meaning. aliases are not sent to the server or synced to own devices. there
+is no separate count limit for servers. the state loader has a 16 MiB
+record limit; this is not a fixed number of servers.
+
+the self-group log also lives on one server. its stored `own.gateway`
+binding is a property of that log, not a preferred server for new chats.
+`self_group_gateway()` reads that binding; `GatewayView.self_group` marks
+it in runtime metadata. `GatewayView.can_create` describes creation access
+on each server, including an enrollment without a registration. profile
+`has_access` means that at least one server grants it. creation APIs with
+no explicit server accept only an unambiguous eligible choice.
+
+local removal is allowed only when the server has no chats, does not hold
+the own-device setup or sync binding, and its removal leaves a usable
+profile with at least one server. the operation forgets access and local
+metadata on this device; it does not revoke a remote registration or change
+another device. a new invitation, voucher, or own-device transfer can
+introduce the same server again.
+
 ## a chat
 
 - each chat is one MLS group and one log on a server (a gateway). a direct
@@ -81,8 +119,9 @@ the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
 
 | operation | where | what it does |
 | --- | --- | --- |
+| `set_server_alias`, `remove_server`, `create_group_at` | `gateway_alias.rs` | key-bound server labels, unused-server removal, and group creation |
 | `create_contact`, `join` | `client.rs` | a direct chat by a contact code |
-| `create_group`, `create_invite`, `revoke_invite`, `approve`, `reject` | `group.rs` | a group and its invitations |
+| `create_group_on`, `create_invite`, `revoke_invite`, `approve`, `reject` | `group.rs` | a group and its invitations |
 | `set_role`, `set_admin_rights`, `set_members_invite`, `set_title` | `group.rs`, `names.rs` | the group state, by a commit |
 | `remove_member` | `group.rs` | removes a person with all its leaves (`Plan::removes`); when the person loses write or manage, the chat rotates those tokens |
 | `leave` | `group.rs` | a remove proposal for each own leaf; another member commits it; this device deletes the group |

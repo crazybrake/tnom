@@ -171,6 +171,7 @@ fn every_registry_entry_parses_to_an_action() {
             "device" => "link",
             "access" => "accept",
             "contact" => "Ann",
+            "group" => "Team",
             _ if spec.args.starts_with('[') || spec.args.is_empty() => "",
             _ => "x",
         };
@@ -532,7 +533,7 @@ fn help_for_a_place_lists_only_its_commands() {
     };
     let lines = help_lines_for(direct).join("\n");
     assert!(lines.contains("/verify [MEMBER] compare"));
-    assert!(lines.contains("/group NAME"));
+    assert!(lines.contains("/group [--server ID] NAME"));
     assert!(!lines.contains("/invite"));
     let owner =
         Place { group: true, rights: Rights(Rights::ALL), ..direct };
@@ -1103,4 +1104,29 @@ fn a_bridges_file_skips_comments() {
     );
     assert_eq!(read_bridges("# none\n\n"), Err(BridgeProblem::Empty));
     assert_eq!(read_bridges("meek_lite x"), Err(BridgeProblem::Transport));
+}
+
+#[test]
+fn creation_commands_accept_an_explicit_server() {
+    assert!(matches!(run("/group --server 7 Team A"),
+        Action::CreateGroupOn(7, name) if name == "Team A"));
+    assert!(matches!(run("/contact --server 0 Ann | Work"),
+        Action::ContactOn(0, new)
+            if new.name == "Ann" && new.note.as_deref() == Some("Work")));
+    assert!(matches!(run("/contact access --server 7 Bob"),
+        Action::ContactAccessOn(7, new) if new.name == "Bob"));
+}
+
+#[test]
+fn invalid_server_options_are_usage_errors() {
+    for input in [
+        "/group --server 7",
+        "/group --server +7 Team",
+        "/group --server -1 Team",
+        "/group --server 4294967296 Team",
+        "/contact --server x Ann",
+        "/contact access --server 7",
+    ] {
+        assert!(usage(input), "{input}");
+    }
 }

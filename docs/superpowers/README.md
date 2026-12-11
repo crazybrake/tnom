@@ -5,7 +5,7 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-12-10.
+of 2026-12-11.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
@@ -46,6 +46,12 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| Equal servers | explicit server choice for new groups and direct codes | [plan](plans/2026-12-11-equal-servers.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
+| Native group creation | UIKit creation, server aliases, and compact invitations | [plan](plans/2026-12-11-native-group-creation.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
+| Server management | remembered selection, pinned identity, unused-server removal | [plan](plans/2026-12-11-server-management.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
+| iOS Tor | same onion routing and bridges with in-process mobile transports | [plan](plans/2026-12-11-ios-tor.md) | merged to `master` on 2026-12-11; integration `72c2d10`: workspace 2255 passed/16 ignored; native transport tests 6 passed; iPhone and simulator builds passed; public bridge and physical Camera handoff checks pending |
+| iOS group Info | reuse the accepted UIKit chat Info style without group appearance | [plan](plans/2026-12-11-ios-group-info.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
+| iOS direct-chat Info | reuse the native UIKit navigation flow | [plan](plans/2026-12-11-ios-direct-info.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
 | iOS participant screen | native profile and child pages with swipe navigation | [plan](plans/2026-12-10-ios-participant-screen.md) | implemented on `feat/ios-native-participant-screen`; GUI 455 passed/1 ignored; UIKit 8 passed/1 hardware skip; review fix accepted; signed source `70acf8c` installed on iPhone without launch; owner accepted the screen; physical-keyboard check pending; merged to `master`; merged workspace 2134 passed/14 ignored |
 | iOS native participant menus | reuse UIKit style and member permissions | [plan](plans/2026-12-10-ios-native-member-menu.md) | implemented on `fix/ios-native-member-menu`; workspace 2093 passed/14 ignored; dynamic Send GUI 446 passed/1 ignored; new UIKit cases passed; signed dynamic-Send update installed on iPhone without launch; participant entry superseded by the accepted UIKit profile; merged to `master` |
 | iOS native composer | [design](specs/2026-12-08-ios-native-composer-design.md) | [plan](plans/2026-12-08-ios-native-composer.md) | implemented at `4fdd7a3` on `feat/ios-message-menu`; 434 GUI checks passed, one ignored; native composer 8 passed; installed without launch; owner positive iPhone check on 2026-12-08; legacy fixture failures recorded; merged to `master` at `33e1a33` |

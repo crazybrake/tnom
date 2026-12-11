@@ -907,7 +907,7 @@ impl Client {
         self.vault.transaction(|conn| {
             let mut stored = State::load(conn)?;
             ensure!(
-                stored.add_gateway(connection) == id,
+                stored.add_gateway(connection)? == id,
                 "gateway changed"
             );
             stored.gateway_mut(id)?.pending = pending;

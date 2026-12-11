@@ -979,7 +979,7 @@ impl Client {
 
     /// Makes a transfer log on the first gateway.
     pub fn test_transfer_log(&mut self) -> Result<Option<LogRef>> {
-        let gateway = self.state()?.home()?.id;
+        let gateway = self.state()?.self_group_gateway()?.id;
         Ok(self.transfer_log(gateway)?.map(|(log, _)| log))
     }
 }

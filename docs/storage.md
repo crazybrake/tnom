@@ -50,6 +50,11 @@ the app session cancels network waits when it locks, saves queued draft
 writes, and acknowledges the lock after dropping the vault. a second client
 gets the typed error `ProfileBusy`.
 
+a creation form's selected server and pending result are runtime state.
+there is no stored preferred server. the runtime `GatewayView` fields
+`can_create` and `self_group` do not change the vault or wire format. each
+chat and the self-group log retain their existing stored gateway IDs.
+
 `gui.json` is an optional file of `tnom-gui` in the profile directory. it
 is plain text, so it holds only values that say nothing about the chats:
 the switches `touch_id` and `show_text`, the list width, and the place and
@@ -68,14 +73,18 @@ state of Arti (guards, directory cache) is in `<profile>.tor/state` and
 key of the person and no address of a server, but it shows that the profile
 uses Tor, and Arti keeps there the descriptors and the identities of the
 bridges in use, so an own bridge line (address and `cert=`) is readable
-there too, also after `/tor no-bridges`. the worker reads the encrypted
-`gui-appearance-v1` record before opening the chat screen. the record holds
-iOS app colors and each chat's optional overrides. automatic circle palette
-indices use the same record. earlier group assignments are kept, and
-missing chat assignments are filled when the iOS client loads its colors.
-these choices stay on this device. a pending group title change keeps its
-local preview in the encrypted pending commit. a client applies that title
-to the local view until the commit merges or loses a race.
+there too, also after `/tor no-bridges`. on iOS, IPtProxy uses the
+`transports` subdirectory of the Arti state directory, with inherited iOS
+file protection and backup exclusion. transport logging is disabled.
+pending system-camera codes stay in zeroized memory, with no pending-code
+file. the worker reads the encrypted `gui-appearance-v1` record before
+opening the chat screen. the record holds iOS app colors and each chat's
+optional overrides. automatic circle palette indices use the same record.
+earlier group assignments are kept, and missing chat assignments are filled
+when the iOS client loads its colors. these choices stay on this device. a
+pending group title change keeps its local preview in the encrypted pending
+commit. a client applies that title to the local view until the commit
+merges or loses a race.
 
 the read marker of each chat is `read_seq` in the encrypted client state:
 the log `seq` of the last incoming text that the person read, and 0 when
@@ -163,6 +172,22 @@ second independently committed database as a substitute for one shared
 transaction.
 
 ## client records
+
+the device-local `server-aliases-v1` record maps pinned TLS fingerprints to
+aliases. `ServerKey` serializes as 64 hexadecimal characters. the default
+is an empty map. names are trimmed, use at most 64 UTF-8 bytes, and follow
+the safe group-title rule. blank removes an alias; example: `Friends`.
+older `gateway-aliases-v1` entries are resolved through the stored server
+pin. the first mutation copies all known aliases into the key map and
+removes the old record in the same transaction. no plaintext file is used.
+
+the encrypted `gui-appearance-v1` record also holds `last_group_server`,
+default none, as a pinned fingerprint. it is a local UI suggestion and is
+not sent through device sync. removing an unused server clears its alias
+and remembered choice in the same transaction as the server row. the
+existing client-state schema, chat references, and own-device bindings keep
+their compatible format; new server actions resolve fingerprints to those
+storage references immediately before the operation.
 
 application tables, all inside the encrypted database, represent:
 

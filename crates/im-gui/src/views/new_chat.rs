@@ -1,5 +1,6 @@
 //! The chat list's plus menu, its forms, and the generated invitation.
 //! Codes stay in zeroized memory here.
+mod servers;
 use super::onboarding::Fields;
 use super::{
     buttons, form_button, form_input, layer, nothing, perform_in,
@@ -7,8 +8,9 @@ use super::{
 };
 use crate::bridge::Bridge;
 use crate::model::members::{
-    access_invitation, contact_label, on_server, AccessInvitation,
+    access_invitation, contact_label, AccessInvitation,
 };
+
 use crate::model::qr::QrModules;
 use gpui::{
     anchored, canvas, deferred, div, fill, point, prelude::FluentBuilder,
@@ -38,11 +40,14 @@ const MODULE: f32 = 4.;
 // `p_5` of `sheet` in views/mod.rs.
 const SHEET_PADDING: f32 = 20.;
 const BAD_TITLE: &str = "Use a title of 1 to 64 bytes without line breaks";
+const CREATE_GROUP_HINT: &str = "Choose a server and a title. \
+    Invite people after creation.";
 
 struct ShownCode {
     code: Zeroizing<String>,
     qr: Rc<QrModules>,
     gives_access: bool,
+    server: String,
 }
 
 pub struct NewChat {
@@ -62,8 +67,12 @@ pub struct NewChat {
     pub(crate) note: Entity<InputState>,
     /// True while the "New group" sheet is open.
     pub(crate) naming: bool,
+    pub(crate) native_creation: Option<u64>,
     pub(crate) title: Entity<InputState>,
     title_error: Option<&'static str>,
+    server: Option<im_core::client::GatewayId>,
+    group_pending: bool,
+    choosing_server: bool,
     /// True while the "New chat" sheet is open.
     pub(crate) chatting: bool,
     /// The local name of the new chat; empty each time.
@@ -127,14 +136,18 @@ impl NewChat {
                     _ => {}
                 },
             ),
-            cx.observe(&bridge, |_, _, cx| cx.notify()),
+            cx.observe_in(&bridge, window, |this, _, window, cx| {
+                this.group_sync(window, cx);
+            }),
             cx.subscribe_in(
                 &title,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
                         this.create_group(window, cx)
                     }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
@@ -171,11 +184,15 @@ impl NewChat {
             field,
             note,
             naming: false,
+            native_creation: None,
             chatting: false,
             chat_name,
             chat_note,
             title,
             title_error: None,
+            server: None,
+            group_pending: false,
+            choosing_server: false,
             shown_code: None,
             copied: false,
             with_access: false,
@@ -240,7 +257,7 @@ impl NewChat {
         let access = invite.clone();
         // A new contact or group needs access to make a log.
         let snapshot = &self.bridge.read(cx).session.state.snapshot;
-        let has_access = snapshot.has_access;
+        let has_access = snapshot.gateways.iter().any(|g| g.can_create);
         let choice = access_invitation(&snapshot.gateways);
         let mut entries = Vec::new();
         for item in new_items(has_access) {
@@ -361,8 +378,15 @@ impl NewChat {
     }
 
     fn phone_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let has_access =
-            self.bridge.read(cx).session.state.snapshot.has_access;
+        let has_access = self
+            .bridge
+            .read(cx)
+            .session
+            .state
+            .snapshot
+            .gateways
+            .iter()
+            .any(|g| g.can_create);
         let mut actions = div().flex().flex_col().gap_2();
         for (id, label, enabled) in [
             ("actions-group", "Create group", has_access),
@@ -466,6 +490,7 @@ impl NewChat {
         self.menu_at = None;
         self.popup = None;
         self.with_access = with_access;
+        self.reset_server(cx);
         self.chatting = true;
         self.chat_note
             .update(cx, |note, cx| note.set_value("", window, cx));
@@ -481,15 +506,7 @@ impl NewChat {
 
     /// The name and the note of the sheet, or None while Create is off.
     fn new_chat_input(&self, cx: &App) -> Option<NewDirect> {
-        if crate::mobile::is_phone(cx) {
-            let snapshot = &self.bridge.read(cx).session.state.snapshot;
-            if !snapshot.has_access
-                || (self.with_access
-                    && access_problem(&snapshot.gateways).is_some())
-            {
-                return None;
-            }
-        }
+        self.creation_server(cx).ok()?;
         let name = self.chat_name.read(cx).value().trim().to_owned();
         let note = self.chat_note.read(cx).value().trim().to_owned();
         let ok = valid_title(&name)
@@ -512,13 +529,14 @@ impl NewChat {
         let Some(new) = self.new_chat_input(cx) else {
             return;
         };
+        let Ok(server) = self.creation_server(cx) else { return };
+        let action = if self.with_access {
+            Action::ContactAccessOn(server, new)
+        } else {
+            Action::ContactOn(server, new)
+        };
         self.cancel_chat(window, cx);
         self.copied = false;
-        let action = if self.with_access {
-            Action::ContactAccess(new)
-        } else {
-            Action::Contact(new)
-        };
         perform_in(&self.bridge, self.view, action, cx);
         cx.notify();
     }
@@ -654,9 +672,22 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.phone_actions_open = false;
+        self.phone_actions_close = None;
         self.menu_at = None;
         self.popup = None;
+        if crate::mobile::is_phone(cx)
+            && crate::mobile::native_member_menus(cx)
+        {
+            let token = crate::mobile::native_menu_token();
+            self.native_creation = Some(token);
+            crate::mobile::present_member_menu(token, cx);
+            cx.notify();
+            return;
+        }
         self.naming = true;
+        self.group_pending = false;
+        self.reset_server(cx);
         self.title_error = None;
         self.title.update(cx, |field, cx| {
             field.set_value("", window, cx);
@@ -671,10 +702,13 @@ impl NewChat {
     /// Makes the group; a bad title keeps the sheet with a reason.
     pub(crate) fn create_group(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.naming {
+        if !self.naming
+            || self.group_pending
+            || self.bridge.read(cx).session.state.group_creation_pending()
+        {
             return;
         }
         let text = self.title.read(cx).value().trim().to_owned();
@@ -683,8 +717,22 @@ impl NewChat {
             cx.notify();
             return;
         }
-        self.cancel_group(window, cx);
-        perform_in(&self.bridge, self.view, Action::CreateGroup(text), cx);
+        let server = match self.creation_server(cx) {
+            Ok(id) => id,
+            Err(reason) => {
+                self.title_error = Some(reason);
+                cx.notify();
+                return;
+            }
+        };
+        perform_in(
+            &self.bridge,
+            self.view,
+            Action::CreateGroupOn(server, text),
+            cx,
+        );
+        self.group_pending =
+            self.bridge.read(cx).session.state.group_creation_pending();
         cx.notify();
     }
 
@@ -694,7 +742,11 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) {
         self.title.update(cx, |field, cx| field.set_value("", window, cx));
+        self.bridge.update(cx, |b, _| {
+            b.session.state.cancel_group_auto_open(self.view)
+        });
         self.naming = false;
+        self.group_pending = false;
         self.title_error = None;
         if crate::mobile::is_phone(cx) {
             window.dismiss_virtual_keyboard();
@@ -745,6 +797,15 @@ impl NewChat {
         }
         self.shown_code = QrModules::new(code).map(|modules| ShownCode {
             code: code.clone(),
+            server: im_core::group::contact::ContactCode::read(code)
+                .ok()
+                .map(|code| {
+                    format!(
+                        " on {}",
+                        im_app::text::clean_text(&code.endpoint)
+                    )
+                })
+                .unwrap_or_default(),
             qr: Rc::new(modules),
             gives_access: matches!(
                 preview_code(code),
@@ -766,9 +827,7 @@ impl NewChat {
         let view = self.view;
         let bridge = self.bridge.clone();
         let copied = if self.copied { "Copied" } else { "Copy" };
-        let server = on_server(
-            &self.bridge.read(cx).session.state.snapshot.gateways,
-        );
+        let server = &shown.server;
         let with_access = shown.gives_access;
         let text = if with_access {
             format!(
@@ -834,7 +893,7 @@ impl NewChat {
                     .text_color(muted)
                     .max_h(px(48.))
                     .overflow_hidden()
-                    .child(shown.code.as_str().to_owned()),
+                    .child(im_app::text::invitation_summary(&shown.code)),
             );
         let card = div()
             .id("invite-sheet")
@@ -926,9 +985,7 @@ impl NewChat {
     fn chat_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let phone = crate::mobile::is_phone(cx);
-        let gateways =
-            &self.bridge.read(cx).session.state.snapshot.gateways;
-        let server = on_server(gateways);
+        let server = " on the selected server";
         let ready = self.new_chat_input(cx).is_some();
         let title = if phone { "Invite someone" } else { "New chat" };
         let card = sheet(title, cx).when(phone, |card| {
@@ -937,6 +994,7 @@ impl NewChat {
                 .child(self.invitation_choice(cx))
         });
         let card = card
+            .child(self.server_picker(false, cx))
             .when(!phone, |card| {
                 card.child(div().text_sm().text_color(muted).child(
                     format!(
@@ -988,19 +1046,23 @@ impl NewChat {
     fn invitation_choice(&self, cx: &mut Context<Self>) -> AnyElement {
         let snapshot = &self.bridge.read(cx).session.state.snapshot;
         let gateways = &snapshot.gateways;
-        let problem = if snapshot.has_access {
-            access_problem(gateways)
-        } else {
-            Some(AccessProblem::NoAccess.description().to_owned())
+        let chosen = im_app::servers::choose(gateways, self.server);
+        let problem = match &chosen {
+            Ok(server) => im_app::servers::invitation_problem(server),
+            Err(problem) => Some(*problem),
         };
         let muted = cx.theme().muted_foreground;
-        let left = gateways
-            .iter()
-            .find(|gateway| gateway.home)
-            .and_then(|gateway| gateway.invite_balance)
+        let left = chosen
+            .as_ref()
+            .ok()
+            .and_then(|g| g.invite_balance)
             .map(|(left, _)| left)
             .filter(|left| *left > 0);
-        let server = on_server(gateways);
+        let server = chosen
+            .as_ref()
+            .ok()
+            .map(|g| format!(" on {}", im_app::text::clean_text(&g.name)))
+            .unwrap_or_default();
         let cost = match left {
             Some(left) => format!("1 of {left} invitations{server}"),
             None => format!("1 invitation{server}"),
@@ -1059,25 +1121,45 @@ impl NewChat {
             form_button("group-create", cx)
                 .debug_selector(|| "group-create".into())
                 .primary()
-                .label("Create")
+                .label(if self.group_pending {
+                    "Creating…"
+                } else {
+                    "Create"
+                })
+                .disabled(
+                    self.group_pending
+                        || self
+                            .bridge
+                            .read(cx)
+                            .session
+                            .state
+                            .group_creation_pending()
+                        || self.creation_server(cx).is_err()
+                        || !valid_title(
+                            self.title.read(cx).value().trim(),
+                        ),
+                )
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.create_group(window, cx)
                 }))
         };
         let mut card = sheet(title, cx);
         if compact {
-            card = card.gap_2().child(super::field_row(field, create(cx)));
-        } else {
-            let server = on_server(
-                &self.bridge.read(cx).session.state.snapshot.gateways,
-            );
             card = card
-                .child(div().text_sm().text_color(muted).child(format!(
-                    "The title is for all members. You can invite people \
-                     after the group is made. The group is made{server}."
-                )))
+                .p_2()
+                .gap(px(2.))
+                .child(super::field_row(field, create(cx)));
+        } else {
+            card = card
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(CREATE_GROUP_HINT),
+                )
                 .child(field);
         }
+        card = card.child(self.server_picker(compact, cx));
         if let Some(error) = self.title_error {
             card = card.child(
                 div()
@@ -1136,15 +1218,6 @@ fn new_items(has_access: bool) -> Vec<NewItem> {
         ]
     } else {
         vec![NewItem::NoAccess, NewItem::EnterCode]
-    }
-}
-
-fn access_problem(
-    gateways: &[im_core::client::GatewayView],
-) -> Option<String> {
-    match access_invitation(gateways) {
-        AccessInvitation::On(_) => None,
-        AccessInvitation::Off(_, reason) => Some(reason),
     }
 }
 
@@ -1284,6 +1357,7 @@ mod tests {
         snapshot.has_access = has_access;
         snapshot.gateways =
             vec![crate::model::fixtures::gateway(1, "home")];
+        snapshot.gateways[0].can_create = has_access;
         let bridge = cx.new(|_| bridge);
         let (view, cx) = cx.add_window_view({
             let bridge = bridge.clone();
@@ -1317,6 +1391,257 @@ mod tests {
         let item = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(item, Default::default());
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_new_form_does_not_reuse_the_previous_server_as_a_default(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        bridge.update(cx, |b, cx| {
+            b.session
+                .state
+                .snapshot
+                .gateways
+                .push(crate::model::fixtures::gateway(7, "Second"));
+            cx.notify();
+        });
+        view.update_in(cx, |v, window, cx| {
+            v.new_group(window, cx);
+            v.server = Some(7);
+            v.cancel_group(window, cx);
+            v.new_group(window, cx);
+            assert_eq!(v.server, None);
+            assert!(!v.choosing_server);
+            assert!(v.creation_server(cx).is_err());
+        });
+    }
+
+    #[gpui::test]
+    fn desktop_new_chat_requires_a_target_and_uses_its_invitation_budget(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            let mut first = crate::model::fixtures::gateway(1, "First");
+            first.invite_balance = Some((0, 0));
+            b.session.state.snapshot.gateways = vec![
+                first,
+                crate::model::fixtures::gateway(7, "Invited server"),
+            ];
+            b
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            NewChat::new(bridge.clone(), ViewId::MAIN, window, cx)
+        });
+        view.update_in(cx, |v, window, cx| {
+            v.invite_access(window, cx);
+            v.chat_name.update(cx, |f, cx| f.set_value("Ann", window, cx));
+            v.create_chat(window, cx);
+            assert!(v.chatting);
+        });
+        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
+        cx.run_until_parked();
+        let open =
+            cx.debug_bounds("creation-server-open").unwrap().center();
+        cx.simulate_click(open, Default::default());
+        cx.run_until_parked();
+        let at = cx.debug_bounds("creation-server-7").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        view.update_in(cx, |v, window, cx| v.create_chat(window, cx));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b.performed.clone()),
+            ["ContactAccessOn 7 Ann"]
+        );
+    }
+
+    #[gpui::test]
+    fn phone_group_failure_keeps_input_and_retries_the_same_server(
+        cx: &mut TestAppContext,
+    ) {
+        use im_app::worker::Event;
+        let (view, bridge, cx) = phone_view(cx, true);
+        view.update_in(cx, |v, window, cx| {
+            v.new_group(window, cx);
+            v.title.update(cx, |f, cx| {
+                f.set_value("Retry group", window, cx)
+            });
+            v.create_group(window, cx);
+            v.create_group(window, cx);
+        });
+        assert_eq!(bridge.read_with(cx, |b, _| b.performed.len()), 1);
+        bridge.update(cx, |b, cx| {
+            b.session
+                .state
+                .apply(Event::GroupCreationFailed("Unavailable"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |v, window, cx| {
+            assert!(v.naming && !v.group_pending);
+            assert_eq!(v.server, Some(1));
+            assert_eq!(v.title.read(cx).value().as_str(), "Retry group");
+            assert_eq!(v.title_error, Some("Unavailable"));
+            v.create_group(window, cx);
+        });
+        assert_eq!(bridge.read_with(cx, |b, _| b.performed.len()), 2);
+        bridge.update(cx, |b, cx| {
+            let mut snapshot = b.session.state.snapshot.clone();
+            let mut chat = crate::model::fixtures::group(
+                "made",
+                "Retry group",
+                im_core::group::Rights::ALL,
+            );
+            chat.gateway = "home".into();
+            snapshot.chats.push(chat);
+            b.session.state.apply(Event::Created("made".into(), snapshot));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.naming));
+    }
+
+    #[gpui::test]
+    fn phone_group_never_replaces_a_removed_selected_server(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        view.update_in(cx, |v, window, cx| {
+            v.new_group(window, cx);
+            v.title.update(cx, |f, cx| {
+                f.set_value("Keep the choice", window, cx)
+            });
+        });
+        bridge.update(cx, |b, cx| {
+            b.session.state.snapshot.gateways.clear();
+            b.session
+                .state
+                .snapshot
+                .gateways
+                .push(crate::model::fixtures::gateway(7, "Replacement"));
+            cx.notify();
+        });
+        view.update_in(cx, |v, window, cx| {
+            assert!(v.creation_server(cx).is_err());
+            v.create_group(window, cx);
+            assert_eq!(v.server, Some(1));
+            assert!(v.naming);
+        });
+        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
+    }
+
+    #[gpui::test]
+    fn phone_group_offline_retry_preserves_title_and_selection(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        view.update_in(cx, |v, window, cx| {
+            v.new_group(window, cx);
+            v.title.update(cx, |f, cx| f.set_value("Offline", window, cx));
+        });
+        bridge.update(cx, |b, cx| {
+            b.session.state.snapshot.gateways[0].problem =
+                Some(im_core::client::Problem::Unavailable);
+            cx.notify();
+        });
+        view.update_in(cx, |v, window, cx| v.create_group(window, cx));
+        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
+        bridge.update(cx, |b, cx| {
+            b.session.state.snapshot.gateways[0].problem = None;
+            cx.notify();
+        });
+        view.update_in(cx, |v, window, cx| v.create_group(window, cx));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b.performed.clone()),
+            ["CreateGroupOn 1 Offline"]
+        );
+    }
+
+    #[gpui::test]
+    fn phone_group_completion_does_not_close_a_new_form(
+        cx: &mut TestAppContext,
+    ) {
+        use im_app::worker::Event;
+        let (view, bridge, cx) = phone_view(cx, true);
+        view.update_in(cx, |v, window, cx| {
+            v.new_group(window, cx);
+            v.title.update(cx, |f, cx| f.set_value("Old", window, cx));
+            v.create_group(window, cx);
+            v.cancel_group(window, cx);
+            v.new_group(window, cx);
+            v.title
+                .update(cx, |f, cx| f.set_value("New draft", window, cx));
+        });
+        bridge.update(cx, |b, cx| {
+            let mut snapshot = b.session.state.snapshot.clone();
+            snapshot.chats.push(crate::model::fixtures::group(
+                "old",
+                "Old",
+                im_core::group::Rights::ALL,
+            ));
+            b.session.state.apply(Event::Created("old".into(), snapshot));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |v, _, cx| {
+            assert!(v.naming && !v.group_pending);
+            assert_eq!(v.title.read(cx).value().as_str(), "New draft");
+        });
+    }
+
+    #[gpui::test]
+    fn phone_new_group_requires_an_explicit_server_choice(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, true);
+        bridge.update(cx, |b, cx| {
+            b.session
+                .state
+                .snapshot
+                .gateways
+                .push(crate::model::fixtures::gateway(7, "Second"));
+            cx.notify();
+        });
+        view.update_in(cx, |v, window, cx| {
+            v.new_group(window, cx);
+            v.title.update(cx, |f, cx| {
+                f.set_value("Chosen group", window, cx)
+            });
+        });
+        cx.run_until_parked();
+        let open =
+            cx.debug_bounds("creation-server-open").unwrap().center();
+        cx.simulate_click(open, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("creation-server-1").is_some());
+        assert!(cx.debug_bounds("creation-server-7").is_some());
+        view.update_in(cx, |v, window, cx| v.create_group(window, cx));
+        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
+        let at = cx.debug_bounds("creation-server-7").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        view.update_in(cx, |v, window, cx| v.create_group(window, cx));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b.performed.clone()),
+            ["CreateGroupOn 7 Chosen group"]
+        );
+    }
+
+    #[gpui::test]
+    fn phone_new_group_is_available_after_access_to_another_server(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, false);
+        bridge.update(cx, |b, cx| {
+            let s = &mut b.session.state.snapshot;
+            s.has_access = false;
+            s.gateways[0].can_create = false;
+            s.gateways.push(crate::model::fixtures::gateway(7, "Granted"));
+            cx.notify();
+        });
+        choose_new_item(&view, "actions-group", cx);
+        assert!(view.read_with(cx, |v, _| v.naming));
     }
 
     #[gpui::test]
@@ -1450,7 +1775,7 @@ mod tests {
         cx.simulate_click(create, Default::default());
         assert_eq!(
             bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
-            ["ContactAccess Ann note from work"]
+            ["ContactAccessOn 1 Ann note from work"]
         );
 
         choose_new_item(&view, "actions-invite", cx);
@@ -1464,7 +1789,7 @@ mod tests {
         });
         assert_eq!(
             bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
-            ["ContactAccess Ann note from work", "Contact Bob"]
+            ["ContactAccessOn 1 Ann note from work", "ContactOn 1 Bob"]
         );
     }
 
@@ -1533,7 +1858,7 @@ mod tests {
         });
         assert_eq!(
             bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
-            ["Contact Ann"]
+            ["ContactOn 1 Ann"]
         );
     }
 
@@ -1608,17 +1933,21 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             gateways: vec![GatewayView {
+                key: im_core::client::ServerKey([0; 32]),
+                alias: None,
+                remove_problem: None,
                 id: 1,
                 name: "174.138.2.230".into(),
                 endpoint: String::new(),
                 registered: true,
+                can_create: true,
                 chat_tokens: 0,
                 problem: None,
                 halted: None,
                 halted_chat: None,
                 invite_balance: Some((0, 1_800_000_000)),
                 invite_delayed: false,
-                home: true,
+                self_group: true,
             }],
             last_chat: None,
             code_warning: true,
@@ -1746,10 +2075,11 @@ mod tests {
         cx.simulate_input("Keyboard group");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        assert!(!view.read_with(cx, |view, _| view.naming));
+        assert!(view
+            .read_with(cx, |view, _| view.naming && view.group_pending));
         assert_eq!(
             bridge.read_with(cx, |b, _| b.performed.clone()),
-            ["CreateGroup Keyboard group"],
+            ["CreateGroupOn 1 Keyboard group"],
         );
     }
 
@@ -1767,14 +2097,17 @@ mod tests {
         let create = cx.debug_bounds("group-create").unwrap();
         assert_eq!(title.center().y, create.center().y);
         assert!(create.bottom() <= px(145.));
+        let server = cx.debug_bounds("creation-server-open").unwrap();
+        assert!(server.bottom() <= px(145.), "{server:?}");
 
         cx.simulate_input("Landscape group");
         cx.simulate_click(create.center(), Default::default());
         cx.run_until_parked();
-        assert!(!view.read_with(cx, |view, _| view.naming));
+        assert!(view
+            .read_with(cx, |view, _| view.naming && view.group_pending));
         assert_eq!(
             bridge.read_with(cx, |b, _| b.performed.clone()),
-            ["CreateGroup Landscape group"],
+            ["CreateGroupOn 1 Landscape group"],
         );
     }
 
@@ -1899,7 +2232,10 @@ mod tests {
     fn new_chat_asks_for_a_name_first(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
         let dir = tempfile::tempdir().unwrap();
-        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.snapshot.has_access = true;
+        bridge.session.state.snapshot.gateways =
+            vec![crate::model::fixtures::gateway(1, "Server")];
         let bridge = cx.new(|_| bridge);
         let shared = bridge.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -1937,7 +2273,7 @@ mod tests {
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
         assert_eq!(
             performed,
-            ["Contact Ann note from work", "ContactAccess Bob"]
+            ["ContactOn 1 Ann note from work", "ContactAccessOn 1 Bob"]
         );
     }
 
@@ -1945,7 +2281,10 @@ mod tests {
     fn new_group_makes_a_group_with_its_title(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
         let dir = tempfile::tempdir().unwrap();
-        let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        bridge.session.state.snapshot.has_access = true;
+        bridge.session.state.snapshot.gateways =
+            vec![crate::model::fixtures::gateway(1, "Server")];
         let bridge = cx.new(|_| bridge);
         let shared = bridge.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -1962,12 +2301,12 @@ mod tests {
                     f.set_value("  Team  ", window, cx)
                 });
                 view.create_group(window, cx);
-                assert!(!view.naming);
+                assert!(view.naming && view.group_pending);
             });
         });
         let performed =
             bridge.read_with(cx, |bridge, _| bridge.performed.clone());
-        assert_eq!(performed, ["CreateGroup Team"]);
+        assert_eq!(performed, ["CreateGroupOn 1 Team"]);
     }
 
     #[gpui::test]

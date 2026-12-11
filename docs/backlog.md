@@ -2150,6 +2150,32 @@ found in the final review of `feat/tor`:
 - the Docker files of `deploy/tor` are not run yet (`docker compose config`
   passed).
 
+## Tor isolation for each request
+
+found in a review of the threat model after the merge of `feat/tor`
+(2026-12-11); threat model n1, i3, a4.
+
+- the isolation of a Tor stream is `host:port`
+  ([`tls.rs`](../crates/im-net/src/tls.rs), `connect_cancellable`), so each
+  connection of a profile to one onion server goes on one circuit:
+  registration, `issue`, `create_log`, each chat, the watch. the operator
+  of the server (through its `tor`) can see which streams share a circuit
+  and link the logs of one person to the voucher that the operator gave. a
+  fix: an isolation string for each request kind that must not link
+  (`issue`, `redeem`, `MakeRight`, `exchange`, and maybe each log), for
+  example `host:port/KIND/RANDOM`. the cost: a new rendezvous circuit takes
+  seconds, so measure the time of a first sync and of a send before the
+  choice. with the separate connections of a4.
+- defect: vanguards are off. the workspace takes `arti-client` with
+  `default-features = false` and with no `vanguards` feature, so the
+  vanguard mode is disabled (checked in `arti-client` 0.49 `config.rs` and
+  `cargo tree -e features`). Arti turns on vanguards-lite for an onion
+  client by default when the feature is on. a fix: add `vanguards` to the
+  features in [`Cargo.toml`](../Cargo.toml), and a test that the built
+  config has the mode `Lite`.
+- the start of the [threat model](threat-model.md) now says what Tor hides
+  and what it does not; a change of the isolation updates n1, i3, and a4.
+
 ## Settings of tnom-gui in the form of macOS
 
 owner request on 2026-12-11: the app menu item "Devices…" becomes

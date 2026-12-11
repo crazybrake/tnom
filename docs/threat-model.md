@@ -7,8 +7,12 @@ and required evidence, not proof that an implementation is secure.
 
 the current goal covers design, the encrypted storage experiment, direct
 chats, and groups with roles through terminal clients and a conventional
-server. fault campaigns are later steps. no Tor anonymity claim is made for
-this goal.
+server. fault campaigns are later steps.
+
+Tor (see n1) hides network addresses: a server with an onion address does
+not see the address of a client, and a client does not see the host of the
+server. this is not anonymity on a server: the requests of one person to
+one server share a Tor circuit, and the server can link them (n1, a4).
 
 use STRIDE to cover impersonation, tampering, disputed state, disclosure,
 resource exhaustion, and permission escalation. the test names below are
@@ -212,8 +216,9 @@ authenticity in that case.
 
 - accepted exposure: the server sees one network address for the logs of
   one client and can guess that they have one reader. members of a chat
-  cannot see this. a server with an onion address closes it (see n1). see
-  ADR 0004.
+  cannot see this. a server with an onion address hides the address, but
+  the logs of one client still come on one Tor circuit, so the server can
+  link them in the same way (see n1). see ADR 0004.
 
 - accepted exposure: `y` in the invitation panel gives the code to a system
   clipboard program from `PATH`, or to the terminal with OSC 52. the
@@ -704,9 +709,12 @@ registered people.
   balance just before. the later `redeem` of the invitee comes from another
   person on another connection. the address still links them: see the limit
   below.
-- limit: open until the traffic goes through Tor. a separate connection for
-  `issue`, `redeem`, and `exchange`, and a refill that does not run just
-  before a spend, are in the backlog.
+- limit: open. Tor to an onion server hides the address but does not close
+  this: each request of a profile to one server goes on one Tor circuit
+  (the isolation is `host:port`), and the Tor of the server sees the
+  circuit of each stream. a Tor isolation for each request kind, a separate
+  connection for `issue`, `redeem`, and `exchange`, and a refill that does
+  not run just before a spend, are in the backlog.
 
 ### a5: the turnover of the token key
 
@@ -786,6 +794,28 @@ registered people.
   endpoint: the objects endpoint would give away the host.
 - control: each server is its own Tor isolation group: two servers do not
   share a circuit, so they cannot link a person by it.
+- limit: in one server the isolation does not split: each connection of a
+  profile to `host:port` (registration, `issue`, `create_log`, each chat,
+  the watch) uses one circuit while it is open. `tnomd` sees each
+  connection from the local `tor` and cannot tell them apart, but an
+  operator that controls that `tor` (its logs, or
+  `HiddenServiceExportCircuitID`) sees which streams share a circuit, and
+  so links the logs of one person and the registration of the voucher that
+  the operator gave to that person. this weakens the blind tokens (a4). see
+  [backlog](backlog.md), "Tor isolation for each request".
+- limit: the Arti of the client has no vanguards: the build does not turn
+  on the `vanguards` feature of `arti-client`, so the vanguard mode is
+  disabled. a hostile onion server can make a client build many circuits to
+  it and so look for the guard of the client (guard discovery); the guard
+  then gives the network address. see [backlog](backlog.md), "Tor isolation
+  for each request".
+- limit: the server can be replaced only with its keys. the onion address
+  is the hash of the key of the onion service, and the client checks the
+  TLS pin of the server too. both keys are on the host of the server, so a
+  person who takes the host can act as the server; the MLS of the chats
+  still hides the text. a code that is changed on its way to a person (an
+  onion address and pin of another server) sends the person to that server;
+  Tor cannot find this, and the channel that carries the code must be safe.
 - control: with no bridge, a Tor that makes no progress for 20 s goes to
   Snowflake by itself, so a person in a censored network needs no setting.
   the cost: a short failure of the network moves a profile to Snowflake,
@@ -805,7 +835,13 @@ registered people.
 - accepted exposure: a server with a direct address sees the network
   address of each client: Tor to a direct server is not in 0.1.
 - limit: timing and sizes still pass through Tor; a server and a global
-  observer can try to match them. the iOS app has no Tor in 0.1.
+  observer can try to match them. the watch connection, the read markers,
+  and the time of each send show when the person uses the client; a server
+  together with the guard or the bridge of the client can match this
+  pattern to the network address. the iOS app has no Tor in 0.1.
+- limit: a profile with an onion server and a direct server shows its
+  address to the direct server. the two servers can link the person only if
+  they share data, for example by the time of the messages of one chat.
 - evidence: `the_direct_dial_refuses_an_onion_host_before_a_lookup`,
   `an_onion_endpoint_with_no_dialer_is_not_ready`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,

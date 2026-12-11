@@ -174,8 +174,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   of the bridges and their programs.
 - [`pipe.rs`](../crates/im-tor/src/pipe.rs): a Tor stream as a loopback
   `TcpStream`.
-- [`snowflake.txt`](../crates/im-tor/snowflake.txt): the built-in
-  Snowflake bridge lines.
+- [`snowflake.txt`](../crates/im-tor/snowflake.txt): the built-in Snowflake
+  bridge lines.
 - [`tests/live.rs`](../crates/im-tor/tests/live.rs): ignored tests on the
   real Tor network.
 
@@ -333,7 +333,7 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [`views/devices.rs`](../crates/im-gui/src/views/devices.rs): the Devices
   window, the code warning switch, and the Tor section.
 - [`views/tor.rs`](../crates/im-gui/src/views/tor.rs): the Tor section: its
-  state and the bridges, in Devices and on the first screen.
+  state and the bridges, in Devices.
 - [`views/chat_menu.rs`](../crates/im-gui/src/views/chat_menu.rs),
   [`toast.rs`](../crates/im-gui/src/views/toast.rs),
   [`about.rs`](../crates/im-gui/src/views/about.rs),

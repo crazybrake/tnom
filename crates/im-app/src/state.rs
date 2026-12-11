@@ -12,7 +12,7 @@ use im_core::client::{
 };
 use im_core::client::{Appearance, AppearanceField};
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
-use im_net::TorStatus;
+pub use im_net::TorStatus;
 use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;

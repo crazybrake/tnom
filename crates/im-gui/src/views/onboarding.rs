@@ -27,10 +27,6 @@ pub struct Fields {
     pub pin: Entity<InputState>,
     pub enrollment: Entity<InputState>,
     pub advanced: bool,
-    /// One own Tor bridge line to add.
-    pub tor_line: Entity<InputState>,
-    /// The Tor settings are open on the code screen.
-    pub tor: bool,
 }
 
 impl Fields {
@@ -49,8 +45,6 @@ impl Fields {
             pin: plain(window, cx, "TLS pin"),
             enrollment: masked(window, cx),
             advanced: false,
-            tor_line: super::tor::line_field(window, cx),
-            tor: false,
         }
     }
 
@@ -307,7 +301,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     r.retry(cx)
                 }));
         }
-        Screen::Working | Screen::Stopped => {}
+        Screen::Working => {
+            // the first connection to an onion server waits for Tor
+            let state = &root.bridge().read(cx).session.state;
+            if let Some(text) = im_app::commands::tor_text(&state.tor) {
+                column = column.child(
+                    div()
+                        .debug_selector(|| "tor-progress".into())
+                        .text_center()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(text),
+                );
+            }
+        }
+        Screen::Stopped => {}
     }
     if let Some(error) = flow.error {
         column = column.child(
@@ -358,8 +366,7 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         );
     }
     let label = if fields.advanced { "Server code" } else { "Advanced" };
-    let mut form = form
-        .child(submit_button(cx))
+    form.child(submit_button(cx))
         .child(link_button(cx).ghost())
         .child(
             super::form_button("advanced", cx)
@@ -370,26 +377,7 @@ fn code_form(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     cx.listener(|root, _, _, cx| root.toggle_advanced(cx)),
                 ),
         )
-        .child(
-            div().debug_selector(|| "tor-settings".into()).child(
-                super::form_button("tor-settings", cx)
-                    .ghost()
-                    .w_full()
-                    .label(super::tor::TOR_SETTINGS)
-                    .on_click(
-                        cx.listener(|root, _, _, cx| root.toggle_tor(cx)),
-                    ),
-            ),
-        );
-    if fields.tor {
-        form = form.child(super::tor::section(
-            root.bridge(),
-            im_app::view::ViewId::MAIN,
-            &fields.tor_line,
-            cx,
-        ));
-    }
-    form.into_any_element()
+        .into_any_element()
 }
 
 fn link_button(cx: &mut Context<Root>) -> Button {

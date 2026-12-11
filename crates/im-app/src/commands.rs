@@ -742,14 +742,18 @@ pub fn tor_text(status: &TorStatus) -> Option<String> {
 /// The lines of `/tor`: the state of Tor and the bridges.
 pub fn tor_lines(status: &TorStatus, bridges: &Bridges) -> Vec<String> {
     let bridges = match bridges {
-        Bridges::Off => "bridges: off".to_owned(),
+        Bridges::Off => {
+            "bridges: none (Snowflake if Tor is blocked)".to_owned()
+        }
         Bridges::Snowflake => "bridges: snowflake".to_owned(),
         Bridges::Lines(lines) => {
             format!("bridges: {} own lines", lines.len())
         }
     };
     vec![
-        tor_text(status).unwrap_or_else(|| "Tor: off".to_owned()),
+        tor_text(status).unwrap_or_else(|| {
+            "Tor: not in use (no onion server)".to_owned()
+        }),
         bridges,
     ]
 }

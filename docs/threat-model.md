@@ -782,6 +782,10 @@ registered people.
   endpoint: the objects endpoint would give away the host.
 - control: each server is its own Tor isolation group: two servers do not
   share a circuit, so they cannot link a person by it.
+- control: with no bridge, a Tor that makes no progress for 20 s goes to
+  Snowflake by itself, so a person in a censored network needs no setting.
+  the cost: a short failure of the network moves a profile to Snowflake,
+  which is slower; `/tor off` moves it back.
 - control: bridges (Snowflake, obfs4, webtunnel) reach Tor where the
   network blocks it. the choice of the person is a record of the encrypted
   profile.

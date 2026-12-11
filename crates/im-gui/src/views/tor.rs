@@ -1,7 +1,7 @@
-//! The Tor section: the state of Tor and the bridges of the profile. It
-//! shows on the first screen ("Tor settings") and in the settings, so
-//! that a first start in a censored network can choose a bridge before
-//! the first connection.
+//! The Tor section of the settings: the state of Tor and the bridges of
+//! the profile. With no bridge, Tor goes to Snowflake by itself when it
+//! makes no progress; own bridge lines are for a network that blocks
+//! Snowflake too.
 use super::perform_in;
 use crate::bridge::Bridge;
 use gpui::{
@@ -14,11 +14,10 @@ use gpui_component::ActiveTheme;
 use im_app::{action::Action, commands::tor_lines, view::ViewId};
 use im_core::client::Bridges;
 
-/// The button of the first screen that opens this section.
-pub const TOR_SETTINGS: &str = "Tor settings";
 /// What the section says about bridges.
 pub const TOR_HINT: &str = "Servers with an onion address go only \
-    through Tor. Where Tor is blocked, use a bridge.";
+    through Tor. Where the network blocks Tor, Tor goes to Snowflake by \
+    itself. Add own bridge lines only where Snowflake is blocked too.";
 
 /// The choices of the section, with their labels.
 pub fn choices() -> [(&'static str, Bridges); 2] {

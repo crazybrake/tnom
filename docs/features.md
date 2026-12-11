@@ -1944,10 +1944,16 @@ change. the state is of 2026-11-21. the file of each module is in the
   tests: `im-app/tests/commands.rs` (`tor_commands_parse`),
   `im-tui/tests/screen.rs` (`the_status_line_shows_tor_progress`),
   `im-tui/tests/cli.rs` (`snowflake_and_bridges_flags_conflict`).
-- macOS: `im-gui/src/views/tor.rs`, "Tor settings" on the code screen
-  (`Root::toggle_tor`), the Tor section in Devices; `scripts/build-pt.sh`
-  builds the bridge programs, `scripts/sign-gui.sh` puts them into the app.
-  tests: `the_first_screen_opens_tor_settings`,
+- automatic Snowflake: `Tor::fallback` in `im-app/src/tor.rs`; a Tor with
+  no bridge and no progress for `FALLBACK_AFTER` (20 s) goes to Snowflake,
+  a dial that waits goes on through it, and the worker saves it in the
+  profile. tests: `a_stalled_direct_tor_falls_back_to_snowflake`,
+  `a_direct_tor_that_moves_or_is_ready_stays`.
+- macOS: `im-gui/src/views/tor.rs`, the Tor section in Devices; the
+  progress of Tor on the screen "Opening the profile";
+  `scripts/build-pt.sh` builds the bridge programs, `scripts/sign-gui.sh`
+  puts them into the app. tests:
+  `opening_a_profile_shows_the_progress_of_tor`,
   `the_settings_set_tor_bridges`.
 - server: `check_onion` in `im-server/src/main.rs`, `deploy/tor/`. tests:
   `server_process.rs` (`an_onion_public_endpoint_is_accepted`,

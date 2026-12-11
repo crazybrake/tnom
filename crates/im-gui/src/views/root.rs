@@ -523,11 +523,6 @@ impl Root {
         cx.notify();
     }
 
-    pub(crate) fn toggle_tor(&mut self, cx: &mut Context<Self>) {
-        self.fields.tor = !self.fields.tor;
-        cx.notify();
-    }
-
     pub(crate) fn accept(&mut self, yes: bool, cx: &mut Context<Self>) {
         let step = self.flow.accept_touch_id(yes);
         self.run(step, cx);
@@ -761,23 +756,33 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_first_screen_opens_tor_settings(cx: &mut TestAppContext) {
+    fn opening_a_profile_shows_the_progress_of_tor(
+        cx: &mut TestAppContext,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         cx.update(gpui_component::init);
         let bridge = Bridge::new(dir.path().join("p"), false).unwrap();
         let bridge = cx.new(|_| bridge);
         let platform = Arc::new(FakePlatform::new());
         let (root, cx) = cx.add_window_view(|window, cx| {
-            Root::new(bridge, platform, window, cx)
+            Root::new(bridge.clone(), platform, window, cx)
         });
         root.update(cx, |root, cx| root.begin(cx));
         cx.run_until_parked();
+        assert!(cx.debug_bounds("tor-settings").is_none(), "no button");
         assert!(cx.debug_bounds("tor-section").is_none());
-        let at = cx.debug_bounds("tor-settings").expect("button").center();
-        cx.simulate_click(at, Default::default());
+        root.update(cx, |root, cx| {
+            root.flow.screen = Screen::Working;
+            cx.notify();
+        });
         cx.run_until_parked();
-        assert!(cx.debug_bounds("tor-section").is_some());
-        assert!(cx.debug_bounds("tor-snowflake").is_some());
+        assert!(cx.debug_bounds("tor-progress").is_none(), "Tor is off");
+        bridge.update(cx, |b, _| {
+            b.session.state.tor = im_app::state::TorStatus::Connecting(45)
+        });
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tor-progress").is_some());
     }
 
     #[gpui::test]

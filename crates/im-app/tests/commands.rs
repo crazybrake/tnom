@@ -1064,7 +1064,10 @@ fn tor_lines_show_the_state_and_the_bridges() {
     );
     assert_eq!(
         tor_lines(&TorStatus::Off, &Bridges::Off),
-        ["Tor: off", "bridges: off"]
+        [
+            "Tor: not in use (no onion server)",
+            "bridges: none (Snowflake if Tor is blocked)"
+        ]
     );
     let two = Bridges::Lines(vec!["obfs4 a".into(), "webtunnel b".into()]);
     assert_eq!(

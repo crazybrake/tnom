@@ -582,8 +582,15 @@ pub(crate) fn spawn_with(
     thread::Builder::new().name("tor-status".into()).spawn(move || {
         let mut last = TorStatus::Off;
         while let Some(tor) = watched.upgrade() {
+            let fallback = tor.fallback(Instant::now());
             let now = tor.status();
             drop(tor);
+            if let Some(bridges) = fallback {
+                tracing::info!("Tor makes no progress: Snowflake");
+                if status.send(Event::Bridges(bridges)).is_err() {
+                    return;
+                }
+            }
             if now != last {
                 last = now.clone();
                 if status.send(Event::Tor(now)).is_err() {
@@ -1041,6 +1048,10 @@ fn run(
             Duration::from_millis(100)
         };
         let received = commands.recv_timeout(wait);
+        // a fallback of Tor to Snowflake goes into the open profile
+        if let Some(client) = client.as_mut() {
+            keep_bridges(client, &tor);
+        }
         let idle = matches!(received, Err(RecvTimeoutError::Timeout));
         asked |= received.is_ok();
         let mut woken = false;

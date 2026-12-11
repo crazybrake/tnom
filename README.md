@@ -794,10 +794,15 @@ only the onion address, and the clients reach it through Tor. Tor hides the
 clients from the server too. a client starts Tor at its first connection to
 an onion server; a profile with no onion server runs no Tor. the first
 start takes 10 to 30 s; the bottom line of `tnom` shows "Tor: connecting
-N%", then "Tor: ready". while Tor is not ready, the server shows "waiting
-for Tor"; nothing goes to it by another path.
+N%", then "Tor: ready", and `tnom-gui` shows the same line while it opens
+the profile. while Tor is not ready, the server shows "waiting for Tor";
+nothing goes to it by another path.
 
-bridges, for a network that blocks Tor (default: none):
+with no bridge (the default), Tor goes to the network directly. when it
+makes no progress for 20 s, the network most likely blocks Tor: the client
+then goes to the built-in Snowflake bridge by itself, and the profile keeps
+it. `/tor off` goes back to the direct path. set a bridge by hand only to
+skip those 20 s, or with own lines where Snowflake is blocked too:
 
 ```sh
 tnom --snowflake              # the built-in Snowflake bridge
@@ -805,9 +810,8 @@ tnom --bridges bridges.txt    # own obfs4 or webtunnel lines, one each
 ```
 
 the profile keeps the choice, so the flag is needed once; `/tor` changes it
-later, and `tnom-gui` has "Tor settings" on the first screen and a Tor
-section in Devices. a bridges file has one line each, `#` starts a comment,
-at most 32 lines of at most 1024 bytes:
+later, and `tnom-gui` has a Tor section in Devices. a bridges file has one
+line each, `#` starts a comment, at most 32 lines of at most 1024 bytes:
 
 ```text
 # from https://bridges.torproject.org

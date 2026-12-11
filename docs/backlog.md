@@ -2176,6 +2176,19 @@ found in a review of the threat model after the merge of `feat/tor`
 - the start of the [threat model](threat-model.md) now says what Tor hides
   and what it does not; a change of the isolation updates n1, i3, and a4.
 
+## a moving sign of "connecting" in tnom-gui
+
+owner request on 2026-12-11: the word "connecting" in `tnom-gui` stands
+still, so a person cannot tell a slow connection (Tor, Snowflake) from a
+stuck one. add a small turning circle next to the word, or dots that run at
+its end ("connecting", "connecting.", "connecting..", ...). places: the
+connection indicator of the sidebar
+([`sidebar.rs`](../crates/im-gui/src/views/sidebar.rs), `"connecting"`),
+the chat header ([`header.rs`](../crates/im-gui/src/model/header.rs),
+`Connecting`), and the info panel
+([`info.rs`](../crates/im-gui/src/views/info.rs)). the motion stops with
+the reduced motion setting of macOS.
+
 ## Settings of tnom-gui in the form of macOS
 
 owner request on 2026-12-11: the app menu item "Devices…" becomes

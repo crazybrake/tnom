@@ -2150,24 +2150,35 @@ found in the final review of `feat/tor`:
 - the Docker files of `deploy/tor` are not run yet (`docker compose config`
   passed).
 
-## Tor isolation for each request
+## logs of one person that a server cannot link
 
 found in a review of the threat model after the merge of `feat/tor`
-(2026-12-11); threat model n1, i3, a4.
+(2026-12-11); threat model i3, a4, n1.
 
-- the isolation of a Tor stream is `host:port`
-  ([`tls.rs`](../crates/im-net/src/tls.rs), `connect_cancellable`), so each
-  connection of a profile to one onion server goes on one circuit:
-  registration, `issue`, `create_log`, each chat, the watch. the operator
-  of the server (through its `tor`) can see which streams share a circuit
-  and link the logs of one person to the voucher that the operator gave. a
-  fix: an isolation string for each request kind that must not link
-  (`issue`, `redeem`, `MakeRight`, `exchange`, and maybe each log), for
-  example `host:port/KIND/RANDOM`. the cost: a new rendezvous circuit takes
-  seconds, so measure the time of a first sync and of a send before the
-  choice. with the separate connections of a4.
-- the start of the [threat model](threat-model.md) now says what Tor hides
-  and what it does not; a change of the isolation updates n1, i3, and a4.
+a server, also an onion server, learns which logs one person reads:
+
+- one `watch` of a client names each log of the profile on that server
+  (each chat, each log that waits for a join, the self log); see
+  [architecture](architecture.md), the watchers.
+- one sync pass (`Client::sync`) reads the logs of a server one after the
+  other, at one time, at each pass.
+- on an onion server, each connection of a profile to one server goes on
+  one Tor circuit: the isolation is `host:port`
+  ([`tls.rs`](../crates/im-net/src/tls.rs), `connect_cancellable`). the
+  operator sees this through the `tor` of the server.
+
+so the operator can make the graph of the chats of a person, and link it to
+the voucher that it gave to that person. a Tor isolation for each request
+alone gives nothing: the first two links stay. a real fix changes the
+protocol: a `watch` for each log (or for small random sets), each on its
+own circuit; reads at random times; maybe cover traffic; and the separate
+connections of a4. the cost: many more connections and Tor circuits
+(seconds each), against the load fix of one `watch` for each server, see
+[load](load.md).
+
+first decide if a server must not link the logs of a person: in 0.1 the
+operator is the owner and the people are friends, so the threat is small.
+it grows when people use a server of an operator that they do not trust.
 
 ## a moving sign of "connecting" in tnom-gui
 

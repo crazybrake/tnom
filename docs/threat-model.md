@@ -11,8 +11,9 @@ server. fault campaigns are later steps.
 
 Tor (see n1) hides network addresses: a server with an onion address does
 not see the address of a client, and a client does not see the host of the
-server. this is not anonymity on a server: the requests of one person to
-one server share a Tor circuit, and the server can link them (n1, a4).
+server. this is not anonymity on a server: the protocol links the logs of
+one person on one server (one `watch` names them all, and one sync pass
+reads them at one time), so the server can link them (i3, a4, n1).
 
 use STRIDE to cover impersonation, tampering, disputed state, disclosure,
 resource exhaustion, and permission escalation. the test names below are
@@ -216,9 +217,11 @@ authenticity in that case.
 
 - accepted exposure: the server sees one network address for the logs of
   one client and can guess that they have one reader. members of a chat
-  cannot see this. a server with an onion address hides the address, but
-  the logs of one client still come on one Tor circuit, so the server can
-  link them in the same way (see n1). see ADR 0004.
+  cannot see this. the server does not need the address for it: one `watch`
+  of a client names each log that the client reads on that server (each
+  chat, each log that waits for a join, the self log), and one sync pass
+  reads them at one time. a server with an onion address hides the address,
+  not this link (see n1). see ADR 0004.
 
 - accepted exposure: `y` in the invitation panel gives the code to a system
   clipboard program from `PATH`, or to the terminal with OSC 52. the
@@ -710,11 +713,12 @@ registered people.
   person on another connection. the address still links them: see the limit
   below.
 - limit: open. Tor to an onion server hides the address but does not close
-  this: each request of a profile to one server goes on one Tor circuit
-  (the isolation is `host:port`), and the Tor of the server sees the
-  circuit of each stream. a Tor isolation for each request kind, a separate
-  connection for `issue`, `redeem`, and `exchange`, and a refill that does
-  not run just before a spend, are in the backlog.
+  this, and a Tor circuit for each request would not close it either: the
+  `watch` and the sync pass already link the logs of a person (i3), and the
+  timing links a spend to a refill. a separate connection for `issue`,
+  `redeem`, and `exchange`, and a refill that does not run just before a
+  spend, help only with a change of the watch and the pass: see
+  [backlog](backlog.md), "logs of one person that a server cannot link".
 
 ### a5: the turnover of the token key
 
@@ -794,15 +798,15 @@ registered people.
   endpoint: the objects endpoint would give away the host.
 - control: each server is its own Tor isolation group: two servers do not
   share a circuit, so they cannot link a person by it.
-- limit: in one server the isolation does not split: each connection of a
-  profile to `host:port` (registration, `issue`, `create_log`, each chat,
-  the watch) uses one circuit while it is open. `tnomd` sees each
-  connection from the local `tor` and cannot tell them apart, but an
-  operator that controls that `tor` (its logs, or
-  `HiddenServiceExportCircuitID`) sees which streams share a circuit, and
-  so links the logs of one person and the registration of the voucher that
-  the operator gave to that person. this weakens the blind tokens (a4). see
-  [backlog](backlog.md), "Tor isolation for each request".
+- limit: Tor does not hide from a server which logs one person reads. the
+  main link is the protocol: one `watch` names each log of the person on
+  that server, and one sync pass reads them at one time (i3). the Tor
+  circuit adds a second link: each connection of a profile to `host:port`
+  uses one circuit while it is open, and an operator that controls the
+  `tor` of the server (its logs, or `HiddenServiceExportCircuitID`) sees
+  which streams share a circuit. a Tor isolation for each request alone
+  does not help while the watch and the pass link the logs. see
+  [backlog](backlog.md), "logs of one person that a server cannot link".
 - control: the Arti of the client uses vanguards-lite (the `vanguards`
   feature of `arti-client`): an onion circuit goes through a small set of
   second-hop relays that changes slowly, so a hostile onion server that

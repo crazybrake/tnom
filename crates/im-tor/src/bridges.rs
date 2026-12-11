@@ -1,10 +1,11 @@
 //! The bridges and the bridge programs of the Tor configuration.
 use anyhow::{anyhow, Result};
 use arti_client::config::{
-    pt::TransportConfigBuilder, BridgeConfigBuilder, CfgPath,
+    pt::TransportConfigBuilder, BridgeConfigBuilder,
     TorClientConfigBuilder,
 };
-use arti_client::TorClientConfig;
+#[cfg(any(not(target_os = "ios"), test))]
+use arti_client::{config::CfgPath, TorClientConfig};
 use im_core::client::Bridges;
 use im_net::TorDirs;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,7 @@ pub(crate) fn transports(
     }
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 pub(crate) fn config(
     dirs: &TorDirs,
     bridges: &Bridges,
@@ -85,6 +87,99 @@ pub(crate) fn config(
         builder.bridges().transports().push(transport);
     }
     Ok(builder.build()?)
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn selected(bridges: &Bridges) -> Result<Vec<&'static str>> {
+    let mut protocols = Vec::new();
+    let lines = transports(bridges, Path::new("")).lines;
+    for line in lines {
+        let parsed: BridgeConfigBuilder = line
+            .parse()
+            .map_err(|_| anyhow!("A bridge line cannot be read"))?;
+        parsed.build()?;
+        let protocol = match line.split_whitespace().next() {
+            Some("snowflake") if matches!(bridges, Bridges::Snowflake) => {
+                "snowflake"
+            }
+            Some("obfs4") => "obfs4",
+            Some("webtunnel") => "webtunnel",
+            _ => anyhow::bail!("The bridge transport is not supported"),
+        };
+        if !protocols.contains(&protocol) {
+            protocols.push(protocol);
+        }
+    }
+    if matches!(bridges, Bridges::Lines(_)) && protocols.is_empty() {
+        anyhow::bail!("A bridge line is required");
+    }
+    Ok(protocols)
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn unmanaged_builder(
+    dirs: &TorDirs,
+    bridges: &Bridges,
+    ports: &[(&str, u16)],
+) -> Result<TorClientConfigBuilder> {
+    let needed = selected(bridges)?;
+    if ports.len() != needed.len()
+        || needed.iter().any(|protocol| {
+            ports
+                .iter()
+                .filter(|(name, port)| name == protocol && *port != 0)
+                .count()
+                != 1
+        })
+    {
+        anyhow::bail!("A bridge transport has no local endpoint");
+    }
+    let mut builder =
+        TorClientConfigBuilder::from_directories(&dirs.state, &dirs.cache);
+    for line in transports(bridges, Path::new("")).lines {
+        builder.bridges().bridges().push(
+            line.parse()
+                .map_err(|_| anyhow!("A bridge line cannot be read"))?,
+        );
+    }
+    for (name, port) in ports {
+        let mut transport = TransportConfigBuilder::default();
+        transport.protocols(vec![name.parse()?]).proxy_addr(
+            std::net::SocketAddr::from(([127, 0, 0, 1], *port)),
+        );
+        builder.bridges().transports().push(transport);
+    }
+    Ok(builder)
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) struct Lease {
+    token: std::sync::atomic::AtomicU64,
+    close: Box<dyn Fn(u64) + Send + Sync>,
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl Lease {
+    pub(crate) fn new(
+        token: u64,
+        close: impl Fn(u64) + Send + Sync + 'static,
+    ) -> Self {
+        Self { token: token.into(), close: Box::new(close) }
+    }
+    pub(crate) fn stop(&self) {
+        let token =
+            self.token.swap(0, std::sync::atomic::Ordering::AcqRel);
+        if token != 0 {
+            (self.close)(token);
+        }
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 #[cfg(test)]
@@ -160,5 +255,78 @@ mod tests {
                 cache: PathBuf::from("/p/profile.tor/cache"),
             }
         );
+    }
+
+    #[test]
+    fn unmanaged_snowflake_has_only_a_loopback_proxy() {
+        assert_eq!(selected(&Bridges::Snowflake).unwrap(), ["snowflake"]);
+        assert!(selected(&Bridges::Off).unwrap().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let builder = unmanaged_builder(
+            &dirs(&dir),
+            &Bridges::Snowflake,
+            &[("snowflake", 4242)],
+        )
+        .unwrap();
+        let value = serde_json::to_value(&builder).unwrap();
+        let transport = &value["bridges"]["transports"][0];
+        assert_eq!(transport["proxy_addr"], "127.0.0.1:4242");
+        assert!(transport["path"].is_null());
+        builder.build().unwrap();
+    }
+
+    #[test]
+    fn unmanaged_own_bridges_need_the_selected_protocols() {
+        let own = Bridges::Lines(vec![OBFS4.into(), WEBTUNNEL.into()]);
+        assert_eq!(selected(&own).unwrap(), ["obfs4", "webtunnel"]);
+        let dir = tempfile::tempdir().unwrap();
+        assert!(unmanaged_builder(
+            &dirs(&dir),
+            &own,
+            &[("obfs4", 1), ("webtunnel", 2)]
+        )
+        .unwrap()
+        .build()
+        .is_ok());
+        assert!(
+            unmanaged_builder(&dirs(&dir), &own, &[("obfs4", 1)]).is_err()
+        );
+        assert!(unmanaged_builder(
+            &dirs(&dir),
+            &Bridges::Snowflake,
+            &[("snowflake", 0)]
+        )
+        .is_err());
+        assert!(unmanaged_builder(
+            &dirs(&dir),
+            &Bridges::Off,
+            &[("snowflake", 1)]
+        )
+        .is_err());
+        assert!(selected(&Bridges::Lines(vec![
+            "obfs4 invalid-address".into()
+        ]))
+        .is_err());
+    }
+
+    #[test]
+    fn a_native_lease_stops_once_and_releases_on_error() {
+        use std::sync::{Arc, Mutex};
+        let stopped = Arc::new(Mutex::new(Vec::new()));
+        let calls = stopped.clone();
+        let lease =
+            Lease::new(7, move |id| calls.lock().unwrap().push(id));
+        lease.stop();
+        lease.stop();
+        drop(lease);
+        assert_eq!(*stopped.lock().unwrap(), [7]);
+        let calls = stopped.clone();
+        let fail = || -> Result<()> {
+            let _lease =
+                Lease::new(9, move |id| calls.lock().unwrap().push(id));
+            anyhow::bail!("fixture failure");
+        };
+        assert!(fail().is_err());
+        assert_eq!(*stopped.lock().unwrap(), [7, 9]);
     }
 }

@@ -408,27 +408,6 @@ terminal is gone (`--log-file`), because standard output then goes nowhere.
 a check: start two GUI copies from a terminal, close the terminal, and see
 both windows stay.
 
-## the iPhone camera opens an invitation QR code in Messages
-
-found on 2026-11-21: the QR code of an invitation in `tnom-gui`, read with
-the camera of an iPhone.
-
-what a person sees: the camera reads the QR code and offers "Open in
-Messages". the code does not go to our app, and a tap opens Messages, which
-has nothing to do with it.
-
-cause: each code started with `im:`, and iOS registers `im:` as the URL
-scheme of iMessage. the camera treats the text of the QR code as a link of
-that scheme.
-
-state: on `master` each code starts with `tnom:`, a prefix of our own (the
-rename to tnom,
-[design](docs/superpowers/specs/2026-11-24-rename-tnom-design.md)). the
-camera no longer offers Messages. the fix ends when the iOS client
-registers the URL scheme `tnom:`, so that a tap opens our app; what the
-camera offers for a `tnom:` text with no app is not checked yet. the iOS
-client is on its own branch (`feat/ios-client`).
-
 ## a narrow window shows the chat Info and not the chat
 
 found on 2026-11-28 in `tnom-gui`.

@@ -129,13 +129,18 @@ iOS). `im-app` uses `im-server` only in its tests.
   data of a chat for the other own devices (names, marks, the read marker)
   in the self event `data`; the later record of the self log wins.
 - [`client/appearance.rs`](../crates/im-core/src/client/appearance.rs):
-  device-local GUI colors in the encrypted profile.
+  device-local GUI colors and last group-server fingerprint in the
+  encrypted profile.
 - [`client/delete.rs`](../crates/im-core/src/client/delete.rs): message
   deletion.
 - [`client/chain.rs`](../crates/im-core/src/client/chain.rs): the hash
   chain over a group log.
+- [server aliases](../crates/im-core/src/client/gateway_alias.rs): local
+  key-bound server display names, compatibility migration, and guarded
+  local removal.
 - [`client/gateway.rs`](../crates/im-core/src/client/gateway.rs): the
-  gateways of a profile.
+  gateways of a profile, pinned `ServerKey`, and legacy storage-slot
+  lookup.
 - [`client/gateways.rs`](../crates/im-core/src/client/gateways.rs): one
   mailbox for each gateway.
 - [`client/tokens.rs`](../crates/im-core/src/client/tokens.rs): the token
@@ -167,6 +172,9 @@ iOS). `im-app` uses `im-server` only in its tests.
   `BOOTSTRAP_WAIT`, the Tor folders of a profile.
 
 ## im-tor
+
+- [`ios.rs`](../crates/im-tor/src/ios.rs): unmanaged Arti PT endpoints and
+  the native transport lease on iOS.
 
 - [`lib.rs`](../crates/im-tor/src/lib.rs): `ArtiDialer`, the Tor of a
   client on its own runtime; the folder of the bridge programs.
@@ -212,6 +220,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   worker, ordered commands.
 - [`worker.rs`](../crates/im-app/src/worker.rs): the worker thread that
   calls the client library.
+- [`servers.rs`](../crates/im-app/src/servers.rs): explicit operation
+  target selection, eligibility, availability, and invitation budget.
 - [`tor.rs`](../crates/im-app/src/tor.rs): the Tor of the worker: made on
   the first onion connection, stopped at a new bridge choice and at lock.
 - [`watcher.rs`](../crates/im-app/src/watcher.rs): the watchers of a
@@ -330,6 +340,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   group part, the verification sheet.
 - [`views/new_chat.rs`](../crates/im-gui/src/views/new_chat.rs): the "+
   New" menu, the contact code and its QR code.
+- [`views/new_chat/servers.rs`](../crates/im-gui/src/views/new_chat/servers.rs):
+  operation-local server picker and view-bound group creation outcome.
 - [`views/devices.rs`](../crates/im-gui/src/views/devices.rs): the Devices
   window, the code warning switch, and the Tor section.
 - [`views/tor.rs`](../crates/im-gui/src/views/tor.rs): the Tor section: its
@@ -362,6 +374,10 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [iOS view helpers][ios-mobile]: enable phone policy in the shared GUI.
 - [iOS layout model][ios-layout]: calculates safe-area, keyboard, and
   landscape geometry for the phone views.
+- [iOS Tor adapter](../apps/ios/native/Tor.m) and
+  [ABI](../apps/ios/native/Tor.h): in-process IPtProxy listeners and
+  generation-bound stop; [fixture](../apps/ios/tests/tor/TorTests.m) and
+  [runner](../apps/ios/test-tor.sh): profile-free native transport checks.
 - [iOS native composer](../apps/ios/native/Composer.m) and
   [header](../apps/ios/native/Composer.h): visible text view and editing
   lifecycle; [Rust ABI](../apps/ios/rust/src/composer.rs) connects edits
@@ -376,6 +392,12 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [direct Info subject](../crates/im-gui/src/views/root/participant/direct.rs):
   native direct-chat metadata, waiting/ready verification, existing rename,
   access, local appearance, and delete commands.
+- [native creation subject](../crates/im-gui/src/views/root/participant/creation.rs):
+  token/view-bound group creation, alias actions, and invitation output.
+- [native group creation](../apps/ios/native/GroupCreation.m) and
+  [interface](../apps/ios/native/GroupCreation.h): UIKit creation, server
+  choice, fixed server identity, keyboard-aware alias fields, and compact
+  invitation sharing.
 - [group Info subject](../crates/im-gui/src/views/root/participant/group.rs):
   group metadata, paged row binding, member child selection, and existing
   permission-checked commands.

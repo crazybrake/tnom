@@ -56,7 +56,7 @@ pub const REGISTRY: &[CommandSpec] = &[
     spec("open", "NAME", "open a chat", Availability::Always),
     spec(
         "contact",
-        "[access] NAME [| NOTE]",
+        "[access] [--server ID] NAME [| NOTE]",
         "create a code for a new direct chat named NAME; the receiver \
          sees NOTE; access adds a right",
         Availability::Always,
@@ -73,7 +73,7 @@ pub const REGISTRY: &[CommandSpec] = &[
         "compare the identity code",
         Availability::InChat,
     ),
-    spec("group", "NAME", "create a group", Availability::Always),
+    spec("group", "[--server ID] NAME", "create a group", Availability::Always),
     spec(
         "invite",
         "",
@@ -611,7 +611,19 @@ fn rights(rest: &str) -> Option<Action> {
 fn group_action(name: &str, rest: &str) -> Option<Option<Action>> {
     let words: Vec<&str> = rest.split_whitespace().collect();
     Some(match (name, words.as_slice()) {
-        ("group", [_, ..]) => Some(Action::CreateGroup(rest.to_owned())),
+        ("group", [_, ..]) => {
+            server_option(rest).and_then(|(server, title)| {
+                if title.is_empty() {
+                    return None;
+                }
+                Some(match server {
+                    Some(id) => {
+                        Action::CreateGroupOn(id, title.to_owned())
+                    }
+                    None => Action::CreateGroup(title.to_owned()),
+                })
+            })
+        }
         ("invite", []) => Some(Action::Invite),
         ("link", _) => link(rest),
         ("invites", []) => Some(Action::ShowInvites),
@@ -669,6 +681,20 @@ fn access_action(rest: &str) -> Option<Action> {
     }
 }
 
+fn server_option(text: &str) -> Option<(Option<u32>, &str)> {
+    let text = text.trim();
+    let (word, rest) =
+        text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    if word != "--server" {
+        return Some((None, text));
+    }
+    let (id, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((Some(id.parse().ok()?), rest.trim_start()))
+}
+
 /// `/contact [access] NAME [| NOTE]`: the name is the text before a
 /// `|` with spaces on both sides, the note the text after it. No name
 /// is no command. An empty note is no note.
@@ -677,6 +703,7 @@ fn contact_action(rest: &str) -> Option<Action> {
         rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     let (access, text) =
         if word == "access" { (true, tail) } else { (false, rest) };
+    let (server, text) = server_option(text)?;
     let (name, note) = match text.trim().split_once(" | ") {
         Some((name, note)) => (name.trim(), note.trim()),
         None => (text.trim(), ""),
@@ -688,10 +715,11 @@ fn contact_action(rest: &str) -> Option<Action> {
         name: name.to_owned(),
         note: (!note.is_empty()).then(|| note.to_owned()),
     };
-    Some(if access {
-        Action::ContactAccess(new)
-    } else {
-        Action::Contact(new)
+    Some(match (server, access) {
+        (Some(id), true) => Action::ContactAccessOn(id, new),
+        (Some(id), false) => Action::ContactOn(id, new),
+        (None, true) => Action::ContactAccess(new),
+        (None, false) => Action::Contact(new),
     })
 }
 

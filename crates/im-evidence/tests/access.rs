@@ -560,7 +560,7 @@ fn a_split_key_halts_only_its_gateway() -> Result<()> {
     assert_eq!(view.gateways[0].halted, Some(GatewayProblem::KeySplit));
     assert_eq!(view.gateways[0].halted_chat, Some(bob_chat.clone()));
     assert_eq!(view.gateways[1].halted, None);
-    let error = bob.create_contact(&named("Chat")).unwrap_err();
+    let error = bob.create_contact_on(0, &named("Chat")).unwrap_err();
     assert_eq!(Problem::from_error(&error), Some(Problem::NoAccess));
     // reads and sends go on
     bob.send(bob_chat.clone(), "still here")?;
@@ -588,10 +588,10 @@ fn a_person_can_resume_a_halted_gateway() -> Result<()> {
     let fixture = Fixture::new()?;
     let b = fixture.second()?;
     let (_alice, mut bob, _, _) = split_pair(&fixture, &b)?;
-    assert!(bob.create_contact(&named("Chat")).is_err());
+    assert!(bob.create_contact_on(0, &named("Chat")).is_err());
     bob.resume_gateway(0)?;
     assert_eq!(bob.snapshot()?.gateways[0].halted, None);
-    assert!(!bob.create_contact(&named("Chat"))?.is_empty());
+    assert!(!bob.create_contact_on(0, &named("Chat"))?.is_empty());
     Ok(())
 }
 
@@ -2326,8 +2326,10 @@ fn an_offer_in_a_direct_chat_names_another_gateway() -> Result<()> {
     let mut alice = fixture.voucher_client("a")?;
     let other = fixture.second()?;
     assert_eq!(alice.redeem(&voucher_of(&other))?, 1);
-    let (mut bob, chat) =
-        common::devices::contact(&fixture, &mut alice, "b")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact_on(0, &named("Chat"))?;
+    let chat = bob.join(&code)?;
+    common::pump(&mut alice, &mut bob)?;
     let alice_chat = first_chat(&alice);
     let to = bob.root_of_chat(&chat)?;
     alice.offer_access(

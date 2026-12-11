@@ -87,12 +87,10 @@ pub fn balance_text(
     })
 }
 
-/// The name of the home gateway, where new chats and invitations are
-/// made. None while no gateway is known.
-pub fn home_server(gateways: &[GatewayView]) -> Option<String> {
-    gateways
-        .iter()
-        .find(|gateway| gateway.home)
+/// The only eligible server; multiple servers require a choice.
+pub fn only_creation_server(gateways: &[GatewayView]) -> Option<String> {
+    crate::servers::choose(gateways, None)
+        .ok()
         .map(|gateway| clean_text(&gateway.name))
 }
 
@@ -125,7 +123,7 @@ pub fn chat_gateway_line(
         .map(gateway_line)
 }
 
-fn gateway_line(gateway: &GatewayView) -> (String, String) {
+pub fn gateway_line(gateway: &GatewayView) -> (String, String) {
     // the path and the state come first: a narrow panel cuts the end
     let mut parts = Vec::new();
     if gateway.via_tor() {
@@ -142,5 +140,33 @@ fn gateway_line(gateway: &GatewayView) -> (String, String) {
         balance_text(gateway.invite_balance, gateway.invite_delayed)
             .unwrap_or_else(|| "invitations not known yet".to_owned()),
     );
-    (clean_text(&gateway.name), parts.join(", "))
+    (clean_text(gateway.display_name()), parts.join(", "))
+}
+
+/// A display-only invitation label. Never use it for copy, Share, or QR.
+pub fn invitation_summary(code: &str) -> String {
+    let payload = code.strip_prefix("tnom:").unwrap_or(code);
+    let chars: Vec<_> = payload.chars().collect();
+    if chars.len() <= 24 {
+        return code.to_owned();
+    }
+    format!(
+        "tnom:{}...{}",
+        chars[..12].iter().collect::<String>(),
+        chars[chars.len() - 12..].iter().collect::<String>()
+    )
+}
+
+#[cfg(test)]
+mod invitation_summary_tests {
+    #[test]
+    fn a_summary_keeps_twelve_payload_characters_at_each_end() {
+        let code = "tnom:abcdefghijkl0123456789mnopqrstuvwx";
+        assert_eq!(
+            super::invitation_summary(code),
+            "tnom:abcdefghijkl...mnopqrstuvwx"
+        );
+        assert_eq!(code, "tnom:abcdefghijkl0123456789mnopqrstuvwx");
+        assert_eq!(super::invitation_summary("tnom:short"), "tnom:short");
+    }
 }

@@ -147,9 +147,11 @@ pub enum Command {
     },
     Setup(Start),
     CreateContact(NewDirect),
+    CreateContactOn(im_core::client::GatewayId, NewDirect),
     /// A contact code with a right to register (a personal
     /// invitation).
     CreateInvitation(NewDirect),
+    CreateInvitationOn(im_core::client::GatewayId, NewDirect),
     Import(Zeroizing<String>, Option<String>),
     Send(ChatId, Zeroizing<String>),
     PreviewSend(ChatId, String, Zeroizing<String>),
@@ -159,6 +161,9 @@ pub enum Command {
     LastChat(Option<ChatId>),
     /// The warning before a code goes into a chat, kept in the profile.
     SetCodeWarning(bool),
+    RememberGroupServer(im_core::client::ServerKey),
+    RemoveServer(im_core::client::ServerKey),
+    SetServerAlias(im_core::client::ServerKey, Option<String>),
     LoadAppearance,
     SetAppearance(Option<ChatId>, AppearanceField, Option<u32>),
     Rename(ChatId, String),
@@ -167,6 +172,8 @@ pub enum Command {
     Lock,
     Quit,
     CreateGroup(String),
+    CreateGroupAt(im_core::client::ServerKey, String),
+    CreateGroupOn(im_core::client::GatewayId, String),
     CreateInvite(ChatId, InviteOptions),
     Revoke(ChatId, usize),
     Approve(ChatId, usize),
@@ -208,6 +215,8 @@ pub enum Command {
 }
 
 pub enum Event {
+    GroupServerSaved(im_core::client::ServerKey, Result<(), &'static str>),
+    ServerRemoved(im_core::client::ServerKey, Snapshot),
     AccessAnswerFailed(ChatId, &'static str),
     Locked,
     NeedsSetup,
@@ -622,16 +631,9 @@ pub(crate) fn spawn_cancellable(
     spawn_with(cancellation, arti())
 }
 
-/// The Tor of the clients: Arti built in.
-#[cfg(not(target_os = "ios"))]
+/// The Tor of all clients: Arti with platform bridge transports.
 fn arti() -> TorFactory {
     Arc::new(im_tor::arti)
-}
-
-/// The iOS app of this release has no Tor: an onion server shows why.
-#[cfg(target_os = "ios")]
-fn arti() -> TorFactory {
-    Arc::new(|_, _| Err(anyhow!("Tor is not in this version of the app")))
 }
 
 /// How often the worker looks at the state of Tor.
@@ -719,6 +721,40 @@ fn keep_bridges(client: &mut Client, tor: &Tor) {
 
 fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     let event = match command {
+        Command::RememberGroupServer(id) => Event::GroupServerSaved(
+            id,
+            client
+                .remember_group_server(id)
+                .map_err(|_| "Could not remember the server"),
+        ),
+        Command::RemoveServer(id) => {
+            client.remove_server(id)?;
+            Event::ServerRemoved(id, client.snapshot()?)
+        }
+
+        Command::SetServerAlias(id, name) => {
+            client.set_server_alias(id, name.as_deref())?;
+            Event::Changed("Server alias saved", client.snapshot()?)
+        }
+        Command::CreateContactOn(gateway, new) => {
+            let text =
+                Zeroizing::new(client.create_contact_on(gateway, &new)?);
+            Event::Invitation(text, client.snapshot()?)
+        }
+        Command::CreateInvitationOn(gateway, new) => {
+            let text = Zeroizing::new(
+                client.create_invitation_on(gateway, &new)?,
+            );
+            Event::Invitation(text, client.snapshot()?)
+        }
+        Command::CreateGroupAt(key, name) => {
+            let id = client.create_group_at(key, &name)?;
+            Event::Created(id, client.snapshot()?)
+        }
+        Command::CreateGroupOn(gateway, name) => {
+            let chat = client.create_group_on(gateway, &name)?;
+            Event::Created(chat, client.snapshot()?)
+        }
         Command::CreateContact(new) => {
             let text = Zeroizing::new(client.create_contact(&new)?);
             Event::Invitation(text, client.snapshot()?)
@@ -1312,8 +1348,12 @@ fn run(
                         }
                         _ => None,
                     };
-                    let create =
-                        matches!(command, Command::CreateGroup(_));
+                    let create = matches!(
+                        command,
+                        Command::CreateGroup(_)
+                            | Command::CreateGroupOn(..)
+                            | Command::CreateGroupAt(..)
+                    );
                     let leaving = match &command {
                         Command::Leave(chat) => Some(chat.clone()),
                         _ => None,
@@ -2905,17 +2945,21 @@ mod tests {
     fn a_dropped_balance_is_read_again() {
         use im_core::client::GatewayView;
         let gateway = |registered, balance| GatewayView {
+            key: im_core::client::ServerKey([0; 32]),
+            alias: None,
+            remove_problem: None,
             id: 1,
             name: "gw".into(),
             endpoint: String::new(),
             registered,
+            can_create: registered,
             chat_tokens: 0,
             problem: None,
             halted: None,
             halted_chat: None,
             invite_balance: balance,
             invite_delayed: false,
-            home: true,
+            self_group: true,
         };
         assert!(balance_dropped(&[gateway(true, None)]));
         assert!(!balance_dropped(&[gateway(true, Some((2, 0)))]));

@@ -283,17 +283,21 @@ fn gateway(
     balance: Option<(u32, u64)>,
 ) -> im_core::client::GatewayView {
     im_core::client::GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 1,
         name: name.into(),
         endpoint: String::new(),
         registered,
+        can_create: registered,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: balance,
         invite_delayed: false,
-        home: true,
+        self_group: true,
     }
 }
 
@@ -371,17 +375,21 @@ fn status_shows_the_invitation_balance() {
     use im_app::text::gateway_lines;
     use im_core::client::GatewayView;
     let gateway = |name: &str, registered, balance| GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 1,
         name: name.into(),
         endpoint: String::new(),
         registered,
+        can_create: registered,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: balance,
         invite_delayed: false,
-        home: true,
+        self_group: true,
     };
     let mut shot = snapshot(Vec::new());
     shot.gateways = vec![

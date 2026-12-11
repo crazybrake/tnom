@@ -27,6 +27,8 @@ pub struct Fields {
     pub pin: Entity<InputState>,
     pub enrollment: Entity<InputState>,
     pub advanced: bool,
+    pub tor_line: Entity<InputState>,
+    pub tor_expanded: bool,
 }
 
 impl Fields {
@@ -45,6 +47,8 @@ impl Fields {
             pin: plain(window, cx, "TLS pin"),
             enrollment: masked(window, cx),
             advanced: false,
+            tor_line: super::tor::line_field(window, cx),
+            tor_expanded: false,
         }
     }
 
@@ -316,6 +320,32 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             }
         }
         Screen::Stopped => {}
+    }
+    if matches!(
+        flow.screen,
+        Screen::Welcome
+            | Screen::ServerCode
+            | Screen::LinkCode
+            | Screen::Password
+            | Screen::Busy
+    ) {
+        column = column.child(
+            super::form_button("startup-tor", cx)
+                .ghost()
+                .label("Tor settings")
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.fields.tor_expanded = !root.fields.tor_expanded;
+                    cx.notify();
+                })),
+        );
+        if root.fields.tor_expanded {
+            column = column.child(super::tor::section(
+                root.bridge(),
+                im_app::view::ViewId::MAIN,
+                &root.fields.tor_line,
+                cx,
+            ));
+        }
     }
     if let Some(error) = flow.error {
         column = column.child(

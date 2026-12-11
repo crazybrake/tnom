@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 
+FOUNDATION_EXPORT NSString *ImInvitationSummary(NSString *code);
+
 /// Group pages share the existing token-bound navigation session.
 @interface ImGroupInfoPage : UITableViewController <UITextFieldDelegate>
 @property(nonatomic, copy) NSDictionary * (^readData)(void);

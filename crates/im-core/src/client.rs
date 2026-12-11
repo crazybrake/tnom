@@ -6,6 +6,7 @@ mod delete;
 mod devices;
 mod direct_tokens;
 mod gateway;
+mod gateway_alias;
 mod gateways;
 mod group;
 mod history;
@@ -28,7 +29,10 @@ pub use appearance::{
 };
 pub use asks::{AccessFailure, AskEnd, AskView, ASK_LIFE};
 pub use devices::{DeviceProblem, DeviceView, LinkView};
-pub use gateway::{AccessProblem, GatewayId, GatewayProblem};
+pub use gateway::{
+    AccessProblem, GatewayId, GatewayProblem, ServerKey,
+    CHOOSE_SERVER_TEXT,
+};
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::HistoryView;
@@ -478,10 +482,17 @@ pub struct ChatView {
 /// One server of the profile, as the screens show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GatewayView {
+    pub key: ServerKey,
+    /// Why local removal is blocked; None means it is currently unused.
+    pub remove_problem: Option<&'static str>,
+    /// A device-local display name, independent of the endpoint and pin.
+    pub alias: Option<String>,
     pub id: GatewayId,
     pub name: String,
     pub endpoint: String,
     pub registered: bool,
+    /// This profile can create a log here, including enrollment access.
+    pub can_create: bool,
     pub chat_tokens: usize,
     /// The last network problem of a sync; none after a good pass.
     pub problem: Option<Problem>,
@@ -496,12 +507,16 @@ pub struct GatewayView {
     /// The balance came with the delay of a person who joined by an
     /// invitation: `next_at` is the end of that delay.
     pub invite_delayed: bool,
-    /// The home gateway: the one that holds the self group, or would
-    /// hold it. New contacts and invitations are made on it.
-    pub home: bool,
+    /// The server of the self-group log, or its bootstrap candidate.
+    /// This marker grants no default for creation of new chats.
+    pub self_group: bool,
 }
 
 impl GatewayView {
+    pub fn display_name(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.name)
+    }
+
     /// The server has an onion address: it is reached only through Tor.
     pub fn via_tor(&self) -> bool {
         crate::mailbox::is_onion_endpoint(&self.endpoint)
@@ -532,8 +547,8 @@ pub struct Snapshot {
     /// The profile has a self group. A profile that started from a code
     /// has none until it gets access.
     pub has_self: bool,
-    /// The profile can make a log on its home gateway: a chat, an
-    /// invitation. An enrolled profile has it before its self group.
+    /// At least one server grants creation access, including enrollment.
+    /// Invitation budgets and each server's availability are separate.
     pub has_access: bool,
     /// The open link code of the primary.
     pub link: Option<LinkView>,
@@ -974,7 +989,7 @@ impl Client {
                 RedeemProblem::Registered
             );
         }
-        let id = state.add_gateway(connection.clone());
+        let id = state.add_gateway(connection.clone())?;
         // The token for the self group is asked on the gateway that
         // will hold it: the lowest one with access.
         let extra = state.own.is_none()
@@ -1198,19 +1213,20 @@ impl Client {
         self.right_used
     }
 
-    /// Creates a personal invitation (a direct code with a right) on
-    /// the home gateway.
+    /// Creates a personal invitation on the only eligible server.
+    /// Multiple eligible servers require `create_invitation_on`.
     pub fn create_invitation(
         &mut self,
         new: &NewDirect,
     ) -> Result<String> {
-        let gateway = self.state()?.home()?.id;
+        let gateway = self.state()?.creation_gateway()?;
         self.create_invitation_on(gateway, new)
     }
 
-    /// Creates a code for a new direct chat on the home gateway.
+    /// Creates a direct code on the only eligible server.
+    /// Multiple eligible servers require `create_contact_on`.
     pub fn create_contact(&mut self, new: &NewDirect) -> Result<String> {
-        let gateway = self.state()?.home()?.id;
+        let gateway = self.state()?.creation_gateway()?;
         self.create_contact_on(gateway, new)
     }
 
@@ -1570,7 +1586,7 @@ impl Client {
             let id = state.add_gateway(ConnectionInfo {
                 endpoint: code.endpoint.clone(),
                 pin: code.pin.clone(),
-            });
+            })?;
             state.save(conn)?;
             Ok((state, id))
         })
@@ -2186,17 +2202,24 @@ impl Client {
         })
     }
 
-    fn gateway_views(&self, state: &State) -> Vec<GatewayView> {
-        let home = state.home().map(|home| home.id).ok();
+    fn gateway_views(&self, state: &State) -> Result<Vec<GatewayView>> {
+        let aliases = gateway_alias::view_aliases(&self.vault, state)?;
+        let home = state.self_group_gateway().map(|home| home.id).ok();
         let now = now().unwrap_or(0);
         let mut views: Vec<GatewayView> = state
             .gateways
             .iter()
             .map(|gateway| GatewayView {
+                key: ServerKey(gateway.connection.pin.0),
+                remove_problem: state.gateway_remove_problem(gateway.id),
+                alias: aliases
+                    .get(&ServerKey(gateway.connection.pin.0))
+                    .cloned(),
                 id: gateway.id,
                 name: gateway.name.clone(),
                 endpoint: gateway.connection.endpoint.clone(),
                 registered: gateway.registration.is_some(),
+                can_create: state.access(gateway.id).is_ok(),
                 chat_tokens: gateway.chat.len(),
                 problem: self.status.get(&gateway.id).copied(),
                 halted: gateway.halted.as_ref().map(|h| h.problem),
@@ -2218,11 +2241,11 @@ impl Client {
                             now,
                         )
                     }),
-                home: home == Some(gateway.id),
+                self_group: home == Some(gateway.id),
             })
             .collect();
         views.sort_by_key(|view| view.id);
-        views
+        Ok(views)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -2435,9 +2458,9 @@ impl Client {
             chats,
             has_self: state.has_self(),
             has_access: state
-                .home()
-                .and_then(|home| state.access(home.id))
-                .is_ok(),
+                .gateways
+                .iter()
+                .any(|gateway| state.access(gateway.id).is_ok()),
             devices,
             link,
             link_sas,
@@ -2451,7 +2474,7 @@ impl Client {
             history: history_move::view(&state),
             own_label: "no name".to_owned(),
             server: state.first_gateway()?.connection.endpoint.clone(),
-            gateways: self.gateway_views(&state),
+            gateways: self.gateway_views(&state)?,
             last_chat: state
                 .last_chat
                 .clone()

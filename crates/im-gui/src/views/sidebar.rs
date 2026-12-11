@@ -14,6 +14,7 @@ use gpui_base::ScrollBounce;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollbarHandle;
+use gpui_component::Sizable;
 use gpui_component::{
     v_virtual_list, ActiveTheme, VirtualListScrollHandle,
 };
@@ -866,12 +867,49 @@ impl Render for Sidebar {
             list.into_any_element()
         };
         let t = theme::text_tokens(cx);
-        let (dot, online) = match self.bridge.read(cx).session.state.online
-        {
+        let state = &self.bridge.read(cx).session.state;
+        let progress = phone
+            .then(|| crate::model::header::tor_connection(state, None))
+            .flatten();
+        let (mut dot, online) = match state.online {
             Some(true) => (theme.success, "online"),
             Some(false) => (theme.danger, "offline"),
-            None => (theme.warning, "connecting"),
+            None => (
+                theme.warning,
+                if phone { "Connecting…" } else { "connecting" },
+            ),
         };
+        let busy = progress.as_ref().is_some_and(|hint| hint.connecting());
+        if let Some(hint) = &progress {
+            dot = if hint.connecting() {
+                theme.warning
+            } else {
+                theme.danger
+            };
+        }
+        let indicator = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(progress.is_some(), |el| {
+                el.debug_selector(|| "app-connection-progress".into())
+            })
+            .when(busy && !cx.reduce_motion(), |el| {
+                el.child(
+                    gpui_component::spinner::Spinner::new()
+                        .with_size(gpui_component::Size::Small)
+                        .color(dot),
+                )
+            })
+            .when(!busy || cx.reduce_motion(), |el| {
+                el.child(div().size(px(8.)).rounded_full().bg(dot))
+            })
+            .child(
+                progress
+                    .as_ref()
+                    .map(|hint| hint.short_text())
+                    .unwrap_or(online),
+            );
         let status = div()
             .id("status")
             .flex()
@@ -880,8 +918,7 @@ impl Render for Sidebar {
             .debug_selector(|| "connection-indicator".into())
             .text_size(t.text_small)
             .text_color(theme::muted_text(cx))
-            .child(div().size(px(8.)).rounded_full().bg(dot))
-            .child(online)
+            .child(indicator)
             .when(!phone, |status| {
                 status.cursor_pointer().on_click(cx.listener(
                     |_, _, _, cx| cx.emit(HeaderPressed::Status),

@@ -1,5 +1,6 @@
 //! The in-memory session of the native iOS participant screen.
 
+mod creation;
 mod direct;
 mod group;
 
@@ -21,6 +22,7 @@ use serde_json::{json, Value};
 
 pub(super) struct NativeParticipant {
     token: u64,
+    creation: Option<creation::Creation>,
     chat: ChatId,
     member: Option<MemberId>,
     group: Option<group::GroupInfo>,
@@ -43,6 +45,7 @@ impl NativeParticipant {
             chat: chat.id.clone(),
             member: Some(member),
             group: None,
+            creation: None,
             view,
             keyboard,
             verification: None,
@@ -108,6 +111,9 @@ impl NativeParticipant {
     }
 
     fn snapshot(&self, state: &AppState) -> Option<Value> {
+        if self.creation.is_some() {
+            return self.creation_snapshot(state);
+        }
         if self.group.is_some() {
             return self.group_snapshot(state);
         }
@@ -148,6 +154,9 @@ impl NativeParticipant {
         text: &str,
         state: &AppState,
     ) -> Option<Action> {
+        if self.creation.is_some() {
+            return self.creation_command(code, text, state);
+        }
         if self.group.is_some() && code >= 50 {
             return self.group_command(code, text, state);
         }
@@ -220,6 +229,26 @@ impl Root {
             return 0;
         }
         let Some(shell) = self.chats.clone() else { return 0 };
+        let creation = shell.read(cx).new_chat.read(cx).native_creation
+            == Some(source);
+        if creation {
+            let view = shell.read(cx).view;
+            shell
+                .read(cx)
+                .new_chat
+                .clone()
+                .update(cx, |form, _| form.native_creation = None);
+            self.participant = Some(NativeParticipant::new_creation(view));
+            let token = self.participant.as_ref().unwrap().token;
+            shell.update(cx, |shell, cx| {
+                shell
+                    .feed
+                    .update(cx, |feed, cx| feed.cover_native(true, cx));
+                shell.dismiss_keyboard(window, cx);
+            });
+            cx.notify();
+            return token;
+        }
         let (direct, member, view, keyboard) = {
             let shell = shell.read(cx);
             let direct =
@@ -323,9 +352,15 @@ impl Root {
             return false;
         };
         let view = target.view;
-        let output_chat = (target.group.is_some()
-            && matches!(code, 52 | 53))
-        .then(|| target.chat.clone());
+        let output_chat =
+            if target.creation.is_some() && matches!(code, 101 | 102) {
+                target
+                    .created_chat(&self.bridge.read(cx).session.state)
+                    .map(|c| c.id.clone())
+            } else {
+                (target.group.is_some() && matches!(code, 52 | 53))
+                    .then(|| target.chat.clone())
+            };
         if target.group.is_some() && code == 66 {
             self.bridge.update(cx, |bridge, _| {
                 bridge.session.state.dismiss_invitation_output(token);
@@ -374,6 +409,9 @@ impl Root {
         let mut target = self.participant.take().unwrap();
         self.bridge.update(cx, |bridge, _| {
             target.dismiss_output(&mut bridge.session.state);
+            if target.creation.is_some() {
+                bridge.session.state.cancel_group_auto_open(target.view);
+            }
         });
         let state = &self.bridge.read(cx).session.state;
         let same_chat = state

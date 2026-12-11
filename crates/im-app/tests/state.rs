@@ -1601,17 +1601,21 @@ fn accept_with_no_invitation_left_fails_at_once() {
     let mut state = open(vec![asked.clone()]);
     let mut shot = snapshot(vec![asked]);
     shot.gateways = vec![GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 1,
         name: "home".into(),
         endpoint: String::new(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: Some((0, 0)),
         invite_delayed: false,
-        home: true,
+        self_group: true,
     }];
     state.apply(Event::Update(shot, true));
     assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
@@ -1710,17 +1714,21 @@ fn an_ask_in_a_group_needs_a_name() {
 
 fn enrolled_only() -> im_core::client::GatewayView {
     im_core::client::GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 0,
         name: String::new(),
         endpoint: "127.0.0.1:7443".into(),
         registered: false,
+        can_create: true,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: None,
         invite_delayed: false,
-        home: true,
+        self_group: true,
     }
 }
 
@@ -1780,6 +1788,7 @@ fn home_gateway(
 ) -> im_core::client::GatewayView {
     im_core::client::GatewayView {
         registered,
+        can_create: true,
         invite_balance: balance,
         invite_delayed: false,
         ..enrolled_only()
@@ -1884,6 +1893,7 @@ fn the_answer_of_a_contact_names_the_server() {
     let mut shot = snapshot(vec![chat("a", "ann")]);
     shot.gateways = vec![home_gateway(true, None)];
     shot.gateways[0].name = "alpha".into();
+    shot.chats[0].gateway = "alpha".into();
     state.apply(Event::Created("a".into(), shot));
     assert!(notice(&state).starts_with("Group created on alpha;"));
 }
@@ -2180,17 +2190,21 @@ fn an_edit_esc_or_a_chat_change_clears_the_join_confirm() {
 fn a_chat_is_offline_only_when_its_gateway_is_down() {
     use im_core::client::{GatewayView, Problem};
     let gateway = |id, name: &str, problem| GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id,
         name: name.into(),
         endpoint: String::new(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem,
         halted: None,
         halted_chat: None,
         invite_balance: None,
         invite_delayed: false,
-        home: id == 1,
+        self_group: id == 1,
     };
     let on = |id: &str, gw: &str| {
         let mut c = chat(id, id);
@@ -2375,17 +2389,21 @@ fn accept_in_the_delay_names_its_end() {
     let mut state = open(vec![asked.clone()]);
     let mut shot = snapshot(vec![asked]);
     shot.gateways = vec![GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 1,
         name: "home".into(),
         endpoint: String::new(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: Some((0, 1_800_000_000)),
         invite_delayed: true,
-        home: true,
+        self_group: true,
     }];
     state.apply(Event::Update(shot, true));
     assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
@@ -2404,17 +2422,21 @@ fn an_ask_for_a_gateway_with_a_registration_is_refused_at_once() {
     let mut state = open(vec![view.clone()]);
     let mut shot = snapshot(vec![view]);
     shot.gateways = vec![GatewayView {
+        key: im_core::client::ServerKey([0; 32]),
+        alias: None,
+        remove_problem: None,
         id: 1,
         name: "home".into(),
         endpoint: String::new(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: None,
         invite_delayed: false,
-        home: true,
+        self_group: true,
     }];
     state.apply(Event::Update(shot, true));
     assert!(state.dispatch(Action::AskAccess(String::new())).is_empty());
@@ -2667,4 +2689,81 @@ fn a_new_bridge_line_joins_the_own_lines() {
             if lines == &["obfs4 a", "webtunnel b"]
     ));
     assert_eq!(state.bridges, Bridges::Lines(vec!["obfs4 a".into()]));
+}
+
+#[test]
+fn explicit_group_creation_uses_access_on_the_selected_server() {
+    let mut state = open_with_gateway(home_gateway(false, None));
+    state.snapshot.gateways[0].can_create = false;
+    state.snapshot.has_access = false;
+    let mut second = home_gateway(true, Some((2, 0)));
+    second.id = 7;
+    second.self_group = false;
+    second.name = "Second".into();
+    state.snapshot.gateways.push(second);
+    let commands = state.dispatch(Action::CreateGroupOn(7, "Team".into()));
+    assert!(matches!(&commands[..],
+        [Command::CreateGroupOn(7, title)] if title == "Team"));
+    assert!(state.group_creation_pending());
+    assert!(state
+        .dispatch(Action::CreateGroupOn(7, "Again".into()))
+        .is_empty());
+    state.apply(Event::GroupCreationFailed("Server unavailable"));
+    assert!(!state.group_creation_pending());
+    assert!(matches!(
+        state.view().group_creation_result,
+        Some(Err("Server unavailable"))
+    ));
+}
+
+#[test]
+fn implicit_group_creation_never_chooses_between_equal_servers() {
+    let mut state = open_with_gateway(home_gateway(true, None));
+    let mut second = home_gateway(true, None);
+    second.id = 7;
+    second.self_group = false;
+    state.snapshot.gateways.push(second);
+    assert!(state.dispatch(Action::CreateGroup("Team".into())).is_empty());
+    assert_eq!(notice(&state), "Choose a server for this operation");
+    assert!(!state.group_creation_pending());
+    assert!(state
+        .dispatch(Action::CreateGroupOn(99, "Missing".into()))
+        .is_empty());
+}
+
+#[test]
+fn explicit_invitation_uses_the_selected_servers_budget() {
+    let mut state = open_with_gateway(home_gateway(true, Some((0, 0))));
+    let mut second = home_gateway(true, Some((2, 0)));
+    second.id = 7;
+    second.self_group = false;
+    state.snapshot.gateways.push(second);
+    let commands = state.dispatch(Action::ContactAccessOn(7, direct()));
+    assert!(matches!(&commands[..], [Command::CreateInvitationOn(7, _)]));
+    assert!(state
+        .dispatch(Action::ContactAccessOn(0, direct()))
+        .is_empty());
+}
+
+#[test]
+fn a_group_result_belongs_to_its_view_even_after_navigation() {
+    let mut state = open_with_gateway(home_gateway(true, None));
+    let owner = state.add_view(false);
+    state.dispatch_in(owner, Action::CreateGroupOn(0, "Team".into()));
+    state.cancel_group_auto_open(owner);
+    state.dispatch(Action::Status);
+    state.apply(Event::GroupCreationFailed("Offline"));
+    assert!(matches!(
+        state.view_in(owner).group_creation_result,
+        Some(Err("Offline"))
+    ));
+    assert!(state.view_in(ViewId::MAIN).group_creation_result.is_none());
+    state.dispatch_in(owner, Action::CreateGroupOn(0, "Team".into()));
+    state.cancel_group_auto_open(owner);
+    let mut shot = state.snapshot.clone();
+    shot.chats.push(chat("made", "Team"));
+    state.apply(Event::Created("made".into(), shot));
+    assert!(matches!(&state.view_in(owner).group_creation_result,
+        Some(Ok(id)) if id == "made"));
+    assert_ne!(state.view_in(owner).active.as_deref(), Some("made"));
 }

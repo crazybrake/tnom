@@ -16,6 +16,7 @@ pub struct ViewState {
     pub(crate) action_context: bool,
     pub active: Option<ChatId>,
     pub panel: Panel,
+    pub group_creation_result: Option<Result<ChatId, &'static str>>,
     pub link_pending: bool,
     /// The own device that waits for the password of its removal.
     pub remove: Option<im_core::group::MemberId>,
@@ -61,6 +62,7 @@ impl ViewState {
             action_context: false,
             active: None,
             panel: Panel::None,
+            group_creation_result: None,
             link_pending: false,
             remove: None,
             link_error: None,

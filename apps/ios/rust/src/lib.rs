@@ -31,6 +31,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 thread_local! {
+    static PENDING_URL: RefCell<Option<zeroize::Zeroizing<String>>> =
+        const { RefCell::new(None) };
     static APP: RefCell<Option<ApplicationHandle>> = const {
         RefCell::new(None)
     };
@@ -82,6 +84,13 @@ impl Render for PhoneRoot {
                     cx,
                 )
             })
+        });
+        PENDING_URL.with(|slot| {
+            if let Some(code) = slot.borrow_mut().take() {
+                content.update(cx, |root, cx| {
+                    root.phone_open_url(&code, cx);
+                });
+            }
         });
         let size = window.viewport_size();
         let [x, y, width, height] = cx
@@ -409,6 +418,33 @@ pub extern "C" fn im_ios_paste() {
     });
 }
 
+/// UIKit supplies UTF-8 bytes valid for this call, on the main thread.
+/// No URL text is logged or written to disk.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_open_url(
+    bytes: *const u8,
+    length: usize,
+) -> bool {
+    if bytes.is_null() || length == 0 || length > 4096 {
+        return false;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(bytes, length) };
+    let Ok(text) = std::str::from_utf8(bytes) else { return false };
+    if !text.starts_with("tnom:") {
+        return false;
+    }
+    PENDING_URL.with(|slot| {
+        *slot.borrow_mut() = Some(zeroize::Zeroizing::new(text.into()));
+    });
+    update(|cx| {
+        if let Some(shared) = cx.try_global::<Shared>() {
+            let screen = shared.screen.clone();
+            screen.update(cx, |_, cx| cx.notify());
+        }
+    });
+    true
+}
+
 /// Returns true while the worker still owns a closing profile.
 #[no_mangle]
 pub extern "C" fn im_ios_poll() -> bool {
@@ -566,7 +602,14 @@ pub extern "C" fn im_ios_background() -> bool {
         screen.update(cx, |screen, cx| {
             screen.active = false;
             if !keep {
-                screen.content = None;
+                if let Some(root) = screen.content.take() {
+                    let pending = root.update(cx, |r, _|
+                        r.phone_take_pending_url());
+                    PENDING_URL.with(|slot| {
+                        let mut slot = slot.borrow_mut();
+                        if slot.is_none() { *slot = pending; }
+                    });
+                }
             }
             cx.notify();
         });

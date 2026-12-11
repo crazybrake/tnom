@@ -323,17 +323,46 @@ pending.
 
 tap `+` in Chats to open the centered action panel. tap outside the panel
 to close it. **Create group** and **Invite someone** appear when the
-profile has access on its home server. **Paste the code** and **Settings**
-are always available. **Create group** and **Invite someone** open in the
-center with the keyboard for the required title or name. press Return in
-the group title field to submit it. in landscape, the group title and
-**Create** share a row above the keyboard. successful creation opens the
-new group directly unless the person has selected another chat while
-waiting. the group then appears in the list and the selected chat stays
-open. the list springs back at its scroll limits. the Chats plus button
-waits for the result before another action can open. after unlocking, iOS
-restores the last open chat or returns to the chat list if the list was
-open. **Paste the code** reads the clipboard from the action panel. if the
+profile has creation access on any server. **Paste the code** and
+**Settings** are always available. **Create group** opens a native
+full-screen page with a title field and a Server row. tap the row to open a
+native server list with swipe back. the edit button beside each server
+opens the Server page with its local alias field and keyboard. a fixed
+identity area shows the saved name and full endpoint above the scrolling
+form. it stays visible in portrait and landscape while the field is edited,
+including when the alias is empty. the table follows the keyboard layout
+guide and reveals the field when focus or viewport size changes. aliases
+default to none, use up to 64 UTF-8 bytes, and empty removes them; for
+example, name a server `Friends`. they stay in this device's encrypted
+profile. the alias is the main label and the full endpoint remains
+secondary text. unavailable servers show their reason. a new form shows the
+last chosen server if it is still usable; the person can change it. this
+preference is local to the encrypted profile. otherwise a choice is
+required, except that one eligible server is shown automatically when no
+remembered choice exists. the alias page also offers Remove server with
+confirmation. removal is blocked for servers with chats, own-device
+setup/sync, or a required profile access binding. the confirmation explains
+that this device forgets saved access. new operations bind to the pinned
+fingerprint, so a reused legacy storage slot cannot change the selected
+server. server access received without a chat permits creation there. a
+missing selection never falls back.
+
+Create and software Return run the same validation. pending creation blocks
+repeated submission; failure keeps the title and server. after success, the
+native page offers a one-time invitation or an approval link, then Open
+chat. a generated invitation shows QR, Copy, and Share. only `tnom:` and
+the first 12 and last 12 payload characters separated by `...` are shown as
+text. copy/share/QR retain the full code. leaving a pending creation page
+cancels automatic chat opening; the eventual group remains in the list.
+native pages close when the profile locks.
+
+**Invite someone** retains its centered form and operation-local server
+selector. the invitation label is shortened there too. the selected chat
+stays open if the person navigates while creation is pending. the list
+springs back at its scroll limits. the Chats plus button waits for the
+result before another action can open. after unlocking, iOS restores the
+last open chat or returns to the chat list if the list was open.
+**Paste the code** reads the clipboard from the action panel. if the
 clipboard is empty or the code is invalid, the panel shows the reason. a
 group link opens a confirmation with an optional note for the approver. tap
 outside an input sheet to close it and dismiss the keyboard. chat rows
@@ -398,6 +427,45 @@ safe-area and keyboard bounds reduce the area available to the views.
 desktop-only window controls and Open in New Window are not offered on iOS.
 the desktop client retains its existing Enter-to-send behavior.
 
+## Tor and system-camera codes
+
+an onion server uses the same embedded Arti route as the desktop client.
+plain Tor is the default. after 20 seconds without bootstrap progress, the
+worker tries Snowflake. Tor settings are available before login and in
+Devices: choose No bridge or Snowflake, or add an obfs4 or webtunnel line.
+for example, select Snowflake before opening an onion profile. bridge
+choices are kept in the encrypted profile. the phone needs no external Tor
+application or child process.
+
+IPtProxy 5.10.0 runs bridge listeners inside the app. its Swift package is
+pinned to `9f533ed6a3946487941e4a4a97fbc3ff8087966b`; SwiftPM verifies the
+binary archive checksum. its MIT notice is bundled in the app. Arti uses
+only the selected ephemeral loopback SOCKS ports. lock and bridge
+replacement stop the listeners; stale cleanup cannot stop a new lease.
+IPtProxy permits one controller per process, so it is retained and reused
+for the same protected state directory. another directory is refused. a
+pending upstream transport dial can finish after Stop; this upstream limit
+is tracked in the backlog.
+
+the chat header shows Connecting with Tor progress for an onion chat; the
+list header shows Connecting while Tor starts. a spinner is omitted when
+Reduce Motion is enabled. readiness restores the normal subtitle; a failed
+Tor shows Tor error.
+
+the app registers the `tnom` URL scheme. scan a current `tnom:` QR code
+with Camera or Photos and open its link. cold and warm scene delivery use
+the same existing code confirmation. a locked profile keeps the last
+pending code in zeroized memory until unlock; a new profile prefills its
+setup code. no link text is logged or saved as a pending file. a link does
+not grant permission to join by itself: confirm in the app. another app can
+claim a custom scheme, so the existing code checks and device comparison
+words remain necessary. manual paste remains available.
+
+the native transport tests start local listeners only; they do not prove
+public Tor connectivity. run `bash apps/ios/test-tor.sh SIMULATOR-UUID` on
+an existing simulator. real bridge access and a physical-camera handoff
+need separate live checks.
+
 ## build and run
 
 [run.sh](../apps/ios/run.sh) reads the bundle ID from the built app and
@@ -407,9 +475,10 @@ build. it does not remove the app container. the launcher regression is
 `python3 apps/ios/tests/test_run.py`.
 
 
-requires macOS, Xcode with an iOS runtime, XcodeGen, Python 3, and Rust.
-Homebrew Rust needs rust-src; rustup installs the selected target. the
-first build fetches the pinned backend and Cargo dependencies.
+requires macOS, Xcode with Swift 6.3 or newer and an iOS runtime, XcodeGen,
+Python 3, and Rust. Homebrew Rust needs rust-src; rustup installs the
+selected target. the first build fetches the pinned backend and Cargo
+dependencies.
 
 from this worktree's root:
 

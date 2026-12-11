@@ -7,7 +7,7 @@ new here? read [about tnom](ABOUT.md) for a user introduction.
 a private messenger in Rust, with end-to-end encryption on MLS. it has a
 native macOS client (`tnom-gui`), a slash-command terminal client (`tnom`)
 for macOS and Linux, and a separate log server (`tnomd`). an iPhone client
-and Tor transport are later steps.
+is in development. clients embed Tor for onion servers.
 
 the first version uses one permanent identity per client profile. contacts
 exchange one-time codes through another channel. direct chats use
@@ -25,13 +25,18 @@ a profile has no backup: if you lose all your devices, the profile and its
 chats are gone. the first start of `tnom`, `tnom-gui`, and the iOS app says
 so.
 
-Tor (on `feat/tor`): `tnom` and `tnom-gui` reach a server with a `.onion`
-address through Tor built into the client (Arti), with optional bridges
-(Snowflake, obfs4, webtunnel). the address decides the path: an onion
-address goes only through Tor and never to DNS, any other address only
-directly; one profile can hold both. `tnomd` has no Tor code: a standard
-`tor` next to it publishes it (see "Tor: onion servers and bridges" below).
-the iOS app has no Tor in 0.1.
+Tor: `tnom` and `tnom-gui` reach a server with a `.onion` address through
+Tor built into the client (Arti), with optional bridges (Snowflake, obfs4,
+webtunnel). the address decides the path: an onion address goes only
+through Tor and never to DNS, any other address only directly; one profile
+can hold both. `tnomd` has no Tor code: a standard `tor` next to it
+publishes it (see "Tor: onion servers and bridges" below). the iOS
+development client also embeds Arti and in-process Snowflake, obfs4, and
+WebTunnel transports. iOS remains outside the 0.1 release scope. its chat
+and app headers show Connecting while Tor starts. open Tor settings before
+login or in Devices to choose bridges. the system camera can open a `tnom:`
+invitation in the installed iOS app; review and confirm it in the existing
+code form.
 
 each own device can remove another own device of the profile, after the
 password: Remove in Devices of `tnom-gui`, or `/device remove NAME` in
@@ -443,6 +448,36 @@ log on the server. the project is not published and not ready for
 production use: the open work is in [docs/backlog.md](docs/backlog.md), and
 the open defects found on live devices are in [BUGS.md](BUGS.md).
 
+on iOS, Create group opens a native full-screen page. enter a title, choose
+a server, then create. the page stays open to make one-time invitations or
+approval links; Open chat enters the group. the Server editor keeps the
+name and full address above its scrolling form, including with the keyboard
+open in portrait or landscape. the server list has an edit button for local
+aliases, such as `Friends`. an alias defaults to none, accepts up to 64
+UTF-8 bytes, and an empty value restores the address. it stays in this
+device's encrypted profile and does not change routing. the next group form
+shows the last chosen server if it is still usable. this choice stays
+encrypted in this profile. the alias editor also offers Remove server, with
+confirmation. removal is local and is blocked while the server has chats,
+holds device setup/sync, or is needed to keep the profile usable. no remote
+account is deleted. these operations identify the server by its pinned TLS
+fingerprint. invitation pages show `tnom:` plus the first 12 and last 12
+payload characters separated by `...`; Copy, Share, and QR use the full
+code.
+
+new chats use an explicit server choice. all servers are equal: with more
+than one eligible server the GUI requires a visible choice, including an
+available last choice in iOS; with one it shows that server directly. a
+server invitation can enable group creation even when there is no chat on
+that server yet. failed group creation keeps the title and selection. this
+choice does not change a profile default or move any existing chat.
+
+the terminal accepts `--server ID` before a new group or contact name.
+`/status` shows the server IDs. the default is no explicit ID: creation
+without it is allowed only with one eligible server. examples:
+`/group --server 7 Team`, `/contact --server 7 Ann`, and
+`/contact access --server 7 Bob | from work`.
+
 ## components and dependencies
 
 | crate | role |
@@ -785,7 +820,8 @@ server.
 
 ### start a group
 
-1. run `/group NAME`. you are the owner.
+1. run `/group NAME` with one eligible server, or select one explicitly:
+   `/group --server 7 Team`. you are the owner.
 2. run `/invite` for a one-time code, or `/link` for a code that several
    people can use: `/link uses=10 days=3`. a link has 50 uses and lives 7
    days by default, and each request waits for approval.
@@ -860,7 +896,7 @@ onion service".
 | `/help [CMD]` | show all commands or one command |
 | `/chats` | open the chat list |
 | `/open NAME` | open a chat |
-| `/contact [access] NAME [\| NOTE]` | create a code for a new direct chat named NAME; the receiver sees NOTE; `access` adds a one-time right to register on your server |
+| `/contact [access] [--server ID] NAME [\| NOTE]` | create a code for a new direct chat named NAME; the receiver sees NOTE; `access` adds a one-time right to register on your server |
 | `/join CODE [NOTE]` | accept an invitation; a note goes to the approver of a group link (a one-time code takes no note); the first Enter shows what the code names, a second Enter joins. a voucher (`tnom:` code of an operator) gives access to its server, also a new one: "A voucher for SERVER", then Enter |
 | `/join tnom:... met at the club` | example: join with the note "met at the club" |
 | `/verify [MEMBER]` | compare and confirm the identity code |
@@ -886,7 +922,7 @@ onion service".
 | `/debug` | show debug data, only with `--debug` |
 | `/quit` | quit |
 
-| `/group NAME` | create a group |
+| `/group [--server ID] NAME` | create a group on the selected server; no ID is allowed only with one eligible server |
 | `/invite` | create a one-time code for this group |
 | `/link [uses=N] [days=N]` | create a link; each join needs approval |
 | `/invites`, `/revoke N` | show or revoke the invitations |

@@ -710,7 +710,7 @@ pub fn status_lines(state: &AppState) -> Vec<(String, String)> {
     let mut lines = vec![
         ("Profile".to_owned(), state.path.display().to_string()),
         ("Identity".to_owned(), clean_text(&state.snapshot.own_label)),
-        ("Server".to_owned(), state.snapshot.server.clone()),
+        ("Servers".to_owned(), state.snapshot.gateways.len().to_string()),
         ("State".to_owned(), online.to_owned()),
         ("Version".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
     ];
@@ -802,7 +802,7 @@ mod tests {
     use crate::model::fixtures::state;
 
     #[test]
-    fn status_has_the_profile_server_and_version() {
+    fn status_has_the_profile_server_count_and_version() {
         let mut state = state(Vec::new());
         state.online = Some(true);
         let lines = status_lines(&state);
@@ -810,7 +810,7 @@ mod tests {
             lines.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            ["Profile", "Identity", "Server", "State", "Version"]
+            ["Profile", "Identity", "Servers", "State", "Version"]
         );
         assert_eq!(lines[0].1, "/p");
         assert_eq!(lines[3].1, "online");

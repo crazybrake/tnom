@@ -303,10 +303,11 @@ impl Mailboxes {
         Ok(mailbox)
     }
 
-    /// Drops the mailbox of a gateway that was never saved.
+    /// Drops a removed or unsaved gateway and its transient failures.
     pub fn forget(&mut self, id: GatewayId) {
         self.open.remove(&id);
         self.refused.remove(&id);
+        self.tor_waits.remove(&id);
     }
 
     /// A connect or a request to this gateway failed with a network

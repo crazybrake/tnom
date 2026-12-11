@@ -18,17 +18,21 @@ pub fn request(name: &str) -> im_core::client::RequestView {
 
 pub fn gateway(id: u32, name: &str) -> im_core::client::GatewayView {
     im_core::client::GatewayView {
+        key: im_core::client::ServerKey([id as u8; 32]),
+        alias: None,
+        remove_problem: None,
         id,
         name: name.into(),
         endpoint: String::new(),
         registered: true,
+        can_create: true,
         chat_tokens: 0,
         problem: None,
         halted: None,
         halted_chat: None,
         invite_balance: Some((1, 0)),
         invite_delayed: false,
-        home: id == 1,
+        self_group: id == 1,
     }
 }
 

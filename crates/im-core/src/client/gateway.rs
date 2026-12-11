@@ -7,7 +7,49 @@ use im_wire::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Legacy local storage slot. New server-facing operations use ServerKey.
 pub type GatewayId = u32;
+
+/// The pinned TLS fingerprint already carried by server invitations.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+pub struct ServerKey(pub [u8; 32]);
+impl From<ServerKey> for String {
+    fn from(key: ServerKey) -> String {
+        hex::encode(key.0)
+    }
+}
+impl TryFrom<String> for ServerKey {
+    type Error = &'static str;
+    fn try_from(text: String) -> std::result::Result<Self, Self::Error> {
+        let mut bytes = [0; 32];
+        hex::decode_to_slice(text, &mut bytes)
+            .map_err(|_| "invalid server fingerprint")?;
+        Ok(Self(bytes))
+    }
+}
+impl std::str::FromStr for ServerKey {
+    type Err = &'static str;
+    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
+        Self::try_from(text.to_owned())
+    }
+}
+impl std::fmt::Display for ServerKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&hex::encode(self.0))
+    }
+}
 
 /// The profile has no way to pay for a new log on a gateway, or it
 /// cannot ask a member for access.
@@ -27,6 +69,8 @@ pub enum AccessProblem {
     /// would spend an invitation of the asked person for nothing.
     HasAccess,
 }
+
+pub const CHOOSE_SERVER_TEXT: &str = "Choose a server for this operation";
 
 pub const NO_ACCESS_TEXT: &str =
     "You have no access to this server. Ask a member for access.";
@@ -271,7 +315,7 @@ impl State {
 
     /// The gateway where a new self group is made: the lowest ID that
     /// has a registration or an enrollment. Once the group exists, its
-    /// gateway is stored in `own.gateway` and never moves; `home` reads
+    /// gateway is stored in `own.gateway` and never moves; the getter reads
     /// that.
     pub fn self_gateway(&self) -> Option<GatewayId> {
         self.gateways
@@ -284,10 +328,27 @@ impl State {
             .min()
     }
 
+    /// Implicit creation is safe only with exactly one eligible server.
+    pub fn creation_gateway(&self) -> Result<GatewayId> {
+        let mut eligible = self
+            .gateways
+            .iter()
+            .filter(|gateway| self.access(gateway.id).is_ok());
+        let Some(first) = eligible.next() else {
+            // Preserve the bootstrap device's typed NotLinked error.
+            self.access(self.first_gateway()?.id)?;
+            return Err(AccessProblem::NoAccess.into());
+        };
+        if eligible.next().is_some() {
+            return Err(anyhow!(CHOOSE_SERVER_TEXT));
+        }
+        Ok(first.id)
+    }
+
     /// The gateway of the self group (the stored one). With no self
     /// record it is the gateway where a group would be made, or the
     /// first gateway when no gateway gives access.
-    pub fn home(&self) -> Result<&Gateway> {
+    pub fn self_group_gateway(&self) -> Result<&Gateway> {
         if let Some(own) = &self.own {
             return self.gateway(own.gateway);
         }
@@ -313,21 +374,30 @@ impl State {
     }
 
     /// Adds a gateway, or gives the ID of the known one with this pin.
+    pub fn id_for_key(&self, key: ServerKey) -> Result<GatewayId> {
+        self.gateways
+            .iter()
+            .find(|g| g.connection.pin.0 == key.0)
+            .map(|g| g.id)
+            .ok_or_else(|| anyhow!("server missing"))
+    }
     pub fn add_gateway(
         &mut self,
         connection: ConnectionInfo,
-    ) -> GatewayId {
+    ) -> Result<GatewayId> {
         if let Some(id) = self.gateway_by_pin(&connection.pin) {
-            return id;
+            return Ok(id);
         }
-        let id = self
+        let next = self
             .gateways
             .iter()
-            .map(|gateway| gateway.id + 1)
+            .map(|g| u64::from(g.id) + 1)
             .max()
             .unwrap_or(0);
+        let id = GatewayId::try_from(next)
+            .map_err(|_| anyhow!("server slot limit reached"))?;
         self.gateways.push(Gateway::new(id, connection));
-        id
+        Ok(id)
     }
 }
 
@@ -406,8 +476,8 @@ mod tests {
     #[test]
     fn a_known_pin_finds_its_gateway() {
         let mut state = empty();
-        let first = state.add_gateway(connection(1));
-        let again = state.add_gateway(connection(1));
+        let first = state.add_gateway(connection(1)).unwrap();
+        let again = state.add_gateway(connection(1)).unwrap();
         assert_eq!(first, again);
         assert_eq!(state.gateways.len(), 1);
         assert_eq!(state.gateway_by_pin(&Fixed([1; 32])), Some(first));
@@ -417,9 +487,9 @@ mod tests {
     #[test]
     fn a_new_gateway_gets_the_next_id() {
         let mut state = empty();
-        assert_eq!(state.add_gateway(connection(1)), 0);
-        assert_eq!(state.add_gateway(connection(2)), 1);
-        assert_eq!(state.add_gateway(connection(3)), 2);
+        assert_eq!(state.add_gateway(connection(1)).unwrap(), 0);
+        assert_eq!(state.add_gateway(connection(2)).unwrap(), 1);
+        assert_eq!(state.add_gateway(connection(3)).unwrap(), 2);
         assert_eq!(state.gateway(1).unwrap().name, "gw2.test");
         assert!(state.gateway(9).is_err());
     }
@@ -428,8 +498,8 @@ mod tests {
     fn the_first_gateway_has_the_lowest_id() {
         let mut state = empty();
         assert!(state.first_gateway().is_err());
-        state.add_gateway(connection(1));
-        state.add_gateway(connection(2));
+        state.add_gateway(connection(1)).unwrap();
+        state.add_gateway(connection(2)).unwrap();
         state.gateways.reverse();
         assert_eq!(state.first_gateway().unwrap().id, 0);
     }
@@ -437,22 +507,22 @@ mod tests {
     #[test]
     fn the_self_gateway_is_the_lowest_one_with_access() {
         let mut state = empty();
-        state.add_gateway(connection(1));
-        state.add_gateway(connection(2));
-        state.add_gateway(connection(3));
+        state.add_gateway(connection(1)).unwrap();
+        state.add_gateway(connection(2)).unwrap();
+        state.add_gateway(connection(3)).unwrap();
         assert_eq!(state.self_gateway(), None);
-        assert_eq!(state.home().unwrap().id, 0);
+        assert_eq!(state.self_group_gateway().unwrap().id, 0);
         state.gateways[2].enrollment = Some(Fixed([9; 32]));
         assert_eq!(state.self_gateway(), Some(2));
         state.gateways[1].registration = Some(Fixed([8; 32]));
         assert_eq!(state.self_gateway(), Some(1));
-        assert_eq!(state.home().unwrap().id, 1);
+        assert_eq!(state.self_group_gateway().unwrap().id, 1);
     }
 
     #[test]
     fn a_gateway_with_no_self_mark_loads_unmarked() {
         let mut state = empty();
-        state.add_gateway(connection(1));
+        state.add_gateway(connection(1)).unwrap();
         let mut value = serde_json::to_value(&state).unwrap();
         value["gateways"][0]
             .as_object_mut()
@@ -465,7 +535,7 @@ mod tests {
     #[test]
     fn a_gateway_with_no_code_mark_loads_unmarked() {
         let mut state = empty();
-        state.add_gateway(connection(1));
+        state.add_gateway(connection(1)).unwrap();
         let mut value = serde_json::to_value(&state).unwrap();
         value["gateways"][0].as_object_mut().unwrap().remove("from_code");
         let back: State = serde_json::from_value(value).unwrap();
@@ -475,7 +545,7 @@ mod tests {
     #[test]
     fn a_pending_secret_is_saved_and_loaded() {
         let mut state = empty();
-        state.add_gateway(connection(1));
+        state.add_gateway(connection(1)).unwrap();
         state.gateways[0].pending = Some(Fixed([5; 32]));
         let text = serde_json::to_string(&state).unwrap();
         let back: State = serde_json::from_str(&text).unwrap();
@@ -486,7 +556,7 @@ mod tests {
     #[test]
     fn a_state_with_no_pending_field_loads() {
         let mut state = empty();
-        state.add_gateway(connection(1));
+        state.add_gateway(connection(1)).unwrap();
         let mut value = serde_json::to_value(&state).unwrap();
         let gateway = &mut value["gateways"][0];
         gateway.as_object_mut().unwrap().remove("pending");
@@ -497,7 +567,7 @@ mod tests {
     #[test]
     fn a_state_with_no_invite_fields_loads() {
         let mut state = empty();
-        state.add_gateway(connection(1));
+        state.add_gateway(connection(1)).unwrap();
         state.gateways[0].rights.push(MakingRight {
             secret: Fixed([6; 32]),
             expires_at: 9,
@@ -521,7 +591,7 @@ mod tests {
     #[test]
     fn a_pending_secret_alone_is_no_profile() {
         let mut state = empty();
-        state.add_gateway(connection(1));
+        state.add_gateway(connection(1)).unwrap();
         state.gateways[0].pending = Some(Fixed([5; 32]));
         assert!(state.unfinished().unwrap());
         let dir = tempfile::tempdir().unwrap();
@@ -540,8 +610,8 @@ mod tests {
     #[test]
     fn a_registration_on_another_gateway_is_a_profile() {
         let mut state = empty();
-        state.add_gateway(connection(1));
-        state.add_gateway(connection(2));
+        state.add_gateway(connection(1)).unwrap();
+        state.add_gateway(connection(2)).unwrap();
         assert!(state.unfinished().unwrap());
         state.gateways[1].registration = Some(Fixed([6; 32]));
         assert!(!state.unfinished().unwrap());

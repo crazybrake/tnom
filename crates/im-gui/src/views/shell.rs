@@ -1520,6 +1520,39 @@ mod tests {
         })
     }
 
+    #[gpui::test]
+    fn phone_tor_connection_is_shown_in_chat_and_list_headers(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |bridge, _| {
+            let state = &mut bridge.session.state;
+            let mut gateway = crate::model::fixtures::gateway(1, "tor");
+            gateway.endpoint = "example.onion:443".into();
+            state.snapshot.gateways = vec![gateway];
+            state.snapshot.chats[0].gateway = "tor".into();
+            state.tor = im_app::state::TorStatus::Connecting(37);
+        });
+        let (shell, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(900.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-connection-progress").is_some());
+        shell.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("app-connection-progress").is_some());
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.tor = im_app::state::TorStatus::Ready;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("app-connection-progress").is_none());
+    }
+
     fn check_feed_tap(
         cx: &mut TestAppContext,
         phone: bool,
@@ -3356,6 +3389,10 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let bridge = bridge(cx, &dir, false);
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.gateways =
+                vec![crate::model::fixtures::gateway(1, "Server")];
+        });
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
         let (screen, cx) = main_shell(bridge.clone(), cx);
         cx.simulate_resize(gpui::size(px(390.), px(700.)));
@@ -3381,6 +3418,10 @@ mod tests {
         let create = cx.debug_bounds("group-create").unwrap().center();
         cx.simulate_click(create, Default::default());
         cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| b
+            .session
+            .state
+            .group_creation_pending()));
         cx.simulate_click(plus, Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("list-actions-sheet").is_none());

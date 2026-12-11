@@ -96,11 +96,38 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   loopback pipe (`pipe.rs`): a listener on `127.0.0.1:0` takes only the own
   connect, and a task copies both ways. each gateway is its own isolation
   group (`host:port`). a bridge program (`lyrebird`, `snowflake-client`) is
-  a child process of Arti.
+  a child process of Arti on desktop. iOS uses in-process IPtProxy
+  listeners and unmanaged Arti transports on ephemeral loopback ports. the
+  worker starts these off the UI thread; native setup uses a serial queue.
+  a lease binds stop to its generation, including constructor failure
+  cleanup. IPtProxy retains one controller for one state path; an upstream
+  dial may finish after stop (see the backlog).
 - the worker holds the Tor (`crates/im-app/src/tor.rs`): a new bridge
   choice stops it, and the next onion connection starts it again; lock and
   quit stop it. a thread `tor-status` reads its state each 250 ms and sends
   `Event::Tor` when it changes.
+
+new-group and direct-code commands carry a gateway ID from the form to the
+worker and core. the selected server is rechecked at each layer. implicit
+creation is permitted only with one eligible server; the server of the
+self-group log grants no default. no network call, thread, or timer is
+added to rendering. group completion belongs to its requesting view,
+including a result that no longer opens a chat after navigation. a closed
+form does not consume that result as the result of a newer form.
+
+native group creation uses the same token-bound UIKit navigation as group
+Info. the creation view starts an explicit-server worker action; native
+snapshots read only that view's result. UIKit keeps the title and server
+choice while requests run. generated invitations bind to the session token
+and created chat. closing the page suppresses late code presentation and
+cancels automatic chat opening without undoing a completed group. new
+server actions carry the pinned TLS fingerprint through the worker. legacy
+storage slots are resolved from that key at execution. local unused server
+removal rechecks chat and own-device bindings, clears local metadata in a
+transaction, and forgets the cached connection. later sync passes exclude
+the removed server. remembering a choice has a separate acknowledgment and
+does not finish an in-flight group request. these local operations create
+no network revocation, thread, timer, or own-device sync record.
 
 ## the worker and the screens
 

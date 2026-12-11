@@ -391,13 +391,19 @@ fn draw_status(
             &format!("Identity: {}", state.snapshot.own_label),
             room,
         )),
-        plain(fit(&format!("Server:   {}", state.snapshot.server), room)),
+        plain(format!("Servers:  {}", state.snapshot.gateways.len())),
         plain(format!("State:    {online}")),
         plain(format!("Version:  {}", env!("CARGO_PKG_VERSION"))),
     ];
-    for (name, balance) in im_app::text::gateway_lines(&state.snapshot) {
+    for gateway in state
+        .snapshot
+        .gateways
+        .iter()
+        .filter(|g| g.registered || g.can_create)
+    {
+        let (name, balance) = im_app::text::gateway_line(gateway);
         lines.push(plain(fit(
-            &format!("Gateway:  {name}, {balance}"),
+            &format!("Gateway #{}: {name}, {balance}", gateway.id),
             room,
         )));
     }

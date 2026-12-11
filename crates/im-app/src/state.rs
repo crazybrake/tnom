@@ -23,7 +23,7 @@ type AppearanceChange = (Option<ChatId>, AppearanceField, Option<u32>);
 
 enum GroupCreation {
     OpenIn(ViewId),
-    Background,
+    Background(ViewId),
 }
 
 pub struct LocalSend {
@@ -168,6 +168,7 @@ pub struct AppState {
     pub phase: Phase,
     pub snapshot: Snapshot,
     pub appearance: Appearance,
+    pub last_group_server: Option<im_core::client::ServerKey>,
     saved_appearance: Appearance,
     pending_appearance: VecDeque<AppearanceChange>,
     pub online: Option<bool>,
@@ -281,6 +282,7 @@ impl AppState {
             debug: debug.then(DebugStats::default),
             startup_failures: 0,
             appearance: Appearance::default(),
+            last_group_server: None,
             saved_appearance: Appearance::default(),
             pending_appearance: VecDeque::new(),
             action_failures: 0,
@@ -449,7 +451,7 @@ impl AppState {
     pub fn cancel_group_auto_open(&mut self, view: ViewId) {
         if matches!(self.group_creation, Some(GroupCreation::OpenIn(id)) if id == view)
         {
-            self.group_creation = Some(GroupCreation::Background);
+            self.group_creation = Some(GroupCreation::Background(view));
         }
     }
 
@@ -1035,11 +1037,72 @@ impl AppState {
             Some(Notice { text: text.into(), error: false, hint: None });
     }
 
+    fn selected_creation_server(
+        &mut self,
+        id: im_core::client::GatewayId,
+        invitation: bool,
+    ) -> bool {
+        let problem = match crate::servers::choose(
+            &self.snapshot.gateways,
+            Some(id),
+        ) {
+            Ok(server) => {
+                if invitation {
+                    crate::servers::invitation_problem(server)
+                } else {
+                    crate::servers::creation_problem(server)
+                }
+            }
+            Err(problem) => Some(problem),
+        };
+        if let Some(problem) = problem {
+            self.fail(problem);
+            return false;
+        }
+        true
+    }
+
+    fn create_direct_on(
+        &mut self,
+        id: im_core::client::GatewayId,
+        new: im_core::client::NewDirect,
+        invitation: bool,
+    ) -> Vec<Command> {
+        if !self.selected_creation_server(id, invitation) {
+            return Vec::new();
+        }
+        self.action_pending = true;
+        self.contact_on = self
+            .snapshot
+            .gateways
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone());
+        vec![if invitation {
+            Command::CreateInvitationOn(id, new)
+        } else {
+            Command::CreateContactOn(id, new)
+        }]
+    }
+
+    fn ambiguous_creation_server(&mut self) -> bool {
+        if self.snapshot.gateways.iter().filter(|g| g.can_create).count()
+            > 1
+        {
+            self.fail(im_core::client::CHOOSE_SERVER_TEXT);
+            return true;
+        }
+        false
+    }
+
     /// A profile with no access on its home gateway: an action that
     /// makes a log answers with the no-access text and sends nothing.
     /// An enrolled profile has access before it has a self group.
     fn no_access(&mut self) -> bool {
-        if self.snapshot.has_access {
+        if self.snapshot.gateways.iter().any(|g| g.can_create)
+            || (self.snapshot.gateways.is_empty()
+                && self.snapshot.has_access)
+        {
             return false;
         }
         self.fail(AccessProblem::NoAccess.description());
@@ -1109,20 +1172,18 @@ impl AppState {
         true
     }
 
-    /// A personal invitation is made on the home gateway. It needs a
-    /// registration and an invitation left. A balance that is not known
-    /// yet blocks nothing: the core checks again.
+    /// Validate the sole eligible server of a legacy invitation action.
     fn no_invitation(&mut self) -> bool {
-        let Some(home) = self.snapshot.gateways.iter().find(|g| g.home)
-        else {
+        if self.snapshot.gateways.is_empty() {
             return false;
-        };
-        if !home.registered {
-            self.fail(AccessProblem::NoRegistration.description());
-            return true;
         }
-        if matches!(home.invite_balance, Some((0, _))) {
-            self.fail(AccessProblem::NoBudget.description());
+        let problem =
+            match crate::servers::choose(&self.snapshot.gateways, None) {
+                Ok(server) => crate::servers::invitation_problem(server),
+                Err(problem) => Some(problem),
+            };
+        if let Some(problem) = problem {
+            self.fail(problem);
             return true;
         }
         false
@@ -1282,7 +1343,27 @@ impl AppState {
                 self.phase = Phase::NeedsSetup;
                 self.say("Complete the service setup");
             }
+            Event::GroupServerSaved(id, result) => {
+                if let Err(problem) = result {
+                    if self.last_group_server == Some(id) {
+                        self.last_group_server = None;
+                    }
+                    self.fail(problem);
+                }
+            }
+            Event::ServerRemoved(id, snapshot) => {
+                self.adopt(snapshot);
+                if self.last_group_server == Some(id) {
+                    self.last_group_server = None;
+                }
+                self.action_pending = false;
+                self.say("Server removed from this device");
+            }
             Event::Appearance(appearance) => {
+                if !matches!(self.phase, Phase::Open) {
+                    self.last_group_server =
+                        appearance.last_group_server();
+                }
                 self.saved_appearance = appearance;
                 self.refresh_appearance();
             }
@@ -1497,17 +1578,31 @@ impl AppState {
             Event::Created(chat, snapshot) => {
                 let creation = self.group_creation.take();
                 self.adopt(snapshot);
-                if let Some(GroupCreation::OpenIn(view)) = creation {
-                    if self.views.contains_key(&view) {
-                        self.select_in(view, chat);
-                        self.views.get_mut(&view).unwrap().opened_chat =
-                            true;
+                if let Some(creation) = creation {
+                    let (view, open) = match creation {
+                        GroupCreation::OpenIn(view) => (view, true),
+                        GroupCreation::Background(view) => (view, false),
+                    };
+                    if let Some(target) = self.views.get_mut(&view) {
+                        target.group_creation_result =
+                            Some(Ok(chat.clone()));
+                        if open {
+                            self.select_in(view, chat.clone());
+                            self.views
+                                .get_mut(&view)
+                                .unwrap()
+                                .opened_chat = true;
+                        }
                     }
                 }
                 self.action_pending = false;
-                let text = match crate::text::home_server(
-                    &self.snapshot.gateways,
-                ) {
+                let text = match self
+                    .snapshot
+                    .chats
+                    .iter()
+                    .find(|c| c.id == chat)
+                    .map(|c| &c.gateway)
+                {
                     Some(server) => format!(
                         "Group created on {server}; add people with an \
                          invitation"
@@ -1551,7 +1646,15 @@ impl AppState {
                 self.hint_for(message);
             }
             Event::GroupCreationFailed(message) => {
-                self.group_creation = None;
+                if let Some(
+                    GroupCreation::OpenIn(view)
+                    | GroupCreation::Background(view),
+                ) = self.group_creation.take()
+                {
+                    if let Some(view) = self.views.get_mut(&view) {
+                        view.group_creation_result = Some(Err(message));
+                    }
+                }
                 self.apply_current(Event::Failed(false, message));
             }
             Event::PreviewSendFailed(chat, id) => {
@@ -1971,22 +2074,33 @@ impl AppState {
                 }
                 self.cur_mut().panel = Panel::None;
             }
+            Action::ContactOn(id, new) => {
+                return self.create_direct_on(id, new, false);
+            }
+            Action::ContactAccessOn(id, new) => {
+                return self.create_direct_on(id, new, true);
+            }
             Action::Contact(new) => {
-                if self.no_access() {
+                if self.ambiguous_creation_server() || self.no_access() {
                     return Vec::new();
                 }
                 self.action_pending = true;
-                self.contact_on =
-                    crate::text::home_server(&self.snapshot.gateways);
+                self.contact_on = crate::text::only_creation_server(
+                    &self.snapshot.gateways,
+                );
                 return vec![Command::CreateContact(new)];
             }
             Action::ContactAccess(new) => {
-                if self.no_access() || self.no_invitation() {
+                if self.ambiguous_creation_server()
+                    || self.no_access()
+                    || self.no_invitation()
+                {
                     return Vec::new();
                 }
                 self.action_pending = true;
-                self.contact_on =
-                    crate::text::home_server(&self.snapshot.gateways);
+                self.contact_on = crate::text::only_creation_server(
+                    &self.snapshot.gateways,
+                );
                 return vec![Command::CreateInvitation(new)];
             }
             Action::Join(code, note) => {
@@ -2078,11 +2192,48 @@ impl AppState {
                     return vec![command];
                 }
             }
-            Action::CreateGroup(name) => {
-                if self.group_creation_pending() || self.no_access() {
+            Action::CreateGroupAt(key, name) => {
+                let Some(id) = self
+                    .snapshot
+                    .gateways
+                    .iter()
+                    .find(|g| g.key == key)
+                    .map(|g| g.id)
+                else {
+                    return Vec::new();
+                };
+                if self.group_creation_pending()
+                    || !self.selected_creation_server(id, false)
+                {
                     return Vec::new();
                 }
                 self.action_pending = true;
+                self.cur_mut().group_creation_result = None;
+                self.group_creation =
+                    Some(GroupCreation::OpenIn(self.current));
+                return vec![Command::CreateGroupAt(key, name)];
+            }
+            Action::CreateGroupOn(id, name) => {
+                if self.group_creation_pending()
+                    || !self.selected_creation_server(id, false)
+                {
+                    return Vec::new();
+                }
+                self.action_pending = true;
+                self.cur_mut().group_creation_result = None;
+                self.group_creation =
+                    Some(GroupCreation::OpenIn(self.current));
+                return vec![Command::CreateGroupOn(id, name)];
+            }
+            Action::CreateGroup(name) => {
+                if self.group_creation_pending()
+                    || self.ambiguous_creation_server()
+                    || self.no_access()
+                {
+                    return Vec::new();
+                }
+                self.action_pending = true;
+                self.cur_mut().group_creation_result = None;
                 self.group_creation =
                     Some(GroupCreation::OpenIn(self.current));
                 return vec![Command::CreateGroup(name)];
@@ -2451,6 +2602,40 @@ impl AppState {
                 };
                 lines.push(line);
                 return vec![Command::SetBridges(Bridges::Lines(lines))];
+            }
+            Action::RememberGroupServer(id) => {
+                if !matches!(self.phase, Phase::Open)
+                    || !self
+                        .snapshot
+                        .gateways
+                        .iter()
+                        .any(|g| g.key == id && g.can_create)
+                {
+                    return Vec::new();
+                }
+                self.last_group_server = Some(id);
+                return vec![Command::RememberGroupServer(id)];
+            }
+            Action::RemoveServer(id) => {
+                if !matches!(self.phase, Phase::Open)
+                    || self.action_pending
+                    || !self
+                        .snapshot
+                        .gateways
+                        .iter()
+                        .any(|g| g.key == id && g.remove_problem.is_none())
+                {
+                    return Vec::new();
+                }
+                self.action_pending = true;
+                return vec![Command::RemoveServer(id)];
+            }
+            Action::SetServerAlias(id, name) => {
+                if !self.snapshot.gateways.iter().any(|g| g.key == id) {
+                    return Vec::new();
+                }
+                self.action_pending = true;
+                return vec![Command::SetServerAlias(id, name)];
             }
             Action::LoadAppearance => {
                 return vec![Command::LoadAppearance]

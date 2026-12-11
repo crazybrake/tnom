@@ -1,0 +1,49 @@
+name: TorTests
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  IPtProxy:
+    url: https://github.com/tladesignz/IPtProxy
+    revision: 9f533ed6a3946487941e4a4a97fbc3ff8087966b
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CLANG_ENABLE_OBJC_ARC: YES
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+    OTHER_LDFLAGS: "$(inherited) -lresolv"
+targets:
+  TorHost:
+    type: application
+    platform: iOS
+    sources:
+      - main.m
+      - ../../native/Tor.m
+    dependencies:
+      - package: IPtProxy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.tor-tests
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  TorTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - TorTests.m
+    dependencies:
+      - target: TorHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.im.tor-tests.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/TorHost.app/TorHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  TorTests:
+    build:
+      targets:
+        TorHost: all
+        TorTests: [test]
+    test:
+      targets: [TorTests]

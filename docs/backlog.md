@@ -404,52 +404,6 @@ cause is not established. inspect the fixture's supported orientations and
 scene geometry before attributing the timeout to the installed app. this is
 a simulator test finding, not a confirmed phone defect.
 
-## iOS camera QR
-
-camera QR linking was deferred on 2026-11-14 (the first client links by a
-typed code). the desktop Devices window already shows the link code as a QR
-code, so only the phone reader is missing. needs the camera permission and
-the `camera` module of GPUI Mobile, which the app builds but does not use
-today.
-
-owner decision 2026-11-14: a plain static QR code, no animation. the app
-has no camera reader of its own. the system camera (or Photos) reads the QR
-code, and the app takes the text that it reads. the typed code stays as the
-second way.
-
-owner decision 2026-11-14: the code reaches the app through a custom URL
-scheme. the app registers it (`CFBundleURLTypes` in `Info.plist`) and
-handles it in the scene delegate. a universal link needs a domain and a
-server file, which the project does not have, so it is not chosen.
-
-points to check in the work:
-
-- the link code has the form `im:` and base64url (`IMLNK002`). the system
-  camera opens a URL, so check that `im:` followed by the base64url text is
-  a valid URL for the camera, or choose a scheme name and a form that the
-  camera opens. the QR code on the desktop must show that same form.
-- another app can claim a custom scheme. the code alone is not enough to
-  link: the comparison words and the approval on the first device stay.
-- the handler must not log the code and must clear it after use. it goes to
-  the same path as the typed code, with the same checks of expiry.
-- the code must work on a locked profile: keep it until the unlock ends.
-- a text paste field stays for the case when the user copies the text of
-  the QR code from Photos.
-- the `camera` module of GPUI Mobile stays unused and off.
-
-an animated code as in Apple device setup was considered and not chosen:
-
-- a changing picture does not stop a camera from filming the screen. the
-  gain is small, because the link code already lives 10 minutes, works one
-  time, and needs the approval on the first device after the comparison
-  words. see the threat model, section on the link code.
-- a rotating code changes the protocol: a new secret and box each few
-  seconds, or a signed counter. it needs a named threat first.
-- a stream of QR frames would help only for data larger than one QR code.
-  the link code of 300 bytes does not need it.
-
-reopen the idea only with a concrete threat that the animation removes.
-
 ## iOS lock by shaking the phone
 
 owner request on 2026-12-11: shaking the iPhone locks the app screen. use
@@ -972,9 +926,9 @@ this work needs a spec before a plan.
   `home()`; `retry_self` checks the mark only on today's `self_gateway()`
   and `self_wanted` is never cleared; `want_self(id)?` in the redeem can
   fail after a good registration; `Snapshot.server` shows the first
-  gateway, not the one of the self group. `access_invitation` finds the
-  home gateway by name (use `home.registered`); `chat_balance` finds the
-  gateway by display name.
+  gateway, not the one of the self group. `chat_balance` still finds
+  the gateway by display name. the new-chat server choice and its
+  registration check now use the selected gateway directly.
 - `contact_on` is not cleared on a failure, so a later group `/invite` says
   "Code made on <old home>".
 - access asks: the asked device sends the grant at the next sync; the grant
@@ -1010,21 +964,6 @@ this work needs a spec before a plan.
   no screen redeems a voucher in an open profile yet (stage E). to do: a
   text of its own for a voucher until the redeem screen exists
   (`crates/im-app/src/commands.rs`, `secret_kind`).
-
-## choose the server of a new chat
-
-a person with access on more than one server cannot choose where a new
-group, contact code, or invitation is made. today new chats go to the home
-gateway (`home()`), and the New sheet, the invitation sheet, and the answer
-of `/contact`, `/group`, and `/contact access` name that server. to do: a
-server choice in the New sheet and the invitation screen, with the home
-gateway as the default; the form of the choice in the TUI. (owner,
-2026-11-19)
-
-on iOS, offer a server picker in the group form when more than one server
-permits creation. keep Create group visible when a server grants access. if
-all eligible servers are unavailable, explain why Create is unavailable and
-keep the typed name for a retry when a server returns. (owner, 2026-11-24)
 
 ## files and pictures
 
@@ -1497,25 +1436,17 @@ found in the final review of the main part of stage E (2026-11-21).
   the new registration and the chat traffic. decide whether the threat
   model names it.
 
-## remove a server from a profile
+## server removal across own devices and with chats
 
-found on 2026-11-21, when a first server of a profile went off for good
-([BUGS.md](../BUGS.md), "each chat shows "offline" when one server of the
-profile is down", "a chat on a server that is down cannot be deleted").
+iOS now confirms local removal of an unused server. the core rechecks
+that it has no chats and no own-device setup/sync binding, keeps a usable
+profile, and forgets local access, alias, preference, and cached connection.
+new server management actions use the pinned fingerprint.
 
-no screen and no core call removes a gateway from a profile. a server that
-is off for good stays in each sync pass: each pass tries to connect to it,
-which gives delays and errors in the log.
-
-- a person removes a server from the profile: the chats on it are deleted
-  on each own device (with the delete on the device only, as part 0 of
-  stage E does for one chat), and its tokens, registration, and mailbox go
-  away.
-- the home gateway (the self group) needs a rule: it cannot be removed
-  while it is the only one, or the self group moves to another gateway
-  first.
-- the screens: the Status sheet of the GUI and a terminal command.
-- the owner has not put it into a stage yet.
+remaining work: removal when a server has chats, removal across own
+devices, and moving the self-group log before removing its server. these
+need explicit history and device-sync rules. local removal is not a ban:
+a new code, voucher, or own-device transfer can introduce the server again.
 
 ## checks on GitHub Actions
 
@@ -2138,6 +2069,24 @@ editing shortcuts; do not treat a simulated Escape as verified hardware
 input until the responder receives it. the cause of the injection failure
 is not established.
 
+## faint input text outside an iOS form
+
+observed on 2026-12-11 in the isolated new-group simulator fixture. while
+typing a group title with the software keyboard, a faint copy of the text
+appeared at the upper-left edge behind the Chats header. portrait and
+landscape screenshots showed it. the cause is not established; check the
+native input host placement and visibility. the form itself kept its text
+and controls above the keyboard. the native group creation page bypasses
+this GPUI path; check other remaining shared input forms. this is separate
+from server selection.
+
+## desktop server alias editing
+
+the local alias store and the iOS server selector editor are implemented.
+desktop selectors and status rows can show aliases; a native desktop or
+shared settings editor is still needed. aliases must remain separate from
+routing identity and keep the endpoint available.
+
 ## Tor state on disk
 
 Arti caches the bridges in use in `<profile>.tor/` (not encrypted): an own
@@ -2146,6 +2095,16 @@ obfs4 or webtunnel line (address and `cert=`) is readable there, also after
 threat model, n1. a fix: keep the cache of own lines in a folder that the
 worker removes at a change of the bridges and at lock, or keep the Arti
 state in memory only for the mode `Lines`.
+
+## Tor retry test uses a fixed scheduling delay
+
+on 2026-12-11, the workspace run failed
+`a_failed_tor_comes_back_on_the_next_dial` at its 300 ms status assertion.
+the same named test passed alone in 6.02 s. it sleeps for 300 ms after
+spawning a dial thread and expects the Failed status to have changed.
+replace the fixed scheduling assumption with a bounded signal or
+observation of the retry start, while preserving a real failure if the
+retry does not start. this run did not establish a production Tor defect.
 
 ## Tor follow-ups
 
@@ -2171,3 +2130,19 @@ found in the final review of `feat/tor`:
   send one).
 - the Docker files of `deploy/tor` are not run yet (`docker compose config`
   passed).
+
+
+## iOS embedded Tor transport lifecycle
+
+found while integrating IPtProxy 5.10.0 for iOS on 2026-12-11:
+
+- IPtProxy registers transport implementations globally. a second
+  Controller fails even after stopping the first one's listeners. use one
+  controller for the current single iOS profile path. a future parallel
+  profile design must provide separate transport state without creating
+  another controller or sharing caches between profiles.
+- IPtProxy Stop closes listeners and active copy loops. a transport dial
+  already inside the upstream Dial function does not observe that stop
+  until Dial returns. Arti's runtime and streams still stop. investigate
+  upstream cancellation for this residual rendezvous work before claiming
+  that every transport task ends immediately at profile lock.

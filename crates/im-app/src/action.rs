@@ -17,9 +17,11 @@ pub enum Action {
     Unselect,
     /// A code for a new direct chat, with its name and note.
     Contact(NewDirect),
+    ContactOn(im_core::client::GatewayId, NewDirect),
     /// A contact code that also holds a right to register on the
-    /// home gateway (a personal invitation).
+    /// selected server (a personal invitation).
     ContactAccess(NewDirect),
+    ContactAccessOn(im_core::client::GatewayId, NewDirect),
     /// A code and the optional note for the approver of a group.
     Join(Zeroizing<String>, Option<String>),
     /// The terminal `/join`: the first Enter shows what the code names
@@ -52,6 +54,9 @@ pub enum Action {
     SetBridges(Bridges),
     /// Add one own bridge line to the own lines.
     AddBridge(String),
+    RememberGroupServer(im_core::client::ServerKey),
+    RemoveServer(im_core::client::ServerKey),
+    SetServerAlias(im_core::client::ServerKey, Option<String>),
     LoadAppearance,
     SetAppearance(Option<ChatId>, AppearanceField, Option<u32>),
     EditDraft(Zeroizing<String>),
@@ -62,6 +67,8 @@ pub enum Action {
     },
     Setup(Start),
     CreateGroup(String),
+    CreateGroupAt(im_core::client::ServerKey, String),
+    CreateGroupOn(im_core::client::GatewayId, String),
     Invite,
     /// A reusable link; each join through it waits for approval.
     Link {

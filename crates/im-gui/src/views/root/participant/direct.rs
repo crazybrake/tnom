@@ -30,6 +30,7 @@ impl NativeParticipant {
             view,
             keyboard,
             verification: None,
+            creation: None,
         })
     }
 

@@ -1,5 +1,11 @@
 #import "../../native/Participant.h"
 
+static NSString *FixtureServerKey(unsigned char value) {
+    NSMutableString *key = [NSMutableString new];
+    for (int i = 0; i < 32; ++i) [key appendFormat:@"%02x", value];
+    return key;
+}
+
 static NSMutableDictionary *fixture;
 static BOOL valid;
 uint64_t im_ios_participant_open(uint64_t source) {
@@ -22,6 +28,34 @@ bool im_ios_participant_action(uint64_t token, uint32_t code,
     NSMutableDictionary *group = fixture[@"group_info"];
     NSString *value = [[NSString alloc] initWithBytes:text
         length:length encoding:NSUTF8StringEncoding] ?: @"";
+    NSMutableDictionary *creation = fixture[@"creation"];
+    if (creation) {
+        NSDictionary *input = length ? [NSJSONSerialization JSONObjectWithData:[value dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : @{};
+        if (code == 105) creation[@"last_server"] = value;
+        if (code == 106) {
+            NSString *serverID = value;
+            NSMutableArray *kept = [NSMutableArray array];
+            for (NSDictionary *server in creation[@"servers"]) if (![server[@"id"] isEqual:serverID]) [kept addObject:server];
+            creation[@"servers"] = kept;
+            if ([creation[@"last_server"] isEqual:serverID]) creation[@"last_server"] = NSNull.null;
+        }
+        if (code == 100) { creation[@"created"] = @"new-group"; creation[@"title"] = input[@"title"]; }
+        if (code == 101 || code == 102) creation[@"invitation"] = @"tnom:abcdefghijkl0123456789mnopqrstuvwx";
+        if (code == 103 && [NSProcessInfo.processInfo.arguments containsObject:@"--alias-fails"] && ![fixture[@"alias_failed_once"] boolValue]) {
+            fixture[@"alias_failed_once"] = @YES;
+            creation[@"notice"] = @"Could not save alias";
+            return YES;
+        }
+        if (code == 103) creation[@"notice"] = NSNull.null;
+        if (code == 103) for (NSMutableDictionary *server in creation[@"servers"]) {
+            if ([server[@"id"] isEqual:input[@"server"]]) {
+                NSString *alias = [input[@"alias"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                server[@"alias"] = alias.length ? alias : (id)NSNull.null;
+                server[@"name"] = alias.length ? alias : server[@"endpoint"];
+            }
+        }
+        return YES;
+    }
     if (group) {
         if (code == 64) fixture[@"member_selected"] = @YES;
         if (code == 65) fixture[@"member_selected"] = @NO;
@@ -185,7 +219,26 @@ void im_ios_participant_close(uint64_t token) { valid = NO; }
                     @"payload": @"1:0"}]}],
         } mutableCopy];
     }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--creation"]) {
+        fixture[@"creation"] = [@{@"created": NSNull.null, @"busy": @NO,
+            @"pending": @NO, @"error": NSNull.null, @"notice": NSNull.null,
+            @"invitation": NSNull.null, @"servers": @[
+                [@{@"id": FixtureServerKey(1), @"name": @"First server", @"alias": NSNull.null,
+                    @"endpoint": @"first.example:443", @"available": @YES, @"reason": NSNull.null, @"remove_problem": @"Device setup or sync uses this server"} mutableCopy],
+                [@{@"id": FixtureServerKey(2), @"name": @"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd.onion:443", @"alias": NSNull.null,
+                    @"endpoint": @"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd.onion:443", @"available": @YES, @"reason": NSNull.null} mutableCopy],
+                [@{@"id": FixtureServerKey(3), @"name": @"No access", @"alias": NSNull.null,
+                    @"endpoint": @"third.example:443", @"available": @NO, @"reason": @"Ask a member for access"} mutableCopy]]} mutableCopy];
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--unavailable-last"]) fixture[@"creation"][@"last_server"] = FixtureServerKey(3);
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--offline"]) {
+        NSMutableDictionary *server = fixture[@"creation"][@"servers"][0];
+        server[@"reason"] = @"Server is offline";
+    }
     return YES;
+}
+- (void)inspectClipboard:(UIButton *)sender {
+    sender.accessibilityValue = UIPasteboard.generalPasteboard.string;
 }
 - (void)connect:(UIWindow *)window {
     self.window = window;
@@ -197,6 +250,13 @@ void im_ios_participant_close(uint64_t token) { valid = NO; }
         forControlEvents:UIControlEventTouchUpInside];
     open.frame = CGRectMake(40, 160, 200, 60);
     [chat.view addSubview:open];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--creation"]) {
+        UIButton *inspect = [UIButton buttonWithType:UIButtonTypeSystem];
+        [inspect setTitle:@"Inspect clipboard" forState:UIControlStateNormal];
+        [inspect addTarget:self action:@selector(inspectClipboard:) forControlEvents:UIControlEventTouchUpInside];
+        inspect.frame = CGRectMake(40, 240, 300, 100);
+        [chat.view addSubview:inspect];
+    }
     UINavigationController *navigation = [[UINavigationController alloc]
         initWithRootViewController:chat];
     navigation.navigationBarHidden = YES;

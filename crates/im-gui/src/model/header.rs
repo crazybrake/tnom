@@ -42,6 +42,7 @@ impl Subtitle {
 
     pub fn phone_text(&self) -> String {
         match self {
+            Self::Connecting => "Connecting…".into(),
             Self::Members(1, _, _) => "1 member".into(),
             Self::Members(count, _, _) => format!("{count} members"),
             _ => self.text(),
@@ -79,6 +80,52 @@ pub fn header_lines(
         (_, _, Verification::Verified) => Subtitle::None,
     };
     (title, subtitle)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TorConnection {
+    Connecting(u8),
+    Failed,
+}
+
+impl TorConnection {
+    pub fn connecting(&self) -> bool {
+        matches!(self, Self::Connecting(_))
+    }
+    pub fn text(&self) -> String {
+        match self {
+            Self::Connecting(progress) => {
+                format!("Connecting… {}%", (*progress).min(100))
+            }
+            Self::Failed => "Tor connection failed".into(),
+        }
+    }
+    pub fn short_text(&self) -> &'static str {
+        match self {
+            Self::Connecting(_) => "Connecting…",
+            Self::Failed => "Tor error",
+        }
+    }
+}
+
+/// A Tor hint for the app, or only for this chat's onion gateway.
+pub fn tor_connection(
+    state: &im_app::state::AppState,
+    chat: Option<&ChatView>,
+) -> Option<TorConnection> {
+    if let Some(chat) = chat {
+        let gateway = im_app::text::chat_gateway(&state.snapshot, chat)?;
+        if !im_core::mailbox::is_onion_endpoint(&gateway.endpoint) {
+            return None;
+        }
+    }
+    match state.tor {
+        im_app::state::TorStatus::Connecting(progress) => {
+            Some(TorConnection::Connecting(progress))
+        }
+        im_app::state::TorStatus::Failed(_) => Some(TorConnection::Failed),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -153,5 +200,51 @@ mod phone_subtitle_tests {
         assert_eq!(subtitle.phone_text(), "3 members");
         assert!(subtitle.text().contains("A long own name"));
         assert_eq!(Subtitle::Offline.phone_text(), "offline");
+    }
+
+    #[test]
+    fn phone_tor_connection_is_visible_until_ready() {
+        use crate::model::fixtures::{chat, gateway, state};
+        use im_app::state::TorStatus;
+        let mut chat = chat("a", "Ann");
+        chat.gateway = "onion".into();
+        let mut state = state(vec![chat.clone()]);
+        let mut server = gateway(1, "onion");
+        server.endpoint = "example.onion:443".into();
+        state.snapshot.gateways.push(server);
+        state.online = Some(false);
+        state.tor = TorStatus::Connecting(37);
+        let hint = tor_connection(&state, Some(&chat)).unwrap();
+        assert!(hint.connecting());
+        assert!(hint.text().contains("Connecting…"));
+        assert!(hint.text().contains("37%"));
+        assert!(tor_connection(&state, None).is_some());
+        state.tor = TorStatus::Ready;
+        assert!(tor_connection(&state, Some(&chat)).is_none());
+    }
+
+    #[test]
+    fn phone_tor_connection_keeps_direct_chat_status_independent() {
+        use crate::model::fixtures::{chat, gateway, state};
+        let mut chat = chat("a", "Ann");
+        chat.gateway = "direct".into();
+        let mut state = state(vec![chat.clone()]);
+        let mut server = gateway(1, "direct");
+        server.endpoint = "example.test:443".into();
+        state.snapshot.gateways.push(server);
+        state.tor = im_app::state::TorStatus::Connecting(0);
+        assert!(tor_connection(&state, Some(&chat)).is_none());
+        assert!(tor_connection(&state, None).is_some());
+    }
+
+    #[test]
+    fn phone_tor_connection_failure_replaces_the_busy_status() {
+        let mut state = crate::model::fixtures::state(Vec::new());
+        state.tor = im_app::state::TorStatus::Failed("fixture".into());
+        let hint = tor_connection(&state, None).unwrap();
+        assert!(!hint.connecting());
+        assert_eq!(hint.text(), "Tor connection failed");
+        state.tor = im_app::state::TorStatus::Off;
+        assert!(tor_connection(&state, None).is_none());
     }
 }

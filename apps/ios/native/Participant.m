@@ -1,5 +1,6 @@
 #import "Participant.h"
 #import "GroupInfo.h"
+#import "GroupCreation.h"
 
 typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     ImProfilePage, ImAliasPage, ImVerifyPage, ImRolePage, ImAppearancePage
@@ -87,7 +88,14 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         [self.data[@"dark"] boolValue]
             ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     [self.navigation.view endEditing:YES];
-    if ([self.data[@"group_info"] isKindOfClass:NSDictionary.class]) {
+    if ([self.data[@"creation"] isKindOfClass:NSDictionary.class]) {
+        ImGroupCreationPage *page = [[ImGroupCreationPage alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        page.kind = @"creation";
+        __weak ImParticipant *weakSelf = self;
+        page.readData = ^NSDictionary *{ return weakSelf.data[@"creation"]; };
+        page.run = ^BOOL(uint32_t code, NSString *text) { return [weakSelf run:code text:text]; };
+        [self.navigation pushViewController:page animated:!UIAccessibilityIsReduceMotionEnabled()];
+    } else if ([self.data[@"group_info"] isKindOfClass:NSDictionary.class]) {
         ImGroupInfoPage *page = [[ImGroupInfoPage alloc]
             initWithStyle:UITableViewStyleInsetGrouped];
         page.kind = @"sections";
@@ -139,6 +147,8 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
             [(ImParticipantPage *)page refresh];
         } else if ([page isKindOfClass:ImGroupInfoPage.class]) {
             [(ImGroupInfoPage *)page refresh];
+        } else if ([page isKindOfClass:ImGroupCreationPage.class]) {
+            [(ImGroupCreationPage *)page refresh];
         }
     }
 }
@@ -166,6 +176,7 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         self.groupInvitation = YES;
     }
     [self poll];
+    if (accepted && code == 104) [self close];
     return accepted;
 }
 - (void)finish {
@@ -191,13 +202,15 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     [navigation setNavigationBarHidden:
         ![page isKindOfClass:ImParticipantPage.class]
             && ![page isKindOfClass:ImGroupInfoPage.class]
+            && ![page isKindOfClass:ImGroupCreationPage.class]
         animated:animated];
 }
 - (void)navigationController:(UINavigationController *)navigation
     didShowViewController:(UIViewController *)page
     animated:(BOOL)animated {
     if (![page isKindOfClass:ImParticipantPage.class]
-        && ![page isKindOfClass:ImGroupInfoPage.class]) {
+        && ![page isKindOfClass:ImGroupInfoPage.class]
+        && ![page isKindOfClass:ImGroupCreationPage.class]) {
         if (self.isShowing) [self finish];
         return;
     }

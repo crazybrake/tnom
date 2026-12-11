@@ -1,6 +1,12 @@
 #import "GroupInfo.h"
 #import <CoreImage/CoreImage.h>
 
+NSString *ImInvitationSummary(NSString *code) {
+    NSString *payload = [code hasPrefix:@"tnom:"] ? [code substringFromIndex:5] : code;
+    if (payload.length <= 24) return code;
+    return [NSString stringWithFormat:@"tnom:%@...%@", [payload substringToIndex:12], [payload substringFromIndex:payload.length - 12]];
+}
+
 @interface ImGroupCell : UITableViewCell
 @property(nonatomic, strong) NSDictionary *target;
 @end
@@ -426,7 +432,7 @@
             value.editable = NO;
             value.selectable = YES;
             value.scrollEnabled = NO;
-            value.text = text;
+            value.text = ImInvitationSummary(text);
             value.font =
                 [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
             value.adjustsFontForContentSizeCategory = YES;

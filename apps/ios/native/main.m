@@ -531,6 +531,19 @@ void im_native_member_menu(uint64_t token) {
     if (![scene isKindOfClass:UIWindowScene.class]) return;
     [self.app connectScene:(UIWindowScene *)scene];
     self.window = self.app.window;
+    [self scene:scene openURLContexts:options.URLContexts];
+}
+- (void)scene:(UIScene *)scene
+    openURLContexts:(NSSet<UIOpenURLContext *> *)contexts {
+    for (UIOpenURLContext *context in contexts) {
+        NSURL *url = context.URL;
+        if (![url.scheme isEqualToString:@"tnom"]) continue;
+        NSString *text = url.absoluteString;
+        if (text.length > 4096) continue;
+        NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (bytes) im_ios_open_url(bytes.bytes, bytes.length);
+        break;
+    }
 }
 - (void)sceneWillResignActive:(UIScene *)scene {
     [self.app resignActive];

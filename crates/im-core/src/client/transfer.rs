@@ -558,7 +558,7 @@ fn find_or_add(
     if !endpoint_ok(&connection.endpoint) {
         return Err(invalid());
     }
-    Ok(state.add_gateway(connection.clone()))
+    state.add_gateway(connection.clone())
 }
 
 /// Takes a grant of an own device: the gateway, and each secret that
@@ -1066,7 +1066,7 @@ pub(super) fn welcomed(
     // group, which both devices share.
     let gateway = match &arrival.offer.gateway {
         Some(connection) => find_or_add(state, connection)?,
-        None => state.home()?.id,
+        None => state.self_group_gateway()?.id,
     };
     // A tree on the server is read first; the welcome waits for it.
     if super::tree_object::hold_arrival(
@@ -1433,7 +1433,7 @@ pub(super) fn return_views(state: &State) -> Vec<ReturnView> {
 /// What a new device needs to use one chat.
 pub(super) fn chat_offer(state: &State, chat: &Chat) -> Result<ChatOffer> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
-    let gateway = if state.home()?.id == chat.gateway {
+    let gateway = if state.self_group_gateway()?.id == chat.gateway {
         None
     } else {
         Some(state.gateway(chat.gateway)?.connection.clone())
@@ -1754,7 +1754,7 @@ impl Client {
                     }
                 },
             };
-            let gateway = state.home()?.id;
+            let gateway = state.self_group_gateway()?.id;
             let mailbox = self.mailboxes.get(&state, gateway)?;
             let append = Operation::Append {
                 log: log.log,

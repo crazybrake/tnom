@@ -46,6 +46,7 @@ pub struct Root {
     profile: PathBuf,
     pub(crate) flow: UnlockFlow,
     pub(crate) fields: Fields,
+    pending_url: Option<Zeroizing<String>>,
     failures: u32,
     phase: Seen,
     /// The chat screen, made when the profile opens.
@@ -58,6 +59,38 @@ pub struct Root {
 }
 
 impl Root {
+    /// Synthetic servers for a disposable visual probe, with no vault.
+    #[cfg(feature = "ui-probe")]
+    pub fn probe_servers(bridge: &mut Bridge) {
+        bridge.session.state.phase = Phase::Open;
+        bridge.session.state.snapshot.has_self = true;
+        bridge.session.state.snapshot.has_access = true;
+        bridge.session.state.snapshot.gateways = [
+            (1, "Chat-only server", false),
+            (7, "Invited server", true),
+            (9, "Another server", true),
+        ]
+        .into_iter()
+        .map(|(id, name, can_create)| im_core::client::GatewayView {
+            key: im_core::client::ServerKey([id as u8; 32]),
+            alias: None,
+            remove_problem: None,
+            id,
+            name: name.into(),
+            endpoint: format!("{}7.onion:7443", "a".repeat(55)),
+            registered: can_create,
+            can_create,
+            chat_tokens: 0,
+            problem: None,
+            halted: None,
+            halted_chat: None,
+            invite_balance: Some((2, 0)),
+            invite_delayed: false,
+            self_group: id == 1,
+        })
+        .collect();
+    }
+
     /// Navigation control for the isolated simulator visual probe only.
     #[cfg(feature = "ui-probe")]
     pub fn probe_navigation(
@@ -85,6 +118,9 @@ impl Root {
                     shell.open_chat(chat, window, cx);
                 }
                 2 => shell.show_info(window, cx),
+                3 => shell
+                    .new_chat
+                    .update(cx, |n, cx| n.new_group(window, cx)),
                 _ => {}
             }
             true
@@ -145,6 +181,21 @@ impl Root {
         let fields = Fields::new(window, cx);
         let mut subscriptions =
             vec![cx.observe(&bridge, |root, _, cx| root.sync(cx))];
+        subscriptions.push(cx.subscribe_in(
+            &fields.tor_line,
+            window,
+            |root, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    super::tor::add_line(
+                        &root.bridge,
+                        ViewId::MAIN,
+                        &root.fields.tor_line,
+                        window,
+                        cx,
+                    );
+                }
+            },
+        ));
         for field in [&fields.main, &fields.name, &fields.enrollment] {
             subscriptions.push(cx.subscribe_in(
                 field,
@@ -166,6 +217,7 @@ impl Root {
             fields,
             failures,
             phase,
+            pending_url: None,
             chats: None,
             participant: None,
             focused: None,
@@ -173,6 +225,66 @@ impl Root {
         };
         root.run(step, cx);
         root
+    }
+
+    /// Keep a system-camera code in memory until its form can open.
+    pub fn phone_open_url(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if text.len() > 4096
+            || !text.starts_with("tnom:")
+            || !text[5..].bytes().all(|b| {
+                b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+            })
+            || im_wire::envelope::open(text).is_none()
+        {
+            return false;
+        }
+        self.pending_url = Some(Zeroizing::new(text.to_owned()));
+        cx.notify();
+        true
+    }
+
+    /// Preserve a locked-profile handoff across native screen teardown.
+    pub fn phone_take_pending_url(&mut self) -> Option<Zeroizing<String>> {
+        self.pending_url.take()
+    }
+
+    fn deliver_url(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending_url.is_none() || self.participant.is_some() {
+            return;
+        }
+        if self.phase == Seen::Open && !self.flow.shows() {
+            let bridge = self.bridge.clone();
+            let shell = self.chats.get_or_insert_with(|| {
+                cx.new(|cx| {
+                    Shell::new(bridge, ViewId::MAIN, false, window, cx)
+                })
+            });
+            let code = self.pending_url.take();
+            shell.update(cx, |s, cx| {
+                s.new_chat
+                    .update(cx, |n, cx| n.enter_code(code, window, cx))
+            });
+        } else if matches!(
+            self.flow.screen,
+            Screen::Welcome | Screen::ServerCode | Screen::LinkCode
+        ) {
+            let code = self.pending_url.take().unwrap();
+            let link = im_wire::envelope::open(&code)
+                .is_some_and(|body| body.starts_with(b"IMLNK"));
+            self.flow.incoming_code(link);
+            self.fields.advanced = false;
+            self.fields.main.update(cx, |f, cx| {
+                f.set_value(code.as_str(), window, cx)
+            });
+        }
     }
 
     /// Query or perform one back step on an open phone screen.
@@ -646,6 +758,7 @@ impl Render for Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        self.deliver_url(window, cx);
         let open = matches!(self.phase, Seen::Open);
         crate::mobile::password_input(
             (open
@@ -712,6 +825,126 @@ mod tests {
     use std::sync::Arc;
 
     #[gpui::test]
+    fn startup_tor_line_return_does_not_submit_the_password(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge =
+            cx.new(|_| Bridge::new(dir.path().join("p"), false).unwrap());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge, Arc::new(FakePlatform::new()), window, cx)
+        });
+        root.update_in(cx, |r, _, cx| {
+            r.flow.screen = Screen::Password;
+            r.fields.tor_expanded = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |r, window, cx| {
+            r.fields.tor_line.update(cx, |f, cx| {
+                f.set_value("obfs4 192.0.2.1:443", window, cx);
+                f.focus(window, cx);
+            });
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        root.update_in(cx, |r, _, cx| {
+            assert_eq!(r.flow.screen, Screen::Password);
+            assert!(r.fields.tor_line.read(cx).value().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn phone_url_prefills_setup_without_starting_it(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge =
+            cx.new(|_| Bridge::new(dir.path().join("p"), false).unwrap());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        let code = im_wire::envelope::seal(b"IMTEST00payload").unwrap();
+        root.update_in(cx, |r, window, cx| {
+            assert!(r.phone_open_url(&code, cx));
+            r.deliver_url(window, cx);
+            assert_eq!(r.flow.screen, Screen::ServerCode);
+            assert_eq!(
+                r.fields.main.read(cx).value().as_str(),
+                code.as_str()
+            );
+            assert!(r.pending_url.is_none());
+            r.flow.screen = Screen::LinkCode;
+            r.fields.advanced = true;
+            assert!(r.phone_open_url(&code, cx));
+            r.deliver_url(window, cx);
+            assert_eq!(r.flow.screen, Screen::ServerCode);
+            assert!(!r.fields.advanced);
+            let link =
+                im_wire::envelope::seal(b"IMLNK002payload").unwrap();
+            assert!(r.phone_open_url(&link, cx));
+            r.deliver_url(window, cx);
+            assert_eq!(r.flow.screen, Screen::LinkCode);
+            assert!(matches!(
+                r.bridge.read(cx).session.state.phase,
+                im_app::state::Phase::Locked { .. }
+            ));
+        });
+    }
+
+    #[gpui::test]
+    fn phone_url_waits_for_unlock_and_opens_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let bridge =
+            cx.new(|_| Bridge::new(dir.path().join("p"), false).unwrap());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        let code = im_wire::envelope::seal(b"IMTEST00payload").unwrap();
+        root.update_in(cx, |r, window, cx| {
+            assert!(!r.phone_open_url("https://example.org", cx));
+            assert!(!r.phone_open_url("tnom:abc?x=1", cx));
+            assert!(!r.phone_open_url("tnom:broken", cx));
+            r.flow.screen = Screen::Password;
+            assert!(r.phone_open_url(&code, cx));
+            r.deliver_url(window, cx);
+            assert_eq!(r.flow.screen, Screen::Password);
+            assert_eq!(r.pending_url.as_deref(), Some(&*code));
+            let pending = r.phone_take_pending_url().unwrap();
+            assert!(r.pending_url.is_none());
+            assert!(r.phone_open_url(&pending, cx));
+        });
+        bridge.update(cx, |b, cx| {
+            b.session.state = crate::model::fixtures::state(vec![]);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |r, _, cx| r.accept(false, cx));
+        cx.run_until_parked();
+        root.update_in(cx, |r, _, cx| {
+            assert!(r.pending_url.is_none());
+            let s = r.chats.as_ref().unwrap().read(cx);
+            assert!(s.new_chat.read(cx).joining);
+        });
+    }
+
+    #[gpui::test]
     fn direct_info_header_opens_native_without_gpui_info(
         cx: &mut TestAppContext,
     ) {
@@ -723,6 +956,64 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         native_info_header(cx, true);
+    }
+
+    #[gpui::test]
+    fn native_group_creation_opens_without_an_active_chat_and_consumes_source(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{gateway, state};
+        use std::{cell::Cell, rc::Rc};
+        cx.update(gpui_component::init);
+        let shown = Rc::new(Cell::new(0));
+        let source = shown.clone();
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeMemberPresenter(Rc::new(
+                move |token| source.set(token),
+            )));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = state(vec![]);
+            bridge.session.state.snapshot.gateways =
+                vec![gateway(1, "One"), gateway(2, "Two")];
+            bridge
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |root, window, cx| {
+            let form =
+                root.chats.as_ref().unwrap().read(cx).new_chat.clone();
+            form.update(cx, |form, cx| form.new_group(window, cx));
+            assert_ne!(shown.get(), 0);
+            let token =
+                root.phone_participant_open(shown.get(), window, cx);
+            assert_ne!(token, 0);
+            let data: serde_json::Value = serde_json::from_str(
+                &root.phone_participant_snapshot(token, cx).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                data["creation"]["servers"].as_array().unwrap().len(),
+                2
+            );
+            assert!(data["creation"]["created"].is_null());
+            root.phone_participant_close(token, window, cx);
+            assert_eq!(
+                root.phone_participant_open(shown.get(), window, cx),
+                0
+            );
+        });
     }
 
     fn native_info_header(cx: &mut TestAppContext, group: bool) {

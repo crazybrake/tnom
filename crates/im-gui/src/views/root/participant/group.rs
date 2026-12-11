@@ -102,6 +102,7 @@ impl NativeParticipant {
             view,
             keyboard,
             verification: None,
+            creation: None,
             group: Some(GroupInfo {
                 pages: [0; 3],
                 rights_at: None,

@@ -2193,6 +2193,23 @@ the chat header ([`header.rs`](../crates/im-gui/src/model/header.rs),
 ([`info.rs`](../crates/im-gui/src/views/info.rs)). the motion stops with
 the reduced motion setting of macOS.
 
+## own names of servers in tnom-gui
+
+owner request on 2026-12-11: a person cannot remember an onion address (56
+letters) and cannot tell two servers apart by it. let a person give each
+server an own name, for example "home" or "work", and show it where the GUI
+shows a server (the server of a chat, the gateways, the Tor section); the
+address stays one click away, for a check.
+
+- the name is own data: it goes to each own device in the self group, as
+  the aliases of members do
+  ([`own_data.rs`](../crates/im-core/src/client/own_data.rs)); no server
+  and no other member reads it.
+- a server with no name shows a short form of its address, not the whole
+  address.
+- the terminal client gets the same, for example a command `/server name`;
+  the iOS client later.
+
 ## Settings of tnom-gui in the form of macOS
 
 owner request on 2026-12-11: the app menu item "Devices…" becomes

@@ -564,11 +564,11 @@ desktop, and terminal interfaces.
 status: the message composer is the first bounded UIKit step under
 [the approved design](superpowers/specs/2026-12-08-ios-native-composer-design.md).
 the owner gave a positive phone check of native message input on
-2026-12-08. the owner approved the native participant screen on
-2026-12-10, including alias, verification, roles, and swipe navigation:
+2026-12-08. the owner approved the native participant screen on 2026-12-10,
+including alias, verification, roles, and swipe navigation:
 [design](superpowers/specs/2026-12-10-ios-participant-design.md).
-the owner accepted that bounded step on iPhone. other fields
-and interface migration remain future work with no schedule.
+the owner accepted that bounded step on iPhone. other fields and interface
+migration remain future work with no schedule.
 
 ## remove this device and sign out
 
@@ -2105,16 +2105,16 @@ its numbers there.
 
 ## native participant hardware Escape needs a live keyboard check
 
-found on 2026-12-10 while testing the UIKit participant screen.
-XCTest `typeKey:XCUIKeyboardKeyEscape` did not navigate from the alias
-field in the software-keyboard simulator session. temporary event tracing
-showed no `UIPress` or custom command eligibility callback in the field;
-the field retained keyboard focus. Return and touch/swipe navigation pass.
-the hardware-Escape UI test skips software-keyboard sessions and remains a
-live check with a physical keyboard. UIKit Escape commands retain native
-editing shortcuts; do not treat a simulated Escape as verified hardware
-input until the responder receives it. the cause of the injection failure
-is not established.
+found on 2026-12-10 while testing the UIKit participant screen. XCTest
+`typeKey:XCUIKeyboardKeyEscape` did not navigate from the alias field in
+the software-keyboard simulator session. temporary event tracing showed no
+`UIPress` or custom command eligibility callback in the field; the field
+retained keyboard focus. Return and touch/swipe navigation pass. the
+hardware-Escape UI test skips software-keyboard sessions and remains a live
+check with a physical keyboard. UIKit Escape commands retain native editing
+shortcuts; do not treat a simulated Escape as verified hardware input until
+the responder receives it. the cause of the injection failure is not
+established.
 
 ## Tor state on disk
 
@@ -2149,3 +2149,19 @@ found in the final review of `feat/tor`:
   send one).
 - the Docker files of `deploy/tor` are not run yet (`docker compose config`
   passed).
+
+## Settings of tnom-gui in the form of macOS
+
+owner request on 2026-12-11: the app menu item "Devices…" becomes
+"Settings…" (⌘,), and its window follows the rules of a macOS settings
+window, not a sheet with mixed parts. now one Devices window holds the own
+devices, the name of this device, the code warning switch, and the Tor
+section.
+
+proposed form (Apple Human Interface Guidelines, "Settings"): a window of
+its own with a toolbar of panes, each with an icon and a name, for example
+General (code warning, Touch ID), Devices (own devices, link, remove, the
+name of this device), and Network (Tor: state, bridges); the title of the
+window is the name of the open pane; a fixed width; a change applies at
+once, with no Save button; the window opens on the last pane. the iOS
+client keeps its own settings screen.

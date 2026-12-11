@@ -3,6 +3,19 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## the main window of tnom-gui does not show the state of Tor
+
+owner report on 2026-12-11: after a switch to Snowflake, the chat shows its
+server as "offline", and the main window says nothing about Tor. the state
+of Tor ("connecting N%", "ready", "failed: REASON") is only in Devices, in
+the Tor section; `tnom` shows it in its bottom line.
+
+cause: the shell of the GUI has no place for `AppState.tor`.
+
+proposed fix: while a profile has an onion server and Tor is not ready, the
+main window shows the state of Tor, for example in the bar of the
+connection, as `tnom` does in its bottom line.
+
 ## the Info of a direct chat does not name the person
 
 owner report on 2026-12-11: the Info panel of a direct chat in `tnom-gui`

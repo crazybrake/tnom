@@ -858,8 +858,8 @@ nothing goes to it by another path.
 with no bridge (the default), Tor goes to the network directly. when it
 makes no progress for 20 s, the network most likely blocks Tor: the client
 then goes to the built-in Snowflake bridge by itself, and the profile keeps
-it. `/tor off` goes back to the direct path. set a bridge by hand only to
-skip those 20 s, or with own lines where Snowflake is blocked too:
+it. `/tor no-snowflake` goes back to the direct path. set a bridge by hand
+only to skip those 20 s, or with own lines where Snowflake is blocked too:
 
 ```sh
 tnom --snowflake              # the built-in Snowflake bridge
@@ -904,7 +904,10 @@ onion service".
 | `/search TEXT` | search in the current chat |
 | `/status` | show connection, server, profile, version, and for each server its path and state and the invitations left ("via Tor" for an onion server; "waiting for Tor" while Tor is not ready; "offline" for a server that did not answer; then "N left", "0 left, next on DATE", or "0 left, you can invite from DATE" in the first days of a person who joined by an invitation) |
 | `/tor` | show the state of Tor and the bridges |
-| `/tor off`, `/tor snowflake` | use no bridge (default), or the built-in Snowflake bridge |
+| `/tor snowflake` | use the built-in Snowflake bridge |
+| `/tor no-snowflake` | go from Snowflake back to no bridge (default); own bridge lines stay |
+| `/tor no-bridges` | use no bridge: drop Snowflake and the own bridge lines |
+| `/tor off` | does not turn Tor off: an onion server always goes through Tor, so it only says to use `/tor no-bridges` |
 | `/tor bridge LINE` | add one own `obfs4` or `webtunnel` bridge line, for example `/tor bridge obfs4 192.0.2.1:443 ABCD cert=... iat-mode=0` |
 | `/enroll` | enter a new enrollment secret or server code (hidden) |
 | `/devices` | show the devices of this person |

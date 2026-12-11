@@ -542,8 +542,8 @@ including alias, verification, roles, and swipe navigation:
 [design](superpowers/specs/2026-12-10-ios-participant-design.md).
 the owner accepted that bounded step on iPhone. the owner accepted
 [direct-chat Info](superpowers/plans/2026-12-11-ios-direct-info.md) on
-2026-12-11. [group Info](superpowers/plans/2026-12-11-ios-group-info.md) is
-the next bounded native step. other fields and interface migration remain
+2026-12-11. [group Info](superpowers/plans/2026-12-11-ios-group-info.md) was
+also accepted on iPhone. other fields and interface migration remain
 future work with no schedule.
 
 ## remove this device and sign out
@@ -2058,16 +2058,16 @@ its numbers there.
 
 ## native participant hardware Escape needs a live keyboard check
 
-found on 2026-12-10 while testing the UIKit participant screen.
-XCTest `typeKey:XCUIKeyboardKeyEscape` did not navigate from the alias
-field in the software-keyboard simulator session. temporary event tracing
-showed no `UIPress` or custom command eligibility callback in the field;
-the field retained keyboard focus. Return and touch/swipe navigation pass.
-the hardware-Escape UI test skips software-keyboard sessions and remains a
-live check with a physical keyboard. UIKit Escape commands retain native
-editing shortcuts; do not treat a simulated Escape as verified hardware
-input until the responder receives it. the cause of the injection failure
-is not established.
+found on 2026-12-10 while testing the UIKit participant screen. XCTest
+`typeKey:XCUIKeyboardKeyEscape` did not navigate from the alias field in
+the software-keyboard simulator session. temporary event tracing showed no
+`UIPress` or custom command eligibility callback in the field; the field
+retained keyboard focus. Return and touch/swipe navigation pass. the
+hardware-Escape UI test skips software-keyboard sessions and remains a live
+check with a physical keyboard. UIKit Escape commands retain native editing
+shortcuts; do not treat a simulated Escape as verified hardware input until
+the responder receives it. the cause of the injection failure is not
+established.
 
 ## faint input text outside an iOS form
 
@@ -2091,20 +2091,10 @@ routing identity and keep the endpoint available.
 
 Arti caches the bridges in use in `<profile>.tor/` (not encrypted): an own
 obfs4 or webtunnel line (address and `cert=`) is readable there, also after
-`/tor off` (final review of `feat/tor`). now an accepted exposure in the
-threat model, n1. a fix: keep the cache of own lines in a folder that the
-worker removes at a change of the bridges and at lock, or keep the Arti
+`/tor no-bridges` (final review of `feat/tor`). now an accepted exposure in
+the threat model, n1. a fix: keep the cache of own lines in a folder that
+the worker removes at a change of the bridges and at lock, or keep the Arti
 state in memory only for the mode `Lines`.
-
-## Tor retry test uses a fixed scheduling delay
-
-on 2026-12-11, the workspace run failed
-`a_failed_tor_comes_back_on_the_next_dial` at its 300 ms status assertion.
-the same named test passed alone in 6.02 s. it sleeps for 300 ms after
-spawning a dial thread and expects the Failed status to have changed.
-replace the fixed scheduling assumption with a bounded signal or
-observation of the retry start, while preserving a real failure if the
-retry does not start. this run did not establish a production Tor defect.
 
 ## Tor follow-ups
 
@@ -2121,8 +2111,8 @@ found in the final review of `feat/tor`:
   with Arti at entry.
 - `ArtiDialer::new` builds its runtime before the check of the bridge
   programs, and the check does not look at the executable bit.
-- `choose` restarts Tor with no change (`/tor off` while off); two quick
-  `/tor bridge` before `Event::Bridges` lose the first line.
+- `choose` restarts Tor with no change (`/tor no-bridges` while off); two
+  quick `/tor bridge` before `Event::Bridges` lose the first line.
 - `tnomd` checks the shape of a v3 onion name, not its checksum: a typo
   gives codes that each client refuses.
 - a client does not use the `objects` reply yet; when it does, it must
@@ -2146,3 +2136,105 @@ found while integrating IPtProxy 5.10.0 for iOS on 2026-12-11:
   until Dial returns. Arti's runtime and streams still stop. investigate
   upstream cancellation for this residual rendezvous work before claiming
   that every transport task ends immediately at profile lock.
+
+## logs of one person that a server cannot link
+
+found in a review of the threat model after the merge of `feat/tor`
+(2026-12-11); threat model i3, a4, n1.
+
+a server, also an onion server, learns which logs one person reads:
+
+- one `watch` of a client names each log of the profile on that server
+  (each chat, each log that waits for a join, the self log); see
+  [architecture](architecture.md), the watchers.
+- one sync pass (`Client::sync`) reads the logs of a server one after the
+  other, at one time, at each pass.
+- on an onion server, each connection of a profile to one server goes on
+  one Tor circuit: the isolation is `host:port`
+  ([`tls.rs`](../crates/im-net/src/tls.rs), `connect_cancellable`). the
+  operator sees this through the `tor` of the server.
+
+so the operator can make the graph of the chats of a person, and link it to
+the voucher that it gave to that person. a Tor isolation for each request
+alone gives nothing: the first two links stay. a real fix changes the
+protocol: a `watch` for each log (or for small random sets), each on its
+own circuit; reads at random times; maybe cover traffic; and the separate
+connections of a4. the cost: many more connections and Tor circuits
+(seconds each), against the load fix of one `watch` for each server, see
+[load](load.md).
+
+first decide if a server must not link the logs of a person: in 0.1 the
+operator is the owner and the people are friends, so the threat is small.
+it grows when people use a server of an operator that they do not trust.
+
+## a moving sign of "connecting" in tnom-gui
+
+owner request on 2026-12-11: the word "connecting" in `tnom-gui` stands
+still, so a person cannot tell a slow connection (Tor, Snowflake) from a
+stuck one. add a small turning circle next to the word, or dots that run at
+its end ("connecting", "connecting.", "connecting..", ...). places: the
+connection indicator of the sidebar
+([`sidebar.rs`](../crates/im-gui/src/views/sidebar.rs), `"connecting"`),
+the chat header ([`header.rs`](../crates/im-gui/src/model/header.rs),
+`Connecting`), and the info panel
+([`info.rs`](../crates/im-gui/src/views/info.rs)). the motion stops with
+the reduced motion setting of macOS.
+
+## own names of servers in tnom-gui
+
+owner request on 2026-12-11: a person cannot remember an onion address (56
+letters) and cannot tell two servers apart by it. let a person give each
+server an own name, for example "home" or "work", and show it where the GUI
+shows a server (the server of a chat, the gateways, the Tor section); the
+address stays one click away, for a check.
+
+- the name is own data: it goes to each own device in the self group, as
+  the aliases of members do
+  ([`own_data.rs`](../crates/im-core/src/client/own_data.rs)); no server
+  and no other member reads it.
+- a server with no name shows a short form of its address, not the whole
+  address.
+- the terminal client gets the same, for example a command `/server name`;
+  the iOS client later.
+
+local iOS aliases are now implemented and keyed by the pinned TLS
+fingerprint. they remain device-local. this backlog item requests a
+separate extension: synchronized own names on the other clients and
+across own devices. retain the existing local aliases during that work.
+
+## clippy fails on master in im-gui
+
+found on 2026-12-11 (`cargo clippy -p im-gui --all-targets -- -D warnings`
+on master after the merge of Tor, 63acc2d): `too_many_arguments` (10 of 7)
+at `views/composer.rs:172` and `views/root.rs:218`, and
+`items_after_test_module` at `views/composer.rs:528` (the module
+`notice_tests` stands before other items). the workspace check of AGENTS.md
+fails until they are fixed.
+
+## a burst of sync passes while Tor fails at once
+
+found in a live check on 2026-12-11 (a switch to Snowflake in `tnom`, log
+with `-vv`): when a dial through Tor fails at once ("Failed to obtain
+hidden service circuit", "attempted to use unbootstrapped client"), the
+watcher and the worker go round with no pause: `watch` fails in 2 ms, the
+watcher wakes the worker (`Wake::Lost`), the pass fails in 5 ms, and the
+next `watch` goes out. the log shows 13 passes in one second (15:36:54
+UTC), then it stopped. a pass after a failure must keep the pause of 1 s
+(`POLL_EVERY`) and the watcher its backoff (`FIRST_BACKOFF`) also when the
+failure is at once, see [architecture](architecture.md), the watchers.
+
+## Settings of tnom-gui in the form of macOS
+
+owner request on 2026-12-11: the app menu item "Devices…" becomes
+"Settings…" (⌘,), and its window follows the rules of a macOS settings
+window, not a sheet with mixed parts. now one Devices window holds the own
+devices, the name of this device, the code warning switch, and the Tor
+section.
+
+proposed form (Apple Human Interface Guidelines, "Settings"): a window of
+its own with a toolbar of panes, each with an icon and a name, for example
+General (code warning, Touch ID), Devices (own devices, link, remove, the
+name of this device), and Network (Tor: state, bridges); the title of the
+window is the name of the open pane; a fixed width; a change applies at
+once, with no Save button; the window opens on the last pane. the iOS
+client keeps its own settings screen.

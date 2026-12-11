@@ -73,15 +73,15 @@ state of Arti (guards, directory cache) is in `<profile>.tor/state` and
 key of the person and no address of a server, but it shows that the profile
 uses Tor, and Arti keeps there the descriptors and the identities of the
 bridges in use, so an own bridge line (address and `cert=`) is readable
-there too, also after `/tor off`. on iOS, IPtProxy uses the `transports`
-subdirectory of the Arti state directory, with inherited iOS file
-protection and backup exclusion. transport logging is disabled. pending
-system-camera codes stay in zeroized memory, with no pending-code file. the
-worker reads the encrypted `gui-appearance-v1` record before opening the
-chat screen. the record holds iOS app colors and each chat's optional
-overrides. automatic circle palette indices use the same record. earlier
-group assignments are kept, and missing chat assignments are filled when
-the iOS client loads its colors. these choices stay on this device. a
+there too, also after `/tor no-bridges`. on iOS, IPtProxy uses the
+`transports` subdirectory of the Arti state directory, with inherited iOS
+file protection and backup exclusion. transport logging is disabled.
+pending system-camera codes stay in zeroized memory, with no pending-code
+file. the worker reads the encrypted `gui-appearance-v1` record before
+opening the chat screen. the record holds iOS app colors and each chat's
+optional overrides. automatic circle palette indices use the same record.
+earlier group assignments are kept, and missing chat assignments are filled
+when the iOS client loads its colors. these choices stay on this device. a
 pending group title change keeps its local preview in the encrypted pending
 commit. a client applies that title to the local view until the commit
 merges or loses a race.

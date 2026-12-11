@@ -2018,8 +2018,12 @@ change. the state is of 2026-11-21. the file of each module is in the
 - Arti: `crates/im-tor` (`ArtiDialer`, `arti`, `programs_dir` with
   `TNOM_PT_DIR`, `bridges.rs`, `pipe.rs`, `snowflake.txt`); Manual
   bootstrap in a task, a std channel with the deadline for each dial, a
-  missing bridge program fails at once with its name. tests:
-  `cargo test -p im-tor --lib`; live (ignored, network):
+  missing bridge program fails at once with its name. rule: the `vanguards`
+  feature of `arti-client` is on, so an onion client uses vanguards-lite.
+  tests: `cargo test -p im-tor --lib` (`an_onion_client_uses_vanguards`,
+  `a_new_tor_with_bridges_gets_the_state_of_a_stopped_one`); rule: a stop
+  of Tor waits until its client is gone (`STOP_WAIT`), so the next Tor of
+  the profile gets the state lock; live (ignored, network):
   `cargo test -p im-tor --test live -- --ignored`, with
   `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` for Snowflake.
 - worker: `im-app/src/tor.rs` (`Tor`, `TorFactory`), `Command::SetBridges`,
@@ -2030,13 +2034,18 @@ change. the state is of 2026-11-21. the file of each module is in the
   `bridges_set_before_unlock_reach_the_first_connection`,
   `new_bridges_restart_tor_and_the_watch_comes_back`,
   `a_profile_with_no_onion_server_starts_no_tor`).
-- terminal: `/tor [off | snowflake | bridge LINE]` (`tor_action`,
-  `tor_lines` in `im-app/src/commands.rs`), `--snowflake` and
-  `--bridges FILE` in `im-tui/src/main.rs`, the Tor span of the status line
-  in `view/frame.rs`, "via Tor" and "waiting for Tor" in `gateway_line`.
-  tests: `im-app/tests/commands.rs` (`tor_commands_parse`),
-  `im-tui/tests/screen.rs` (`the_status_line_shows_tor_progress`),
-  `im-tui/tests/cli.rs` (`snowflake_and_bridges_flags_conflict`).
+- terminal: `/tor [snowflake | no-snowflake | no-bridges | bridge LINE]`
+  (`tor_action`, `tor_lines` in `im-app/src/commands.rs`;
+  `Action::DropSnowflake` changes only Snowflake, `Action::TorStaysOn`
+  answers `/tor off`, both in `im-app/src/state.rs`). rule: no command
+  turns Tor off, since an onion server needs it. the flags `--snowflake`
+  and `--bridges FILE` in `im-tui/src/main.rs`, the Tor span of the status
+  line in `view/frame.rs`, "via Tor" and "waiting for Tor" in
+  `gateway_line`. tests: `im-app/tests/commands.rs` (`tor_commands_parse`),
+  `im-app/tests/state.rs` (`no_snowflake_drops_only_snowflake`,
+  `tor_off_says_that_tor_stays`), `im-tui/tests/screen.rs`
+  (`the_status_line_shows_tor_progress`), `im-tui/tests/cli.rs`
+  (`snowflake_and_bridges_flags_conflict`).
 - automatic Snowflake: `Tor::fallback` in `im-app/src/tor.rs`; a Tor with
   no bridge and no progress for `FALLBACK_AFTER` (20 s) goes to Snowflake,
   a dial that waits goes on through it, and the worker saves it in the

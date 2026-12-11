@@ -161,7 +161,7 @@ pub const REGISTRY: &[CommandSpec] = &[
     ),
     spec(
         "tor",
-        "[off | snowflake | bridge LINE]",
+        "[snowflake | no-snowflake | no-bridges | bridge LINE]",
         "show Tor or set its bridges",
         Availability::Always,
     ),
@@ -738,13 +738,17 @@ pub fn setting_lines(code_warning: bool) -> Vec<String> {
     vec![format!("code-warning: {word}")]
 }
 
-// `/tor off`, `/tor snowflake`, or `/tor bridge LINE`.
+// `/tor snowflake`, `/tor no-snowflake`, `/tor no-bridges`, or
+// `/tor bridge LINE`. `/tor off` only says that Tor stays: an onion
+// server needs it, and the command changes only the bridges.
 fn tor_action(rest: &str) -> Option<Action> {
     let (word, line) =
         rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     let line = line.trim();
     match (word, line.is_empty()) {
-        ("off", true) => Some(Action::SetBridges(Bridges::Off)),
+        ("off", true) => Some(Action::TorStaysOn),
+        ("no-snowflake", true) => Some(Action::DropSnowflake),
+        ("no-bridges", true) => Some(Action::SetBridges(Bridges::Off)),
         ("snowflake", true) => {
             Some(Action::SetBridges(Bridges::Snowflake))
         }

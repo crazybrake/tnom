@@ -4738,6 +4738,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tor-guardmgr",
  "tor-hscrypto",
  "tor-rtcompat",
  "tracing",

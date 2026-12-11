@@ -11,6 +11,9 @@ pub use im_net::{tor_dirs, TorDirs};
 /// The variable that names the folder of the bridge programs.
 pub const PT_DIR_ENV: &str = "TNOM_PT_DIR";
 
+/// The longest time that a stop of Tor waits for its tasks to end.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The folder of the bridge programs: `TNOM_PT_DIR`, else the folder of
 /// this executable.
 pub fn programs_dir() -> PathBuf {
@@ -66,7 +69,9 @@ use tor_rtcompat::tokio::TokioRustlsRuntime;
 pub struct ArtiDialer {
     runtime: Mutex<Option<tokio::runtime::Runtime>>,
     handle: tokio::runtime::Handle,
-    client: Arc<TorClient<TokioRustlsRuntime>>,
+    /// None after a stop: the client holds the lock of the Tor state of
+    /// the profile, and a new Tor with bridges needs it.
+    client: Mutex<Option<Arc<TorClient<TokioRustlsRuntime>>>>,
     isolation: Mutex<HashMap<String, IsolationToken>>,
     /// The reason of the last dial that failed before Tor was ready.
     failure: Arc<Mutex<Option<String>>>,
@@ -120,7 +125,7 @@ impl ArtiDialer {
         Ok(Arc::new(Self {
             handle: runtime.handle().clone(),
             runtime: Mutex::new(Some(runtime)),
-            client,
+            client: Mutex::new(Some(client)),
             isolation: Mutex::default(),
             failure: Arc::default(),
             bootstrap: Mutex::default(),
@@ -131,15 +136,22 @@ impl ArtiDialer {
     }
 
     /// Stop Tor: the open streams close, and each later dial is not
-    /// ready.
+    /// ready. The stop waits until the tasks of this Tor end and its
+    /// client is gone, so the lock of the Tor state is free for the next
+    /// Tor of the profile: with bridges, Arti cannot start without it.
     pub fn stop(&self) {
         if let Some(runtime) = lock(&self.runtime).take() {
             #[cfg(target_os = "ios")]
             if let Some(native) = &self.native {
                 native.stop();
             }
-            runtime.shutdown_background();
+            runtime.shutdown_timeout(STOP_WAIT);
         }
+        lock(&self.client).take();
+    }
+
+    fn client(&self) -> Option<Arc<TorClient<TokioRustlsRuntime>>> {
+        lock(&self.client).clone()
     }
 
     fn stopped(&self) -> bool {
@@ -152,10 +164,12 @@ impl ArtiDialer {
         let mut bootstrap = lock(&self.bootstrap);
         let running =
             bootstrap.as_ref().is_some_and(|task| !task.is_finished());
-        if running || self.client.bootstrap_status().ready_for_traffic() {
+        let Some(client) = self.client() else {
+            return;
+        };
+        if running || client.bootstrap_status().ready_for_traffic() {
             return;
         }
-        let client = self.client.clone();
         let failure = self.failure.clone();
         *bootstrap = Some(self.handle.spawn(async move {
             if let Err(error) = client.bootstrap().await {
@@ -174,7 +188,10 @@ impl ArtiDialer {
     /// fault of the path to Tor (`fault`), it is `TorNotReady`, and the
     /// status shows the reason. Else the onion service is at fault.
     fn failed(&self, reason: String, fault: bool) -> anyhow::Error {
-        if !fault && self.client.bootstrap_status().ready_for_traffic() {
+        let ready = self.client().is_some_and(|client| {
+            client.bootstrap_status().ready_for_traffic()
+        });
+        if !fault && ready {
             return anyhow!("{reason}");
         }
         *lock(&self.failure) = Some(reason.clone());
@@ -303,7 +320,11 @@ impl OnionDialer for ArtiDialer {
         prefs
             .connect_to_onion_services(BoolOrAuto::Explicit(true))
             .set_isolation(self.token(isolation));
-        let client = self.client.clone();
+        let Some(client) = self.client() else {
+            return Err(
+                anyhow::Error::new(TorNotReady).context("Tor stopped")
+            );
+        };
         let (send, receive) = mpsc::sync_channel(1);
         // The wait is on this thread, not on a tokio timer, so a stop of
         // the runtime during the dial ends it with no panic.
@@ -341,10 +362,11 @@ impl OnionDialer for ArtiDialer {
     }
 
     fn status(&self) -> TorStatus {
-        if self.stopped() {
+        let Some(client) = self.client().filter(|_| !self.stopped())
+        else {
             return TorStatus::Off;
-        }
-        let status = self.client.bootstrap_status();
+        };
+        let status = client.bootstrap_status();
         status_of(
             status.ready_for_traffic(),
             self.waiting.load(Ordering::SeqCst),
@@ -389,6 +411,44 @@ mod tests {
         Instant::now() + Duration::from_secs(3)
     }
 
+    /// A task of a stopped Tor that gives up its client only after a
+    /// while, as the circuits and streams of a live Tor do.
+    struct SlowDrop(Option<Arc<TorClient<TokioRustlsRuntime>>>);
+
+    impl Drop for SlowDrop {
+        fn drop(&mut self) {
+            std::thread::sleep(Duration::from_millis(300));
+            self.0.take();
+        }
+    }
+
+    #[test]
+    fn a_new_tor_with_bridges_gets_the_state_of_a_stopped_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridged = offline(&dir);
+        bridged.stop();
+        drop(bridged);
+        let dirs = tor_dirs(&dir.path().join("profile"));
+        let programs = dir.path().join("pt");
+        let old =
+            ArtiDialer::new(dirs.clone(), Bridges::Off, programs.clone())
+                .unwrap();
+        let held = SlowDrop(old.client());
+        old.handle.spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await
+        });
+        old.stop();
+        drop(old);
+        // the same bridges as `offline`: a program that never answers
+        let new = offline(&dir);
+        new.kick();
+        std::thread::sleep(Duration::from_millis(500));
+        let failure = lock(&new.failure).clone();
+        new.stop();
+        assert_eq!(failure, None, "the new Tor could not take the state");
+    }
+
     #[test]
     fn status_is_connecting_then_failed_with_no_network() {
         let dir = tempfile::tempdir().unwrap();
@@ -406,15 +466,23 @@ mod tests {
         let tor = offline(&dir);
         assert!(tor.dial(NAME, 443, soon(), NAME).is_err());
         assert!(matches!(tor.status(), TorStatus::Failed(_)));
+        // Hold bootstrap entry so the retry stays observable once its
+        // dial starts, independent of thread scheduling or a quick error.
+        let bootstrap = lock(&tor.bootstrap);
         let again = tor.clone();
         let dial = std::thread::spawn(move || {
             again.dial(NAME, 443, soon(), NAME).is_err()
         });
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(
-            !matches!(tor.status(), TorStatus::Failed(_)),
-            "a new dial must start Tor again"
-        );
+        let limit = Instant::now() + Duration::from_secs(10);
+        while tor.waiting.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < limit,
+                "the retry dial did not start"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(tor.status(), TorStatus::Connecting(_)));
+        drop(bootstrap);
         assert!(dial.join().unwrap());
         tor.stop();
     }

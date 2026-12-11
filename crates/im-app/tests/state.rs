@@ -2670,6 +2670,43 @@ fn hidden_retained_interface_does_not_mark_messages_read() {
 }
 
 #[test]
+fn no_snowflake_drops_only_snowflake() {
+    use im_app::action::Action;
+    use im_core::client::Bridges;
+    let mut state =
+        AppState::new(false, PathBuf::from("/p/default"), false);
+    state.apply(Event::Bridges(Bridges::Snowflake));
+    assert!(matches!(
+        state.dispatch(Action::DropSnowflake).as_slice(),
+        [Command::SetBridges(Bridges::Off)]
+    ));
+    state.apply(Event::Bridges(Bridges::Off));
+    assert!(state.dispatch(Action::DropSnowflake).is_empty());
+    assert_eq!(state.notice.as_ref().unwrap().text, "No Snowflake is set");
+    let own = Bridges::Lines(vec!["obfs4 a".into()]);
+    state.apply(Event::Bridges(own.clone()));
+    assert!(state.dispatch(Action::DropSnowflake).is_empty());
+    assert!(state
+        .notice
+        .as_ref()
+        .unwrap()
+        .text
+        .contains("/tor no-bridges"));
+    assert_eq!(state.bridges, own);
+}
+
+#[test]
+fn tor_off_says_that_tor_stays() {
+    use im_app::action::Action;
+    let mut state =
+        AppState::new(false, PathBuf::from("/p/default"), false);
+    assert!(state.dispatch(Action::TorStaysOn).is_empty());
+    let notice = state.notice.as_ref().unwrap();
+    assert!(notice.error);
+    assert!(notice.text.contains("/tor no-bridges"), "{}", notice.text);
+}
+
+#[test]
 fn a_new_bridge_line_joins_the_own_lines() {
     use im_app::action::Action;
     use im_core::client::Bridges;

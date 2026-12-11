@@ -644,6 +644,8 @@ fn action_name(action: &Action) -> String {
         Action::SetCodeWarning(on) => format!("SetCodeWarning {on}"),
         Action::SetBridges(bridges) => format!("SetBridges {bridges:?}"),
         Action::AddBridge(line) => format!("AddBridge {line}"),
+        Action::DropSnowflake => "DropSnowflake".into(),
+        Action::TorStaysOn => "TorStaysOn".into(),
         Action::LoadAppearance => "LoadAppearance".into(),
         Action::SetAppearance(..) => "SetAppearance".into(),
         Action::Send(text) | Action::PreviewSend(text) => {

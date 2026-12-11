@@ -7,8 +7,13 @@ and required evidence, not proof that an implementation is secure.
 
 the current goal covers design, the encrypted storage experiment, direct
 chats, and groups with roles through terminal clients and a conventional
-server. fault campaigns are later steps. no Tor anonymity claim is made for
-this goal.
+server. fault campaigns are later steps.
+
+Tor (see n1) hides network addresses: a server with an onion address does
+not see the address of a client, and a client does not see the host of the
+server. this is not anonymity on a server: the protocol links the logs of
+one person on one server (one `watch` names them all, and one sync pass
+reads them at one time), so the server can link them (i3, a4, n1).
 
 use STRIDE to cover impersonation, tampering, disputed state, disclosure,
 resource exhaustion, and permission escalation. the test names below are
@@ -212,8 +217,11 @@ authenticity in that case.
 
 - accepted exposure: the server sees one network address for the logs of
   one client and can guess that they have one reader. members of a chat
-  cannot see this. a server with an onion address closes it (see n1). see
-  ADR 0004.
+  cannot see this. the server does not need the address for it: one `watch`
+  of a client names each log that the client reads on that server (each
+  chat, each log that waits for a join, the self log), and one sync pass
+  reads them at one time. a server with an onion address hides the address,
+  not this link (see n1). see ADR 0004.
 
 - accepted exposure: `y` in the invitation panel gives the code to a system
   clipboard program from `PATH`, or to the terminal with OSC 52. the
@@ -704,9 +712,13 @@ registered people.
   balance just before. the later `redeem` of the invitee comes from another
   person on another connection. the address still links them: see the limit
   below.
-- limit: open until the traffic goes through Tor. a separate connection for
-  `issue`, `redeem`, and `exchange`, and a refill that does not run just
-  before a spend, are in the backlog.
+- limit: open. Tor to an onion server hides the address but does not close
+  this, and a Tor circuit for each request would not close it either: the
+  `watch` and the sync pass already link the logs of a person (i3), and the
+  timing links a spend to a refill. a separate connection for `issue`,
+  `redeem`, and `exchange`, and a refill that does not run just before a
+  spend, help only with a change of the watch and the pass: see
+  [backlog](backlog.md), "logs of one person that a server cannot link".
 
 ### a5: the turnover of the token key
 
@@ -793,10 +805,32 @@ the chosen endpoint still decides the direct or onion path.
   endpoint: the objects endpoint would give away the host.
 - control: each server is its own Tor isolation group: two servers do not
   share a circuit, so they cannot link a person by it.
+- limit: Tor does not hide from a server which logs one person reads. the
+  main link is the protocol: one `watch` names each log of the person on
+  that server, and one sync pass reads them at one time (i3). the Tor
+  circuit adds a second link: each connection of a profile to `host:port`
+  uses one circuit while it is open, and an operator that controls the
+  `tor` of the server (its logs, or `HiddenServiceExportCircuitID`) sees
+  which streams share a circuit. a Tor isolation for each request alone
+  does not help while the watch and the pass link the logs. see
+  [backlog](backlog.md), "logs of one person that a server cannot link".
+- control: the Arti of the client uses vanguards-lite (the `vanguards`
+  feature of `arti-client`): an onion circuit goes through a small set of
+  second-hop relays that changes slowly, so a hostile onion server that
+  makes a client build many circuits to it does not find the guard of the
+  client fast (guard discovery). with no such feature Arti keeps the mode
+  disabled. evidence: `an_onion_client_uses_vanguards`.
+- limit: the server can be replaced only with its keys. the onion address
+  is the hash of the key of the onion service, and the client checks the
+  TLS pin of the server too. both keys are on the host of the server, so a
+  person who takes the host can act as the server; the MLS of the chats
+  still hides the text. a code that is changed on its way to a person (an
+  onion address and pin of another server) sends the person to that server;
+  Tor cannot find this, and the channel that carries the code must be safe.
 - control: with no bridge, a Tor that makes no progress for 20 s goes to
   Snowflake by itself, so a person in a censored network needs no setting.
   the cost: a short failure of the network moves a profile to Snowflake,
-  which is slower; `/tor off` moves it back.
+  which is slower; `/tor no-snowflake` moves it back.
 - control: bridges (Snowflake, obfs4, webtunnel) reach Tor where the
   network blocks it. the choice of the person is a record of the encrypted
   profile.
@@ -804,25 +838,32 @@ the chosen endpoint still decides the direct or onion path.
   guards and the directory cache) is not encrypted. it shows that the
   profile uses Tor and which guards it has. Arti caches the bridges in use
   there, so a person with the disk reads each own bridge line (address and
-  `cert=`), also after `/tor off`; a private bridge is as safe as the disk.
-  see [backlog](backlog.md), "Tor state on disk".
+  `cert=`), also after `/tor no-bridges`; a private bridge is as safe as
+  the disk. see [backlog](backlog.md), "Tor state on disk".
 - accepted exposure: a bridge sees the network address of the client, and
   the network sees a connection to the bridge (Snowflake: to the broker
   through a front domain, then WebRTC to a volunteer).
 - accepted exposure: a server with a direct address sees the network
   address of each client: Tor to a direct server is not in 0.1.
 - limit: timing and sizes still pass through Tor; a server and a global
-  observer can try to match them. the iOS development client embeds Arti
-  and IPtProxy; iOS remains outside the 0.1 release scope. native bridge
-  listeners are loopback-only and stop with their lease, but an upstream
-  transport dial can finish after stop. IPtProxy state inherits iOS file
-  protection and is excluded from backup; transport logging is disabled.
-  its upstream binary adds a pinned SwiftPM supply-chain dependency.
+  observer can try to match them. the watch connection, read markers, and
+  send times show when the person uses the client. a server together with
+  the client's guard or bridge can match this to the network address. the
+  iOS development client embeds Arti and IPtProxy; iOS remains outside the
+  0.1 release scope. native bridge listeners are loopback-only and stop
+  with their lease, but an upstream transport dial can finish after stop.
+  IPtProxy state inherits iOS file protection and is excluded from backup;
+  transport logging is disabled. its upstream binary adds a pinned SwiftPM
+  supply-chain dependency.
+- limit: a profile with an onion server and a direct server shows its
+  address to the direct server. the two servers can link the person only if
+  they share data, for example by the timing of messages in one chat.
 - evidence: `the_direct_dial_refuses_an_onion_host_before_a_lookup`,
   `an_onion_endpoint_with_no_dialer_is_not_ready`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,
-  `an_onion_server_with_a_direct_objects_endpoint_is_refused`, and the live
-  tests of `crates/im-tor/tests/live.rs`.
+  `an_onion_server_with_a_direct_objects_endpoint_is_refused`,
+  `an_onion_client_uses_vanguards`, and the live tests of
+  `crates/im-tor/tests/live.rs`.
 
 ## explicit limits and review points
 

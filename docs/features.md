@@ -677,6 +677,24 @@ change. the state is of 2026-11-21. the file of each module is in the
   warnings and current-code confirmation remain. tests: `direct_info_` in
   Root and its direct subject, plus `testDirect` native fixture cases.
 
+- native group Info:
+  [group subject](../crates/im-gui/src/views/root/participant/group.rs) and
+  [UIKit pages](../apps/ios/native/GroupInfo.m) reuse the native session
+  for group headers and Info actions. name forms, member profile children,
+  invitations and bounded link options, selectable invitation code/QR,
+  requests, admin rights, and confirmed leave preserve existing app
+  operations. no group appearance item is offered. lists use 25-row pages;
+  member IDs and numbered-row snapshot generations prevent retargeting.
+  cached member ordering avoids a sort on each host poll. all writes
+  recheck readiness, permissions, and pending operations. tests:
+  `group_info_` in Root and its group subject, existing GUI group tests,
+  and `testGroup` cases in the native participant fixture. opt-in app-state
+  output binding drops a dismissed or misrouted late invitation code;
+  unbound terminal/desktop code behavior remains. tests:
+  `bound_invitation_output_` in
+  [app state tests](../crates/im-app/tests/state.rs). cancelled native Back
+  swipes keep the invitation code until the transition completes.
+
 - phone message controls: dialogs hide the chat composer until they close,
   preserving its draft; the composer keeps its own send-code confirmation.
   normal entry shows Send only for nonblank text. tests:

@@ -156,6 +156,14 @@ struct WaitingSend {
     timestamp: u64,
 }
 
+struct InvitationOutput {
+    token: u64,
+    view: ViewId,
+    chat: ChatId,
+    visible: bool,
+    pending: bool,
+}
+
 pub struct AppState {
     pub phase: Phase,
     pub snapshot: Snapshot,
@@ -199,6 +207,7 @@ pub struct AppState {
     /// delete on this device only waits for an answer.
     pub delete_here: Option<ChatId>,
     action_pending: bool,
+    invitation_output: Option<InvitationOutput>,
     /// The texts that wait for the worker to send them. Each shows at
     /// once at the end of its chat, also after a new snapshot, until its
     /// `Sent` or `SendFailed` comes.
@@ -288,6 +297,7 @@ impl AppState {
             left_chat_views: BTreeSet::new(),
             delete_here: None,
             action_pending: false,
+            invitation_output: None,
             waiting_sends: Vec::new(),
             waiting_next: 0,
             send_previews: BTreeMap::new(),
@@ -337,6 +347,51 @@ impl AppState {
 
     pub fn view_mut_of(&mut self, id: ViewId) -> Option<&mut ViewState> {
         self.views.get_mut(&id)
+    }
+
+    /// Binds an asynchronous code to a caller-owned output screen.
+    pub fn bind_invitation_output(
+        &mut self,
+        token: u64,
+        view: ViewId,
+        chat: ChatId,
+    ) -> bool {
+        if token == 0
+            || !matches!(self.phase, Phase::Open)
+            || self
+                .view_of(view)
+                .is_none_or(|v| v.active.as_ref() != Some(&chat))
+        {
+            return false;
+        }
+        self.invitation_output = Some(InvitationOutput {
+            token,
+            view,
+            chat,
+            visible: true,
+            pending: true,
+        });
+        true
+    }
+
+    /// Hides this code and its late result, without revoking an invite.
+    pub fn dismiss_invitation_output(&mut self, token: u64) {
+        let Some(mut output) = self.invitation_output.take() else {
+            return;
+        };
+        if output.token != token {
+            self.invitation_output = Some(output);
+            return;
+        }
+        output.visible = false;
+        if let Some(view) = self.views.get_mut(&output.view) {
+            if matches!(view.panel, Panel::Invitation(_)) {
+                view.panel = Panel::None;
+            }
+        }
+        if output.pending {
+            self.invitation_output = Some(output);
+        }
     }
 
     pub fn add_view(&mut self, auto_select: bool) -> ViewId {
@@ -1285,7 +1340,22 @@ impl AppState {
             }
             Event::Invitation(text, snapshot) => {
                 self.adopt(snapshot);
-                self.cur_mut().panel = Panel::Invitation(text);
+                if let Some(mut output) = self.invitation_output.take() {
+                    output.pending = false;
+                    if output.visible && matches!(self.phase, Phase::Open)
+                    {
+                        if let Some(view) =
+                            self.views.get_mut(&output.view).filter(|v| {
+                                v.active.as_ref() == Some(&output.chat)
+                            })
+                        {
+                            view.panel = Panel::Invitation(text);
+                            self.invitation_output = Some(output);
+                        }
+                    }
+                } else {
+                    self.cur_mut().panel = Panel::Invitation(text);
+                }
                 self.action_pending = false;
                 if let Some(server) = self.contact_on.take() {
                     self.say(format!("Code made on {server}"));
@@ -1509,6 +1579,13 @@ impl AppState {
                 }
             }
             Event::Failed(startup, message) => {
+                if self
+                    .invitation_output
+                    .as_ref()
+                    .is_some_and(|output| output.pending)
+                {
+                    self.invitation_output = None;
+                }
                 if let Some(debug) = self.debug.as_mut() {
                     if debug.errors.len() == MAX_DEBUG_ERRORS {
                         debug.errors.pop_front();

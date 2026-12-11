@@ -566,6 +566,79 @@ fn invitation_panel_keeps_the_code_until_closed() {
 }
 
 #[test]
+fn bound_invitation_output_discards_a_dismissed_late_result() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::SelectChat("a".into()));
+    assert!(state.bind_invitation_output(7, ViewId::MAIN, "a".into()));
+    state.dismiss_invitation_output(7);
+    state.apply(Event::Invitation(
+        secret("tnom:late"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    assert!(matches!(state.view().panel, Panel::None));
+}
+
+#[test]
+fn bound_invitation_output_closes_only_its_own_code() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::SelectChat("a".into()));
+    assert!(state.bind_invitation_output(7, ViewId::MAIN, "a".into()));
+    state.apply(Event::Invitation(
+        secret("tnom:code"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    state.dismiss_invitation_output(9);
+    assert!(matches!(state.view().panel, Panel::Invitation(_)));
+    state.dismiss_invitation_output(7);
+    assert!(matches!(state.view().panel, Panel::None));
+    state.apply(Event::Invitation(
+        secret("tnom:legacy"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    assert!(matches!(&state.view().panel, Panel::Invitation(code)
+        if code.as_str() == "tnom:legacy"));
+}
+
+#[test]
+fn bound_invitation_output_does_not_follow_a_chat_switch() {
+    let chats = vec![chat("a", "ann"), chat("b", "bob")];
+    let mut state = open(chats.clone());
+    state.dispatch(Action::SelectChat("a".into()));
+    assert!(state.bind_invitation_output(7, ViewId::MAIN, "a".into()));
+    state.dispatch(Action::SelectChat("b".into()));
+    state.apply(Event::Invitation(secret("tnom:late"), snapshot(chats)));
+    assert!(matches!(state.view().panel, Panel::None));
+    assert_eq!(state.view().active.as_deref(), Some("b"));
+}
+
+#[test]
+fn bound_invitation_output_failure_does_not_hide_a_later_code() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::SelectChat("a".into()));
+    assert!(state.bind_invitation_output(7, ViewId::MAIN, "a".into()));
+    state.dismiss_invitation_output(7);
+    state.apply(Event::Failed(false, "Could not make invitation"));
+    state.apply(Event::Invitation(
+        secret("tnom:legacy"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    assert!(matches!(state.view().panel, Panel::Invitation(_)));
+}
+
+#[test]
+fn bound_invitation_output_never_opens_under_a_lock() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::SelectChat("a".into()));
+    assert!(state.bind_invitation_output(7, ViewId::MAIN, "a".into()));
+    state.phase = Phase::Locked { first: false };
+    state.apply(Event::Invitation(
+        secret("tnom:late"),
+        snapshot(vec![chat("a", "ann")]),
+    ));
+    assert!(matches!(state.view().panel, Panel::None));
+}
+
+#[test]
 fn unavailable_debug_gives_a_notice_and_keeps_state() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::Debug);

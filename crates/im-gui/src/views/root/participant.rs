@@ -1,6 +1,7 @@
 //! The in-memory session of the native iOS participant screen.
 
 mod direct;
+mod group;
 
 use super::{Root, Seen};
 use crate::model::members::{
@@ -22,6 +23,7 @@ pub(super) struct NativeParticipant {
     token: u64,
     chat: ChatId,
     member: Option<MemberId>,
+    group: Option<group::GroupInfo>,
     view: ViewId,
     keyboard: bool,
     verification: Option<String>,
@@ -40,6 +42,7 @@ impl NativeParticipant {
             token: crate::mobile::native_menu_token(),
             chat: chat.id.clone(),
             member: Some(member),
+            group: None,
             view,
             keyboard,
             verification: None,
@@ -51,7 +54,7 @@ impl NativeParticipant {
             return None;
         }
         let chat = state.active_chat_of(self.view)?;
-        let kind = if self.member.is_some() {
+        let kind = if self.member.is_some() || self.group.is_some() {
             GroupKind::Group
         } else {
             GroupKind::Direct
@@ -100,10 +103,21 @@ impl NativeParticipant {
         })
     }
 
+    pub(super) fn dismiss_output(&self, state: &mut AppState) {
+        state.dismiss_invitation_output(self.token);
+    }
+
     fn snapshot(&self, state: &AppState) -> Option<Value> {
+        if self.group.is_some() {
+            return self.group_snapshot(state);
+        }
         if self.member.is_none() {
             return self.direct_snapshot(state);
         }
+        self.member_snapshot(state)
+    }
+
+    fn member_snapshot(&self, state: &AppState) -> Option<Value> {
         let found = self.found(state)?;
         let chat = state.active_chat_of(self.view)?;
         let row = row(found);
@@ -134,6 +148,9 @@ impl NativeParticipant {
         text: &str,
         state: &AppState,
     ) -> Option<Action> {
+        if self.group.is_some() && code >= 50 {
+            return self.group_command(code, text, state);
+        }
         if code == 13 {
             self.verification = None;
             return matches!(&state.view_in(self.view).panel,
@@ -145,6 +162,9 @@ impl NativeParticipant {
             return self.verifying(state).then_some(Action::ConfirmVerify);
         }
         if self.member.is_none() {
+            if self.group.is_some() {
+                return None;
+            }
             return self.direct_command(code, text, state);
         }
         let found = self.found(state)?;
@@ -202,10 +222,10 @@ impl Root {
         let Some(shell) = self.chats.clone() else { return 0 };
         let (direct, member, view, keyboard) = {
             let shell = shell.read(cx);
-            let direct = shell.native_direct_info.as_ref().is_some_and(
-                |(token, id)| {
+            let direct =
+                shell.native_info.as_ref().is_some_and(|(token, id)| {
                     *token == source
-                        && shell.native_direct_info_allowed(window, cx)
+                        && shell.native_info_allowed(window, cx)
                         && self
                             .bridge
                             .read(cx)
@@ -213,8 +233,7 @@ impl Root {
                             .state
                             .active_chat_of(shell.view)
                             .is_some_and(|chat| &chat.id == id)
-                },
-            );
+                });
             let member = shell
                 .feed
                 .read(cx)
@@ -231,7 +250,12 @@ impl Root {
         };
         let state = &self.bridge.read(cx).session.state;
         let target = if direct {
-            NativeParticipant::new_direct(state, view, keyboard)
+            match state.active_chat_of(view).map(|c| c.kind) {
+                Some(GroupKind::Group) => {
+                    NativeParticipant::new_group(state, view, keyboard)
+                }
+                _ => NativeParticipant::new_direct(state, view, keyboard),
+            }
         } else {
             if self.phone_member_menu(source, window, cx).is_none() {
                 return 0;
@@ -243,7 +267,7 @@ impl Root {
         let Some(target) = target else { return 0 };
         let token = target.token;
         if direct {
-            shell.update(cx, |shell, _| shell.native_direct_info = None);
+            shell.update(cx, |shell, _| shell.native_info = None);
         } else {
             self.phone_member_action(source, Some(0), window, cx);
         }
@@ -299,7 +323,33 @@ impl Root {
             return false;
         };
         let view = target.view;
+        let output_chat = (target.group.is_some()
+            && matches!(code, 52 | 53))
+        .then(|| target.chat.clone());
+        if target.group.is_some() && code == 66 {
+            self.bridge.update(cx, |bridge, _| {
+                bridge.session.state.dismiss_invitation_output(token);
+            });
+        }
+        if output_chat.is_some() {
+            crate::views::perform_in(
+                &self.bridge,
+                view,
+                Action::ClosePanel,
+                cx,
+            );
+        }
         crate::views::perform_in(&self.bridge, view, action, cx);
+        if let Some(chat) = output_chat {
+            self.bridge.update(cx, |bridge, _| {
+                if bridge.session.state.action_pending() {
+                    bridge
+                        .session
+                        .state
+                        .bind_invitation_output(token, view, chat);
+                }
+            });
+        }
         if code == 12 {
             crate::views::perform_in(
                 &self.bridge,
@@ -322,11 +372,21 @@ impl Root {
             return;
         }
         let mut target = self.participant.take().unwrap();
+        self.bridge.update(cx, |bridge, _| {
+            target.dismiss_output(&mut bridge.session.state);
+        });
         let state = &self.bridge.read(cx).session.state;
         let same_chat = state
             .active_chat_of(target.view)
             .is_some_and(|chat| chat.id == target.chat);
-        let cancel = target.command(13, "", state);
+        let cancel = target.command(13, "", state).or_else(|| {
+            (target.group.is_some()
+                && matches!(
+                    state.view_in(target.view).panel,
+                    Panel::Invitation(_)
+                ))
+            .then_some(Action::ClosePanel)
+        });
         if let Some(action) = cancel {
             crate::views::perform_in(
                 &self.bridge,

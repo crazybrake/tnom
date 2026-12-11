@@ -70,22 +70,6 @@ requested behavior: allow the sender to recall an already sent server
 invitation. the effect on an invitation that has already been accepted
 still needs to be defined.
 
-## iOS chat Settings must open full screen with a swipe transition
-
-owner report on 2026-12-08: chat Settings must open full screen, with the
-same swipe-style transition as opening a chat from the chat list.
-
-cause: not investigated.
-
-requested fix: use full-screen navigation for chat Settings and match the
-chat-entry transition. this makes the existing
-[panel transition request](docs/backlog.md#ios-transitions-for-full-screen-panels)
-more specific.
-
-personal-chat Info now uses full-screen UIKit push and swipe-back
-navigation. group Info and other chat Settings routes still need their own
-checks and migration; this broader defect remains open.
-
 ## iOS startup failure leaves no clear recovery action
 
 owner report on 2026-12-05: after an in-place update, opening the app

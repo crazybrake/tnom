@@ -460,7 +460,11 @@ impl Root {
         }
         if phase != self.phase {
             if phase != Seen::Open {
-                self.participant = None;
+                if let Some(target) = self.participant.take() {
+                    self.bridge.update(cx, |bridge, _| {
+                        target.dismiss_output(&mut bridge.session.state);
+                    });
+                }
                 if let Some(shell) = &self.chats {
                     let feed = shell.read(cx).feed.clone();
                     feed.update(cx, |feed, cx| {
@@ -711,7 +715,18 @@ mod tests {
     fn direct_info_header_opens_native_without_gpui_info(
         cx: &mut TestAppContext,
     ) {
-        use crate::model::fixtures::{chat, state};
+        native_info_header(cx, false);
+    }
+
+    #[gpui::test]
+    fn group_info_header_opens_native_without_gpui_info(
+        cx: &mut TestAppContext,
+    ) {
+        native_info_header(cx, true);
+    }
+
+    fn native_info_header(cx: &mut TestAppContext, group: bool) {
+        use crate::model::fixtures::{chat, group as team, state};
         use im_app::action::Action;
         use std::{cell::Cell, rc::Rc};
         cx.update(gpui_component::init);
@@ -727,8 +742,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bridge = cx.new(|_| {
             let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
-            b.session.state =
-                state(vec![chat("d", "Ann"), chat("other", "Bob")]);
+            let selected = if group {
+                team("d", "Team", im_core::group::Rights::ALL)
+            } else {
+                chat("d", "Ann")
+            };
+            b.session.state = state(vec![selected, chat("other", "Bob")]);
             b.session.state.dispatch(Action::SelectChat("d".into()));
             b
         });
@@ -753,7 +772,11 @@ mod tests {
                 &r.phone_participant_snapshot(token, cx).unwrap(),
             )
             .unwrap();
-            assert_eq!(data["direct"], true);
+            if group {
+                assert!(data["group_info"].is_object());
+            } else {
+                assert_eq!(data["direct"], true);
+            }
             assert!(
                 !r.chats.as_ref().unwrap().read(cx).info.read(cx).open
             );

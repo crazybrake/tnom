@@ -26,6 +26,7 @@ impl NativeParticipant {
             token: crate::mobile::native_menu_token(),
             chat: chat.id.clone(),
             member: None,
+            group: None,
             view,
             keyboard,
             verification: None,

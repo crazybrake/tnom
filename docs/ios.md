@@ -207,6 +207,30 @@ these local controls are absent from group participant pages. deletion uses
 a native confirmation with the existing leave/history semantics. source
 tokens bind the selected direct chat and are consumed at entry.
 
+group headers and Info actions also use UIKit. Group name keeps the phone
+owner gate; My name changes the name seen by all members; the existing
+local name control remains for other roles. Members opens a native list and
+pushes the existing participant profile. Back returns to that list, then to
+group Info. member departure returns to the nearest group page.
+
+group invitation pages use the existing one-time and reusable-link actions.
+links default to 50 uses and 7 days, with limits of 1 to 1000 uses and 1 to
+30 days. every link join needs owner or admin approval. native code pages
+provide standard selection, Copy, and a QR image when encodable. revoke and
+leave use native confirmation. owner leave retains the transfer-first
+reason. requests keep their note and comparison code. admin switches keep
+the current generation guard while the next snapshot is pending. group Info
+has no appearance controls.
+
+member, invitation, and request lists use pages of 25 rows. member sorting
+is cached for the snapshot generation. numbered actions bind the painted
+generation and row, rejecting a stale selection; member actions bind the
+member ID. all commands recheck current state and permissions. no new poll,
+worker, storage, or network path is added. lock and source restoration use
+the same native session as direct Info. closing a code page hides its
+completed or late result; it does not revoke an invitation already made. an
+interactive swipe that is cancelled keeps the code and Copy available.
+
 the isolated native fixture has no account or network service. run it on an
 already booted simulator with
 `bash apps/ios/test-participant.sh SIMULATOR-UUID`. it checks native alias

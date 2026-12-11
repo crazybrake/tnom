@@ -1,4 +1,5 @@
 #import "Participant.h"
+#import "GroupInfo.h"
 
 typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     ImProfilePage, ImAliasPage, ImVerifyPage, ImRolePage, ImAppearancePage
@@ -9,6 +10,7 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
 @property(nonatomic, strong) NSDictionary *data;
 @property(nonatomic) uint64_t token;
 @property(nonatomic) BOOL verifying;
+@property(nonatomic) BOOL groupInvitation;
 @property(nonatomic) UIUserInterfaceStyle previousStyle;
 - (BOOL)run:(uint32_t)code text:(NSString *)text;
 - (void)show:(ImParticipantPageKind)kind;
@@ -85,7 +87,26 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         [self.data[@"dark"] boolValue]
             ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     [self.navigation.view endEditing:YES];
-    [self show:ImProfilePage];
+    if ([self.data[@"group_info"] isKindOfClass:NSDictionary.class]) {
+        ImGroupInfoPage *page = [[ImGroupInfoPage alloc]
+            initWithStyle:UITableViewStyleInsetGrouped];
+        page.kind = @"sections";
+        page.title = @"Info";
+        __weak ImParticipant *weakSelf = self;
+        page.readData = ^NSDictionary *{
+            return weakSelf.data[@"group_info"];
+        };
+        page.run = ^BOOL(uint32_t code, NSString *text) {
+            return [weakSelf run:code text:text];
+        };
+        page.openMember = ^(NSString *payload) {
+            if ([weakSelf run:64 text:payload]) {
+                [weakSelf show:ImProfilePage];
+            }
+        };
+        [self.navigation pushViewController:page animated:
+            !UIAccessibilityIsReduceMotionEnabled()];
+    } else [self show:ImProfilePage];
 }
 - (void)show:(ImParticipantPageKind)kind {
     ImParticipantPage *page = [[ImParticipantPage alloc]
@@ -101,13 +122,31 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     if (!next) { [self close]; return; }
     if ([next isEqual:self.data]) return;
     self.data = next;
+    if ([next[@"member_missing"] boolValue]) {
+        for (UIViewController *page in
+            self.navigation.viewControllers.reverseObjectEnumerator) {
+            if ([page isKindOfClass:ImGroupInfoPage.class]) {
+                im_ios_participant_action(self.token, 65, NULL, 0);
+                self.verifying = NO;
+                self.data = [self read];
+                [self.navigation popToViewController:page animated:NO];
+                break;
+            }
+        }
+    }
     for (UIViewController *page in self.navigation.viewControllers) {
         if ([page isKindOfClass:ImParticipantPage.class]) {
             [(ImParticipantPage *)page refresh];
+        } else if ([page isKindOfClass:ImGroupInfoPage.class]) {
+            [(ImGroupInfoPage *)page refresh];
         }
     }
 }
 - (BOOL)run:(uint32_t)code text:(NSString *)text {
+    // A code page may disappear while lock already closes the flow.
+    if (code == 66) {
+        return im_ios_participant_action(self.token, code, NULL, 0);
+    }
     NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
     BOOL accepted = im_ios_participant_action(self.token, code,
         utf8.bytes, utf8.length);
@@ -123,6 +162,9 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         [self.navigation.topViewController presentViewController:alert
             animated:YES completion:nil];
     }
+    if (accepted && (code == 52 || code == 53)) {
+        self.groupInvitation = YES;
+    }
     [self poll];
     return accepted;
 }
@@ -130,6 +172,7 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     uint64_t token = self.token;
     self.token = 0;
     self.verifying = NO;
+    self.groupInvitation = NO;
     self.data = nil;
     self.navigation.overrideUserInterfaceStyle = self.previousStyle;
     if (token) im_ios_participant_close(token);
@@ -146,25 +189,43 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     willShowViewController:(UIViewController *)page
     animated:(BOOL)animated {
     [navigation setNavigationBarHidden:
-        ![page isKindOfClass:ImParticipantPage.class] animated:animated];
+        ![page isKindOfClass:ImParticipantPage.class]
+            && ![page isKindOfClass:ImGroupInfoPage.class]
+        animated:animated];
 }
 - (void)navigationController:(UINavigationController *)navigation
     didShowViewController:(UIViewController *)page
     animated:(BOOL)animated {
-    if (![page isKindOfClass:ImParticipantPage.class]) {
+    if (![page isKindOfClass:ImParticipantPage.class]
+        && ![page isKindOfClass:ImGroupInfoPage.class]) {
         if (self.isShowing) [self finish];
         return;
     }
     BOOL hasVerification = NO;
+    BOOL hasInvitation = NO;
     for (UIViewController *item in navigation.viewControllers) {
         if ([item isKindOfClass:ImParticipantPage.class]
             && ((ImParticipantPage *)item).kind == ImVerifyPage) {
             hasVerification = YES;
         }
+        if ([item isKindOfClass:ImGroupInfoPage.class]
+            && [((ImGroupInfoPage *)item).kind isEqualToString:@"code"]) {
+            hasInvitation = YES;
+        }
+    }
+    if (self.groupInvitation && !hasInvitation) {
+        self.groupInvitation = NO;
+        im_ios_participant_action(self.token, 66, NULL, 0);
+        [self poll];
     }
     if (self.verifying && !hasVerification) {
         im_ios_participant_action(self.token, 13, NULL, 0);
         self.verifying = NO;
+        [self poll];
+    }
+    if ([page isKindOfClass:ImGroupInfoPage.class]
+        && [self.data[@"member_selected"] boolValue]) {
+        im_ios_participant_action(self.token, 65, NULL, 0);
         [self poll];
     }
 }

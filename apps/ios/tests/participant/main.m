@@ -19,6 +19,30 @@ size_t im_ios_participant_snapshot(uint64_t token, uint8_t *output,
 bool im_ios_participant_action(uint64_t token, uint32_t code,
                                const uint8_t *text, size_t length) {
     if (!valid || token != 77) return false;
+    NSMutableDictionary *group = fixture[@"group_info"];
+    NSString *value = [[NSString alloc] initWithBytes:text
+        length:length encoding:NSUTF8StringEncoding] ?: @"";
+    if (group) {
+        if (code == 64) fixture[@"member_selected"] = @YES;
+        if (code == 65) fixture[@"member_selected"] = @NO;
+        if (code == 50) group[@"title"] = value;
+        if (code == 51) group[@"own_name"] = value;
+        if (code == 52 || code == 53) {
+            group[@"invitation"] = @"tnom:fixture-invitation";
+        }
+        if (code == 66) group[@"invitation"] = NSNull.null;
+        for (NSDictionary *section in group[@"sections"]) {
+            for (NSMutableDictionary *row in section[@"rows"]) {
+                if ([row[@"code"] intValue] == code && code <= 54) {
+                    row[@"detail"] = value;
+                }
+            }
+        }
+        if (code == 80) {
+            NSMutableDictionary *right = group[@"rights"][0][@"rows"][0];
+            right[@"on"] = @([value hasSuffix:@":1"]);
+        }
+    }
     if (code == 2) {
         NSString *alias = [[NSString alloc] initWithBytes:text
             length:length encoding:NSUTF8StringEncoding];
@@ -112,6 +136,54 @@ void im_ios_participant_close(uint64_t token) { valid = NO; }
                     @"color": @0x1d4ed8, @"selected": @NO} mutableCopy]]];
         }
         fixture[@"appearance"] = sections;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--group"]) {
+        BOOL canLeave = [NSProcessInfo.processInfo.arguments
+            containsObject:@"--can-leave"];
+        NSMutableArray *rows = [NSMutableArray new];
+        for (NSArray *definition in @[
+            @[@50, @"Group name", @"Team"],
+            @[@51, @"My name in this group", @"Tony"],
+            @[@56, @"Members", @"2"],
+            @[@52, @"Invite one person", @"One-time code"],
+            @[@53, @"Create group link", @"Each join needs approval"],
+            @[@57, @"Active invitations", @"1"],
+            @[@58, @"Join requests", @"1"],
+            @[@59, @"Admin rights", @"Permissions of the admin role"],
+            @[@55, @"Leave group", @""]]) {
+            [rows addObject:[@{@"code": definition[0],
+                @"title": definition[1], @"detail": definition[2],
+                @"payload": @"", @"reason": NSNull.null} mutableCopy]];
+        }
+        if (!canLeave) rows.lastObject[@"reason"] =
+            @"Give the owner role to another member first";
+        NSMutableDictionary *right = [@{@"code": @80,
+            @"title": @"Send messages", @"on": @NO,
+            @"payload": @"1:1", @"reason": NSNull.null} mutableCopy];
+        fixture[@"group_info"] = [@{
+            @"title": @"Team", @"own_name": @"Tony",
+            @"local_name": @"Team", @"link_uses": @50, @"link_days": @7,
+            @"busy": @NO, @"notice": NSNull.null,
+            @"invitation": NSNull.null,
+            @"leave_message":
+                @"You stop getting the messages of this group.",
+            @"sections": @[
+                @{@"title": @"", @"rows": @[@{
+                    @"code": @0, @"title": @"Team",
+                    @"detail": @"2 members", @"header": @YES}]},
+                @{@"title": @"", @"rows": rows}],
+            @"members": @[@{@"rows": @[
+                @{@"code": @64, @"title": @"Amy", @"detail": @"Member",
+                    @"payload": @"amy"}]}],
+            @"rights": @[@{@"rows": @[right]}],
+            @"invites": @[@{@"rows": @[
+                @{@"code": @70, @"title": @"One-time code",
+                    @"detail": @"1 use left", @"payload": @"1:0"}]}],
+            @"requests": @[@{@"rows": @[
+                @{@"code": @71, @"title": @"Guest",
+                    @"detail": @"A note and comparison code",
+                    @"payload": @"1:0"}]}],
+        } mutableCopy];
     }
     return YES;
 }

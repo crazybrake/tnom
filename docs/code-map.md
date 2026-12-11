@@ -203,7 +203,7 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`lib.rs`](../crates/im-app/src/lib.rs): the application layer, with no
   terminal types.
 - [`state.rs`](../crates/im-app/src/state.rs): `State`, phases, panels,
-  notices.
+  notices, and caller-bound asynchronous invitation output.
 - [`action.rs`](../crates/im-app/src/action.rs): `Action`, each user
   operation.
 - [`commands.rs`](../crates/im-app/src/commands.rs): slash commands, their
@@ -376,6 +376,12 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [direct Info subject](../crates/im-gui/src/views/root/participant/direct.rs):
   native direct-chat metadata, waiting/ready verification, existing rename,
   access, local appearance, and delete commands.
+- [group Info subject](../crates/im-gui/src/views/root/participant/group.rs):
+  group metadata, paged row binding, member child selection, and existing
+  permission-checked commands.
+- [native group pages](../apps/ios/native/GroupInfo.m) and
+  [header](../apps/ios/native/GroupInfo.h): group lists, native names/link
+  fields, invitations/QR, requests, rights switches, and confirmations.
 - [UIKit participant flow](../apps/ios/native/Participant.m) and
   [header](../apps/ios/native/Participant.h): grouped profile, alias, role,
   verification, native confirmations, push, and swipe-back navigation.

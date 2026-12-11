@@ -45,6 +45,7 @@ targets:
           - "-framework Foundation"
           - "-framework CoreFoundation"
           - "-framework CoreGraphics"
+          - "-framework CoreImage"
           - "-framework CoreText"
           - "-framework Metal"
           - "-framework QuartzCore"

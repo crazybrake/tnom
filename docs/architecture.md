@@ -240,6 +240,16 @@ verification also binds ready setup and the current identity code. the
 native palette uses the shared local appearance state. the covered feed
 stays ineligible for reading until return. no additional poll is added.
 
+group Info uses the same source and native session, retaining the group
+subject while a participant child is selected. its lists export 25 rows per
+page; sorted member rows are cached for each snapshot generation. numbered
+invitation/request actions carry their painted generation and index, and
+reject a changed generation. rights changes wait for the next generation.
+native fields and code/QR pages use existing app actions; UIKit only draws,
+edits, confirms, and copies. return from a member clears its selection
+while retaining group Info. closing on lock does not run an interactive
+error path for invitation cleanup.
+
 on iOS, the message composer is a visible UIKit text view over a GPUI
 layout anchor. UIKit owns editing positions and marked text. the native
 adapter sends full UTF-8 edits with a document token, replacement revision,

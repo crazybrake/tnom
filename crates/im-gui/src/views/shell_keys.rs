@@ -475,7 +475,7 @@ impl Shell {
             && self.phone_chat_close.is_none()
     }
 
-    pub(super) fn native_direct_info_allowed(
+    pub(super) fn native_info_allowed(
         &self,
         window: &Window,
         cx: &App,

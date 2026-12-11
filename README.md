@@ -152,6 +152,12 @@ swipe navigation. chat name, identity verification, server access, local
 colors, and chat deletion use native pages and confirmations. group
 participant profiles have no appearance controls.
 
+group headers open UIKit Info too. native pages keep the group name, your
+name, members, invitations, join requests, admin rights, and Leave group.
+member rows push their participant profile and return to the group.
+invitation codes support selection, Copy, and QR display. group Info has no
+appearance controls.
+
 in normal phone message entry, Send appears only when the draft contains
 nonblank text. phone dialogs hide the chat composer until they close.
 

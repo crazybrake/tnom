@@ -3,6 +3,29 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## the Info of a direct chat does not name the person
+
+owner report on 2026-12-11: the Info panel of a direct chat in `tnom-gui`
+has the title "Info" with a back arrow and no name of the person. a person
+reads the arrow as a way back to some other "Info" and cannot see whose
+Info it is.
+
+cause: the header of the panel shows a fixed title.
+
+proposed fix: the header names the person (the shown chat name), for
+example "< tony", and the back arrow reads as a return to the chat.
+
+## Start does not work by Enter at the start of tnom-gui
+
+owner report on 2026-12-11: at the start of `tnom-gui`, Enter does not
+press Start; only a click does.
+
+cause: not investigated (the focus of the first screen, or no default
+button).
+
+proposed fix: Enter on the first screen presses Start, as on the other
+screens of the start.
+
 ## tnomd takes an empty directory for a profile
 
 owner report on 2026-12-11 (onion server on Linux): `tnomd -p DIR --setup`

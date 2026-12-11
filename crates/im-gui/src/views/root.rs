@@ -811,6 +811,32 @@ mod tests {
             .unwrap();
     }
 
+    #[gpui::test]
+    fn the_password_screen_offers_touch_id_on_the_mac(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        cx.update(gpui_component::init);
+        let bridge = Bridge::new(path, false).unwrap();
+        let bridge = cx.new(|_| bridge);
+        let platform = Arc::new(FakePlatform::new());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge, platform, window, cx)
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, _| {
+            assert_eq!(root.flow.screen, Screen::Password)
+        });
+        let at = cx.debug_bounds("enable-biometrics").expect("switch");
+        cx.simulate_click(at.center(), Default::default());
+        cx.run_until_parked();
+        root.update(cx, |root, _| {
+            assert!(root.flow.biometrics_requested())
+        });
+    }
+
     fn field_focused(
         window: gpui::WindowHandle<Root>,
         cx: &mut TestAppContext,

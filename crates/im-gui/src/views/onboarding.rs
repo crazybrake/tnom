@@ -246,19 +246,31 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 let bytes = root.fields.main.read(cx).text().len();
                 column = column.child(bar(strength(bytes), muted, cx));
             }
-            if flow.screen == Screen::Password
-                && crate::mobile::is_phone(cx)
-                && !flow.settings().touch_id
+            // a profile that said no, or never saw the offer, can still
+            // turn biometrics on: here, at the next password
+            if flow.screen == Screen::Password && !flow.settings().touch_id
             {
+                let label = if crate::mobile::is_phone(cx) {
+                    "Use Face ID or Touch ID next time"
+                } else {
+                    "Use Touch ID next time"
+                };
                 column = column.child(
-                    Switch::new("enable-biometrics")
-                        .with_size(Size::Large)
-                        .label("Use Face ID or Touch ID next time")
-                        .checked(flow.biometrics_requested())
-                        .on_click(cx.listener(|root, checked, _, cx| {
-                            root.flow.request_biometrics(*checked);
-                            cx.notify();
-                        })),
+                    div()
+                        .debug_selector(|| "enable-biometrics".into())
+                        .child(
+                            Switch::new("enable-biometrics")
+                                .with_size(Size::Large)
+                                .label(label)
+                                .checked(flow.biometrics_requested())
+                                .on_click(cx.listener(
+                                    |root, checked, _, cx| {
+                                        root.flow
+                                            .request_biometrics(*checked);
+                                        cx.notify();
+                                    },
+                                )),
+                        ),
                 );
             }
             column = column.child(submit_button(cx));

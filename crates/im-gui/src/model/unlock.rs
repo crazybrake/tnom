@@ -257,7 +257,12 @@ impl UnlockFlow {
                     return Step::None;
                 }
                 self.source = Source::Typed;
-                if self.repair_saved_password || self.touch_offer {
+                // a profile with no server yet finishes like a new one,
+                // with the offer of Touch ID, which needs the password
+                if self.repair_saved_password
+                    || self.touch_offer
+                    || !self.settings.touch_id
+                {
                     self.pending = Some(input.clone());
                 }
                 self.show(Screen::Working, None);
@@ -426,11 +431,12 @@ impl UnlockFlow {
     /// The profile is open.
     pub fn opened(&mut self) -> Step {
         self.setup = None;
-        self.incomplete = false;
+        let finished_setup = std::mem::take(&mut self.incomplete);
         let source = std::mem::replace(&mut self.source, Source::None);
         let password = self.pending.take();
         let linked = std::mem::take(&mut self.linked);
-        if self.first || self.touch_offer {
+        let offer = finished_setup && !self.settings.touch_id;
+        if self.first || self.touch_offer || offer {
             self.first = false;
             self.saved = password;
             self.touch_offer = true;
@@ -722,6 +728,28 @@ mod tests {
     }
 
     #[test]
+    fn a_voucher_of_an_onion_server_starts_the_voucher_path() {
+        use im_wire::{voucher::VoucherCode, Fixed};
+        let voucher = VoucherCode {
+            endpoint:
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaam2dqd\
+                       .onion:443"
+                    .into(),
+            pin: Fixed([1; 32]),
+            right: Fixed([2; 32]),
+        }
+        .encode();
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        // a terminal copy breaks a long code into lines
+        let (head, tail) = voucher.split_at(80);
+        let pasted = format!("  {head}\n{tail}\n");
+        assert!(matches!(flow.submit(text(&pasted)), Step::None));
+        assert_eq!(flow.error, None);
+        assert!(matches!(flow.setup, Some(Start::Voucher(_))));
+    }
+
+    #[test]
     fn a_bad_server_code_shows_its_reason_and_stays() {
         let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
         flow.begin();
@@ -889,6 +917,22 @@ mod tests {
             Step::Perform(Action::Setup(_))
         ));
         assert_eq!(flow.screen, Screen::Working);
+    }
+
+    #[test]
+    fn an_unfinished_profile_offers_touch_id_after_its_code() {
+        let (mut flow, _) =
+            UnlockFlow::new(false, &GuiSettings::default());
+        let _ = flow.submit(text(PW));
+        flow.needs_setup();
+        let _ = flow.submit(code());
+        assert!(matches!(flow.opened(), Step::None));
+        assert_eq!(flow.screen, Screen::TouchIdOffer);
+        assert!(matches!(flow.accept_touch_id(true), Step::SaveKeychain));
+        assert_eq!(
+            flow.take_password().as_deref().map(String::as_str),
+            Some(PW)
+        );
     }
 
     #[test]

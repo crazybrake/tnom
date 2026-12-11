@@ -659,7 +659,9 @@ the Metal Toolchain must be installed (see build requirements). use
 `Server code:` from `tnomd` in the Welcome form and choose a password. the
 app then offers Touch ID: with "Use Touch ID" the app keeps the password in
 the Keychain and asks for a finger at each start, and with "No" it asks for
-the password. the limit of this plan is in the threat model.
+the password. to turn Touch ID on later, switch on "Use Touch ID next time"
+on the password screen and enter the password. the limit of this plan is in
+the threat model.
 
 on macOS `cargo run` starts programs through
 [`scripts/sign-gui.sh`](scripts/sign-gui.sh) (see `.cargo/config.toml`).

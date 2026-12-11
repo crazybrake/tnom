@@ -133,12 +133,14 @@ the volume `tor-keys` holds the key of the onion service: the onion address
 is that key. keep it with the data of `tnomd`; a lost key is a new address,
 and each code of the old address stops working.
 
-`--public-endpoint` must be a v3 onion name (56 characters), else `tnomd`
-stops with exit 64 "The onion address must be a v3 address". with an onion
-public endpoint, `--objects-endpoint` (default none) must be an onion
-address too, else exit 64 "With an onion public endpoint, the objects
-endpoint must be an onion address": a direct objects endpoint gives away
-the host.
+`--public-endpoint` and `--objects-endpoint` must be `HOST:PORT`: with no
+port, `tnomd` stops with exit 64 "An endpoint must be HOST:PORT", because a
+client cannot reach it. `--public-endpoint` must be a v3 onion name (56
+characters), else `tnomd` stops with exit 64 "The onion address must be a
+v3 address". with an onion public endpoint, `--objects-endpoint` (default
+none) must be an onion address too, else exit 64 "With an onion public
+endpoint, the objects endpoint must be an onion address": a direct objects
+endpoint gives away the host.
 
 ## links and references
 

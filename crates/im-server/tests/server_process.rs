@@ -413,6 +413,29 @@ mod operator {
     }
 
     #[test]
+    fn a_public_endpoint_with_no_port_is_refused() {
+        let (root, profile, _) = prepared();
+        for endpoint in [ONION, "gw.test:", "gw.test:0", "gw.test:http"] {
+            for flag in ["--public-endpoint", "--objects-endpoint"] {
+                let mut command = imd(root.path());
+                command.arg("-p").arg(&profile).arg("--check");
+                command.args([flag, endpoint]);
+                let output = finish(command);
+                assert_eq!(
+                    output.status.code(),
+                    Some(64),
+                    "{flag} {endpoint}"
+                );
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert!(
+                    stderr.contains("must be HOST:PORT"),
+                    "{flag} {endpoint}: {stderr}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_short_onion_name_is_refused() {
         let (root, profile, _) = prepared();
         let mut command = imd(root.path());

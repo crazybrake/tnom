@@ -486,12 +486,29 @@ fn is_v3_onion(host: &str) -> bool {
     })
 }
 
-/// An onion server must not give away its host: each of its endpoints
-/// is a v3 onion address.
+/// An endpoint of a code is `HOST:PORT` with a port of 1 to 65535: a
+/// client cannot reach an endpoint with no port.
+fn has_port(endpoint: &str) -> bool {
+    let endpoint = endpoint.strip_prefix("tls://").unwrap_or(endpoint);
+    endpoint.rsplit_once(':').is_some_and(|(host, port)| {
+        !host.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port > 0)
+    })
+}
+
+/// Each endpoint has a port, and an onion server does not give away its
+/// host: each of its endpoints is a v3 onion address.
 fn check_onion(
     public: Option<&str>,
     objects: Option<&str>,
 ) -> Result<(), &'static str> {
+    for endpoint in [public, objects].into_iter().flatten() {
+        if !has_port(endpoint) {
+            return Err("An endpoint must be HOST:PORT, for example \
+                        NAME.onion:443");
+        }
+    }
     for endpoint in [public, objects].into_iter().flatten() {
         let host = endpoint_host(endpoint);
         if is_onion(host) && !is_v3_onion(host) {

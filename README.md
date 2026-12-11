@@ -988,7 +988,7 @@ removes the box characters and line breaks from such a selection.
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |
 | `-l`, `--listen HOST:PORT` | `tnomd` | select the listen address |
-| `--public-endpoint HOST:PORT` | `tnomd` | endpoint in the server code (default: the listen address); a `NAME.onion:PORT` must be a v3 onion address, and then `--objects-endpoint` must be an onion address too; example: `--public-endpoint NAME.onion:443` |
+| `--public-endpoint HOST:PORT` | `tnomd` | endpoint in the server code (default: the listen address); it must have a port of 1 to 65535, else exit 64 "An endpoint must be HOST:PORT"; a `NAME.onion:PORT` must be a v3 onion address, and then `--objects-endpoint` must be an onion address too; example: `--public-endpoint NAME.onion:443` |
 | `--setup` | `tnomd` | create the profile, or show the enrollment secret |
 | `--show-enrollment` | `tnomd` | show the enrollment secret and exit |
 | `--rotate-enrollment` | `tnomd` | make a new enrollment secret |

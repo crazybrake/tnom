@@ -2219,6 +2219,18 @@ at `views/composer.rs:172` and `views/root.rs:218`, and
 `notice_tests` stands before other items). the workspace check of AGENTS.md
 fails until they are fixed.
 
+## a burst of sync passes while Tor fails at once
+
+found in a live check on 2026-12-11 (a switch to Snowflake in `tnom`, log
+with `-vv`): when a dial through Tor fails at once ("Failed to obtain
+hidden service circuit", "attempted to use unbootstrapped client"), the
+watcher and the worker go round with no pause: `watch` fails in 2 ms, the
+watcher wakes the worker (`Wake::Lost`), the pass fails in 5 ms, and the
+next `watch` goes out. the log shows 13 passes in one second (15:36:54
+UTC), then it stopped. a pass after a failure must keep the pause of 1 s
+(`POLL_EVERY`) and the watcher its backoff (`FIRST_BACKOFF`) also when the
+failure is at once, see [architecture](architecture.md), the watchers.
+
 ## Settings of tnom-gui in the form of macOS
 
 owner request on 2026-12-11: the app menu item "Devices…" becomes

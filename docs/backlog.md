@@ -2210,6 +2210,15 @@ address stays one click away, for a check.
 - the terminal client gets the same, for example a command `/server name`;
   the iOS client later.
 
+## clippy fails on master in im-gui
+
+found on 2026-12-11 (`cargo clippy -p im-gui --all-targets -- -D warnings`
+on master after the merge of Tor, 63acc2d): `too_many_arguments` (10 of 7)
+at `views/composer.rs:172` and `views/root.rs:218`, and
+`items_after_test_module` at `views/composer.rs:528` (the module
+`notice_tests` stands before other items). the workspace check of AGENTS.md
+fails until they are fixed.
+
 ## Settings of tnom-gui in the form of macOS
 
 owner request on 2026-12-11: the app menu item "Devices…" becomes

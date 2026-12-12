@@ -115,22 +115,6 @@ reproducing this; do not assume that the count alone proves a read.
 proposed fix: keep the count until the messages meet the read conditions.
 check incoming messages with the chat closed and with another chat open.
 
-## deleting an unread group message does not reduce the unread count
-
-owner report on 2026-12-12, with macOS and iOS clients: deleting a group
-message that has not been read does not reduce the unread-message count.
-the affected counter's client is not confirmed yet.
-
-automated reproduction on 2026-12-12 at `665c379`: deleting the only unread
-group message leaves the recipient count at 1 instead of 0.
-
-cause: [the unread filter](crates/im-core/src/client/state.rs) checks
-incoming direction, event kind, and sequence, but does not exclude
-`deleted` messages. the deletion keeps the history entry.
-
-proposed fix: exclude a deleted message from the unread count on receipt of
-its deletion. check both clients while the group stays unopened.
-
 ## a direct chat left by the peer still looks available for sending
 
 owner report on 2026-12-12, with macOS and iOS clients: deleting the test

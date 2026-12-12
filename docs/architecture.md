@@ -224,6 +224,12 @@ behind the list cannot send read markers. explicit chat opening enables
 visibility before retrying MarkRead. other windows remain independent;
 desktop and terminal defaults remain active.
 
+each chat snapshot derives its unread count and first-unread position from
+incoming, undeleted texts after `read_seq`. receiving a deletion updates
+those values without marking any other text read. the clients use the same
+snapshot fields; no extra UI timer or network request is needed to reduce
+the count.
+
 the retained-screen gate allows one automatic device-authentication request
 per real background cycle. a latch is set before requesting the OS prompt.
 scene activation after refusal does not clear it. explicit Unlock rearms it

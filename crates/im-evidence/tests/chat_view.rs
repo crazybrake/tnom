@@ -73,6 +73,23 @@ fn incoming_messages_are_unread_until_marked() -> Result<()> {
 }
 
 #[test]
+fn deleting_unread_direct_text_updates_the_count() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, chat, bob_chat) = fixture.pair()?;
+    let message = alice.send(chat.clone(), "unread")?;
+    pump(&mut alice, &mut bob)?;
+    assert_eq!(bob.snapshot()?.chats[0].unread, 1);
+    alice.delete_message(chat, &message)?;
+    pump(&mut alice, &mut bob)?;
+    let snapshot = bob.snapshot()?;
+    assert_eq!(snapshot.chats[0].unread, 0);
+    assert_eq!(snapshot.chats[0].first_unread, None);
+    bob.mark_read(bob_chat)?;
+    assert_eq!(bob.snapshot()?.chats[0].unread, 0);
+    Ok(())
+}
+
+#[test]
 fn outgoing_messages_do_not_count_as_unread() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, chat, _) = fixture.pair()?;

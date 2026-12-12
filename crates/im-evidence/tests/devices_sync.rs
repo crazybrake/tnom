@@ -861,6 +861,32 @@ fn read_setup(
 }
 
 #[test]
+fn deleted_unread_text_updates_each_own_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, a_chat, p_chat, b_chat) =
+        read_setup(&fixture, 2)?;
+    let message = view(&bob, &b_chat)?
+        .messages
+        .into_iter()
+        .find(|message| message.text == "text 0")
+        .expect("first text")
+        .id;
+    bob.delete_message(b_chat.clone(), &message)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(view(&alice, &a_chat)?.unread, 1);
+    assert_eq!(view(&phone, &p_chat)?.unread, 1);
+    alice.mark_read(a_chat.clone())?;
+    alice.flush_reads()?;
+    phone.sync()?;
+    assert_eq!(view(&phone, &p_chat)?.unread, 0);
+    bob.send(b_chat, "after deletion")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(view(&alice, &a_chat)?.unread, 1);
+    assert_eq!(view(&phone, &p_chat)?.unread, 1);
+    Ok(())
+}
+
+#[test]
 fn a_read_reaches_the_other_device() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut phone, mut bob, a_chat, p_chat, _) =

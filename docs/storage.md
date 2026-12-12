@@ -94,6 +94,10 @@ the field has `read_count` (the number of read history entries; none means
 that all is read); the load computes `read_seq` from it, and the next save
 writes only `read_seq`.
 
+unread counts and first-unread positions ignore deleted history entries.
+deletion keeps the log sequence and does not advance `read_seq`, so the
+other texts remain unread until a normal read marker covers them.
+
 `key.bin` version 1 is exactly 96 bytes:
 
 - eight ASCII bytes `IMKEY001`.

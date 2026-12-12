@@ -256,6 +256,16 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## direct chats
 
+- unread counts and first-unread positions exclude deleted texts in direct
+  chats and groups. deletion does not advance the read marker. tests: state
+  units `deleted_texts_do_not_count_as_unread` and
+  `deleting_read_text_keeps_newer_text_unread`; evidence in
+  [chat views](../crates/im-evidence/tests/chat_view.rs),
+  [groups](../crates/im-evidence/tests/groups.rs), and
+  [own-device sync](../crates/im-evidence/tests/devices_sync.rs):
+  `deleting_unread_direct_text_updates_the_count`,
+  `deleting_unread_group_texts_updates_the_count`, and
+  `deleted_unread_text_updates_each_own_device`.
 - codes with an unknown magic: `codes::check_magic` (`codes.rs`) tells
   older, newer, or unknown; the join shows `JoinProblem::Newer` ("This code
   is from a newer version; update the app") or `JoinProblem::Unsupported`

@@ -29,6 +29,9 @@ after joining a group, a first message can wait briefly for its write
 access. it stays queued in the encrypted profile and goes out when access
 arrives, also after a client restart. a reader still cannot send.
 
+deleted messages no longer count as unread. deleting one does not mark the
+other messages read; the first-unread marker skips deleted messages.
+
 Tor: `tnom` and `tnom-gui` reach a server with a `.onion` address through
 Tor built into the client (Arti), with optional bridges (Snowflake, obfs4,
 webtunnel). the address decides the path: an onion address goes only

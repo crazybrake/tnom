@@ -1063,6 +1063,36 @@ fn deleted(client: &Client, id: &str) -> usize {
 }
 
 #[test]
+fn deleting_unread_group_texts_updates_the_count() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.send(ids[0].clone(), "one")?;
+    alice.send(ids[0].clone(), "two")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &ids[1]).unread, 2);
+    let one = message_id(&alice, &ids[0], "one");
+    alice.delete_message(ids[0].clone(), &one)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let chat = view(&bob, &ids[1]);
+    assert_eq!(chat.unread, 1);
+    assert_eq!(chat.messages[chat.first_unread.unwrap()].text, "two");
+    let two = message_id(&alice, &ids[0], "two");
+    alice.delete_message(ids[0].clone(), &two)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &ids[1]).unread, 0);
+    assert_eq!(view(&bob, &ids[1]).first_unread, None);
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    assert_eq!(view(&bob, &ids[1]).unread, 0);
+    alice.send(ids[0].clone(), "three")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &ids[1]).unread, 1);
+    Ok(())
+}
+
+#[test]
 fn the_author_deletes_a_group_message() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, mut carol) =

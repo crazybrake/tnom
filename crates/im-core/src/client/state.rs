@@ -1459,9 +1459,10 @@ impl Chat {
         }
     }
 
-    // An incoming text, not an event line, that is after the marker.
+    // An undeleted incoming text, not an event, after the read marker.
     fn is_unread(&self, message: &History) -> bool {
         is_incoming(message)
+            && !message.deleted
             && message.seq.is_some_and(|seq| seq > self.read_seq)
     }
 
@@ -1958,6 +1959,32 @@ mod tests {
         chat.read_seq = 7;
         assert_eq!(chat.unread(), 1);
         assert_eq!(chat.first_unread(), Some(3));
+    }
+
+    #[test]
+    fn deleted_texts_do_not_count_as_unread() {
+        let mut chat = read_chat();
+        chat.read_seq = 3;
+        assert_eq!(chat.unread(), 2);
+        chat.messages.entry_mut(2).deleted = true;
+        assert_eq!(chat.unread(), 1);
+        assert_eq!(chat.first_unread(), Some(3));
+        chat.messages.entry_mut(3).deleted = true;
+        assert_eq!(chat.unread(), 0);
+        assert_eq!(chat.first_unread(), None);
+        assert_eq!(chat.read_seq, 3);
+        assert_eq!(chat.last_incoming_seq(), 9);
+    }
+
+    #[test]
+    fn deleting_read_text_keeps_newer_text_unread() {
+        let mut chat = read_chat();
+        chat.read_seq = 7;
+        chat.messages.entry_mut(0).deleted = true;
+        chat.messages.entry_mut(2).deleted = true;
+        assert_eq!(chat.unread(), 1);
+        assert_eq!(chat.first_unread(), Some(3));
+        assert_eq!(chat.read_seq, 7);
     }
 
     #[test]

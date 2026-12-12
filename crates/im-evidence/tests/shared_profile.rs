@@ -283,15 +283,27 @@ struct DuringFetch {
 }
 
 fn measure_while_fetch_waits() -> Result<DuringFetch> {
+    // the time of each setup step: a failed run on a CI runner shows
+    // where the setup waits (a server closes a connection after 10 s
+    // with no request)
+    let begin = Instant::now();
+    let step = |name: &str| {
+        eprintln!("setup {name}: {} ms", begin.elapsed().as_millis());
+    };
     let stalled = Server::start()?;
     let healthy = Server::start()?;
+    step("servers");
     let mut sender = tls_client(&stalled.profile(), &stalled)?;
+    step("sender");
     let mut first_peer =
         tls_client(&stalled.root.path().join("peer"), &stalled)?;
+    step("first peer");
     let mut second_peer = tls_client(&healthy.profile(), &healthy)?;
+    step("second peer");
     let healthy_id = sender
         .redeem(&healthy.voucher()?)
         .context("register at the healthy gateway")?;
+    step("redeem");
     ensure!(
         sender
             .snapshot()?
@@ -307,12 +319,15 @@ fn measure_while_fetch_waits() -> Result<DuringFetch> {
             gateway,
             &NewDirect { name: "Fixture chat".into(), note: None },
         )?;
+        step("contact code");
         let own = sender.snapshot()?.chats.last().unwrap().id.clone();
         let other = peer.join(&invite)?;
+        step("join");
         for _ in 0..6 {
             sender.sync()?;
             peer.sync()?;
         }
+        step("syncs");
         ensure!(
             sender.snapshot()?.chats.iter().any(|chat| {
                 chat.id == own && chat.setup == Setup::Ready

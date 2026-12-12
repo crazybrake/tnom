@@ -646,12 +646,16 @@ mod tests {
     #[test]
     fn new_frames_reset_budget_without_capping_connection_lifetime(
     ) -> Result<()> {
+        // the pauses add up to more than one budget, but each leaves most
+        // of the budget of its frame: a slow runner oversleeps by 100 ms
+        const FRAMES: u32 = 5;
+        const PAUSE: Duration = Duration::from_millis(50);
         let (listener, config, pin) = fixture();
         let address = listener.local_addr()?.to_string();
         let worker = thread::spawn(move || -> Result<()> {
             let (socket, _) = listener.accept()?;
             let mut stream = accept_for(socket, config, BUDGET)?;
-            for index in 0..3 {
+            for index in 0..FRAMES {
                 stream.begin_frame()?;
                 let start = Instant::now();
                 let request =
@@ -679,7 +683,7 @@ mod tests {
         });
         let mut mailbox = crate::RemoteMailbox::connect(&address, pin)?;
         let start = Instant::now();
-        for index in 0..3 {
+        for index in 0..FRAMES {
             let request_start = Instant::now();
             let reply = mailbox.request(ack());
             eprintln!(
@@ -688,7 +692,7 @@ mod tests {
                 reply.is_ok()
             );
             assert!(matches!(reply?, Reply::Done));
-            thread::sleep(Duration::from_millis(120));
+            thread::sleep(PAUSE);
         }
         assert!(start.elapsed() > BUDGET);
         worker.join().unwrap()?;

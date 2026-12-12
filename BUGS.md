@@ -3,6 +3,203 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## rejoining a group with a fresh one-time code can silently fail on iOS
+
+owner report on 2026-12-12, during the macOS and iOS group check: a person
+on iOS cannot join the group again through a newly created one-time
+invitation after leaving or being removed. the owner confirmed that this is
+a fresh code, not reuse of an already spent invitation.
+
+after Accept, the invitation window closes, but the group does not appear.
+whether both leave and removal reproduce the problem is not confirmed yet.
+later checks succeeded through a reusable link and through a fresh one-time
+code after restarting the app. another check with a fresh one-time code
+also succeeded without restarting the app. the initial failure is
+intermittent; a restart requirement is not established.
+
+automated check on 2026-12-12 at `665c379`: eight cycles of rejoin with
+fresh one-time codes, alternating leave and removal, passed without a
+client restart. core admission and join-retry tests also passed. this does
+not reproduce or close the iOS navigation failure.
+
+cause: not investigated. check both a retained chat and a locally removed
+chat, separately after voluntary leave and removal by the owner.
+
+proposed fix: allow a fresh valid invitation to join the group after a
+previous membership ends. keep rejection of a spent one-time code.
+
+## a removed group member cannot leave through the group menu
+
+owner report on 2026-12-12, during the macOS and iOS group check: after
+removal from a group, the person cannot leave it through the group menu.
+leaving through the chat list still works. the affected client and the
+exact menu response are not confirmed yet.
+
+automated reproduction on 2026-12-12 at `665c379`: native group Info
+refuses the leave command for a removed member with `Setup::Expired`.
+
+cause:
+[native group Info](crates/im-gui/src/views/root/participant/group.rs) puts
+command 55 (leave) behind the same `Setup::Ready` guard as changes that
+need active membership. the leave row also gets the not-ready reason.
+
+proposed fix: allow the person to remove the remaining chat locally from
+the group menu after removal, as from the chat list. the action must not
+depend on membership or server write access that the person no longer has.
+check both entry points with a removed participant.
+
+## the first group message after approval fails to arrive
+
+owner report on 2026-12-12, during the macOS and iOS group-link check:
+immediately after the owner approved the join, the applicant sent a message
+from iOS. it did not arrive at the other client and stayed marked with an
+exclamation mark on iOS.
+
+the screenshot shows the joined group with two members. the first message
+has an exclamation mark; a later message has one check mark. the owner
+confirmed that the later message arrived on macOS and a new message from
+macOS arrived on iOS. tapping the exclamation mark shows no explanation.
+the first message's queue and server state are not known.
+
+automated reproduction on 2026-12-12 at `665c379`: after approval, send on
+the first `Setup::Ready` snapshot fails with "chat is not ready". the
+failure occurs before the text is queued in this reproduction.
+
+cause of the reproduced failure:
+[welcome processing](crates/im-core/src/client/group.rs) sets
+`Stage::Ready` with `writable = false`; a later access record enables
+writing. the [snapshot](crates/im-core/src/client.rs) exposes Ready from
+the stage alone, but `send_text` also requires `writable`. the screen can
+offer sending before the client can send. the original phone failure was
+not captured with its internal error, so that match is not proven.
+
+proposed fix: make the send state match the actual join readiness. keep a
+message queued during a temporary wait, or show a clear failure with a safe
+retry action. make the failure reason available from the error indicator.
+verify receipt on the other client and check that recovery or retry does
+not duplicate the message.
+
+## the iOS pending group join text does not fit the screen
+
+owner report on 2026-12-12, while joining a group through a link with
+approval: the iOS waiting screen has a status line in the feed that is
+clipped on both sides instead of wrapping within the screen. the upper
+banner also explains that the join needs approval and shows the request
+code. the screenshot shows the group header as "0 members" while waiting.
+
+cause: not investigated.
+
+proposed fix: wrap the waiting text within the available width and keep the
+request code readable. review the repeated waiting text and show an unknown
+member count as a pending state rather than a known zero.
+
+## the group owner cannot understand the approval interface
+
+owner report on 2026-12-12, during the macOS and iOS group-link check: the
+group owner found the approval interface unclear. the owner did approve the
+request, but the report does not identify which controls or texts were
+confusing, or which client showed them.
+
+cause: not investigated. get the owner's description of the confusing step
+before choosing a layout or changing approval behavior.
+
+proposed fix: make the pending request and its approval actions clear to
+the owner, including the result of the action. confirm the exact problem
+with the owner and repeat the live check after the fix.
+
+## accepting an iOS group invitation shows no progress during the wait
+
+owner report on 2026-12-12, during the macOS and iOS group invitation
+check: after pressing Accept on iOS, there is a pause before the group
+becomes available. no visible progress explains the wait, so the person
+cannot tell whether the action is running or stuck.
+
+cause: not investigated. the report does not establish which server or
+client operation takes the time.
+
+proposed fix: show a pending state as soon as Accept is pressed, keep it
+visible until the join completes or fails, and prevent duplicate submits.
+on failure, show the reason and a clear next action.
+
+## the GUI unread count of a direct chat disappears at once
+
+owner report on 2026-12-12, with macOS and iOS clients: in a direct chat,
+the unread-message count in the GUI appears and disappears at once. the
+live check does not establish that the messages were read.
+
+cause: not investigated. record the active chat and window focus when
+reproducing this; do not assume that the count alone proves a read.
+
+proposed fix: keep the count until the messages meet the read conditions.
+check incoming messages with the chat closed and with another chat open.
+
+## deleting an unread group message does not reduce the unread count
+
+owner report on 2026-12-12, with macOS and iOS clients: deleting a group
+message that has not been read does not reduce the unread-message count.
+the affected counter's client is not confirmed yet.
+
+automated reproduction on 2026-12-12 at `665c379`: deleting the only unread
+group message leaves the recipient count at 1 instead of 0.
+
+cause: [the unread filter](crates/im-core/src/client/state.rs) checks
+incoming direction, event kind, and sequence, but does not exclude
+`deleted` messages. the deletion keeps the history entry.
+
+proposed fix: exclude a deleted message from the unread count on receipt of
+its deletion. check both clients while the group stays unopened.
+
+## a direct chat left by the peer still looks available for sending
+
+owner report on 2026-12-12, with macOS and iOS clients: deleting the test
+chat on one side leaves its history on the other side, but the remaining
+chat is confusing and cannot send messages.
+
+the macOS screenshot shows "The other person left this chat" both in a red
+banner and in the feed. the composer still accepts a draft. an attempt to
+send shows "Setup pending; draft kept" with Dismiss, which suggests that
+setup may finish rather than explaining that the peer left.
+
+automated reproduction on 2026-12-12 at `665c379`: a direct chat with
+`Setup::Expired` and `Problem::PeerLeft` has no ReadOnly banner.
+
+cause: [banners](crates/im-gui/src/model/banners.rs) only marks ready
+groups without SEND as ReadOnly.
+[the composer](crates/im-gui/src/views/composer.rs) uses that banner to
+block input; [send](crates/im-app/src/state.rs) then reports any non-ready
+setup as "Setup pending; draft kept".
+
+proposed fix: make the remaining chat clearly read-only after the peer
+leaves. explain why sending is unavailable and keep any existing draft
+available to copy. do not show a setup-pending error for this state.
+
+## an iOS QR invitation opens Accept over an unrelated chat
+
+owner report on 2026-12-12: when accepting a new invitation through a QR
+code in iOS, the Accept window opens over the last open chat. that chat has
+no relation to the invitation. the placement makes the person think that
+the invitation belongs to that chat.
+
+cause: not investigated.
+
+proposed fix: present the invitation from the app navigation, with enough
+context to identify it, without making it look like an action of the last
+open chat. check with an unrelated chat open before scanning.
+
+## the first start shows no warning that a profile has no backup
+
+owner report on 2026-12-12, during the voucher first-start check for
+release 0.1: no warning about the lack of a profile backup was shown. the
+client and tested build are not confirmed yet.
+
+cause: not investigated. an automated text check does not prove that the
+warning is visible on the actual first-start path.
+
+proposed fix: show the warning on each first-start path before profile
+creation completes. check the voucher path on the reported client. the
+person must learn that losing all own devices loses the profile and its
+chats.
+
 ## the main window of tnom-gui does not show the state of Tor
 
 owner report on 2026-12-11: after a switch to Snowflake, the chat shows its

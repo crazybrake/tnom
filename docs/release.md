@@ -97,6 +97,88 @@ values: yes, part (a part of the scenario is covered), no.
 | 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`) | no | the frames of 0.1.0 at the release |
 | 15 | a friend in a network that blocks Tor reaches the onion server of the owner with Snowflake or own bridges (terminal, macOS); the server host stays hidden | Tor | yes (onion path: `im-net`, `im-app` worker, `server_process.rs`; live onion and Snowflake: `crates/im-tor/tests/live.rs`, ignored) | part: onion `tnomd` on Linux behind `tor`, macOS GUI, direct Tor, setup by voucher and a chat (2026-12-11, `c8927a3`) | Snowflake in a network that blocks Tor; the terminal client |
 
+## live check reports of 2026-12-12
+
+the owner reported these results in the release walkthrough. the checkout
+at recording is `665c379`; the owner confirmed macOS and iOS clients. the
+tested binary commits and the client used for each earlier step are not
+confirmed, so these reports do not close the scenario marks above. iOS
+checks do not replace terminal checks for release 0.1.
+
+- scenarios 1 and 11, part: after a manual server restart with the same
+  profile and password, the clients reconnected and messages arrived. host
+  reboot and automatic server start remain unchecked.
+- scenario 2: the owner completed the voucher first-start walkthrough.
+- scenario 4, part: a direct chat was created, the verification code was
+  compared, and messages arrived in both directions. the GUI direct-chat
+  unread count appears and disappears at once. deleting the chat on one
+  side leaves it on the other, but the macOS composer remains editable and
+  a send says "Setup pending; draft kept" after the peer left. receipts and
+  message deletion remain unchecked in this run.
+- scenario 5, part: deleting an unread group message does not reduce the
+  unread count. the affected counter's client is not confirmed yet.
+- scenario 5, part: reuse of the one-time group invitation was refused.
+  after Accept on iOS, the wait before the group becomes available has no
+  visible progress. message exchange in the group is not confirmed yet.
+- scenario 5, part: a group-link applicant had no access before approval;
+  the owner then approved the request. the iOS waiting text is clipped, and
+  the owner found the approval interface unclear. after approval, iOS
+  showed a group with two members, but the first message sent at once did
+  not arrive and stayed marked with an exclamation mark. the owner
+  confirmed delivery of the second message to macOS and a new message from
+  macOS to iOS. tapping the first message's exclamation mark shows no
+  explanation. the immediate first-send check failed; later exchange works.
+- scenario 5, part: the owner removed the iOS participant from macOS. iOS
+  showed the removal, and a new message from macOS did not arrive at the
+  removed participant. whether the composer prevents sending is not
+  confirmed yet. the owner also reported that a removed participant cannot
+  leave through the group menu, although leaving through the chat list
+  works; see [the defect list](../BUGS.md).
+- scenario 5, part: the test participant joined again with a fresh
+  invitation, then left. the exit event appeared on macOS, and a new
+  message did not arrive at the participant who left. the member-list
+  update is not confirmed yet.
+- scenario 5, fail: in a later attempt, rejoining after leave or removal
+  through a fresh one-time invitation failed. the owner confirmed that the
+  code was new and the affected client is iOS. after Accept, the window
+  closes, but the group does not appear. whether both leave and removal
+  cause this remains to be checked. later rejoins succeeded through a
+  reusable link and through fresh one-time codes, both after an app restart
+  and without one. the initial failure is intermittent and stays open; a
+  restart requirement is not established. see
+  [the defect list](../BUGS.md).
+- scenario 5, part: the owner confirmed all three name checks. a group
+  title changed on macOS reached iOS with a rename event; a personal chat
+  name set on iOS did not change the macOS title and survived an iOS app
+  restart.
+- scenario 13, fail: no backup warning appeared during first start. see
+  [the defect list](../BUGS.md).
+
+## focused automated check of 2026-12-12
+
+source commit: `665c379`. 29 selected tests passed; four diagnostic
+assertions failed and reproduced open defects. no product fix was made.
+
+- confirmed defects: deletion does not reduce unread; a first send after
+  approval can fail despite a Ready snapshot; native group Info blocks a
+  removed participant from leaving; a closed direct chat has no read-only
+  composer state. see [the defects](../BUGS.md).
+- passed: reader restrictions and promotion back to member, admission
+  policy, approval and join retries, leave/removal rejoin, eight repeated
+  rejoin cycles without restart, direct unread in the core, phone list
+  unread guard, approval controls, URL confirmation, and first-start
+  welcome and backup-hint checks.
+- limits: the backup-hint test checks text, not its visibility in the
+  owner's build. the disappearing GUI count and intermittent iOS rejoin
+  were not reproduced. native iPhone layout and approval clarity were not
+  checked by these Rust tests.
+- not run: the full workspace, coverage, terminal proof, Tor and Linux
+  checks, physical iOS or simulator checks. native macOS app inspection
+  failed because the UI tool session expired. GPUI fixture tests did run.
+
+diagnostic tests were kept as a local patch outside the normal test suite.
+the live marks and release scope above are unchanged.
+
 ## release steps
 
 1. on the release commit, make the sample of the release:

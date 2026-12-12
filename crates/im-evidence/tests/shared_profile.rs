@@ -8,13 +8,14 @@ use im_app::state::Phase;
 use im_app::worker::{SetupInput, UnlockFailure};
 use im_core::{
     client::{Client, ConnectionInfo, Delivery, NewDirect, Setup},
+    mailbox::{Mailbox, ServiceError},
     vault::{random_bytes, Vault},
 };
 use im_net::{accept, server_config, RemoteMailbox};
 use im_server::QueueService;
 use im_wire::{
     read_frame, voucher::VoucherCode, write_frame, Fixed, Operation,
-    Request, Token,
+    Reply, Request, Token,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -260,14 +261,53 @@ fn a_draft_from_one_client_is_in_the_other() -> Result<()> {
     Ok(())
 }
 
+/// A mailbox that connects again once when the server closed an idle
+/// connection, as the `LazyMailbox` of the apps does. A test server
+/// closes a connection after 10 s with no request, and the setup of a
+/// slow machine keeps a client idle that long.
+struct Reconnecting {
+    connection: ConnectionInfo,
+    remote: Option<RemoteMailbox>,
+}
+
+impl Reconnecting {
+    fn send(&mut self, operation: Operation) -> Result<Reply> {
+        let remote = match self.remote.as_mut() {
+            Some(remote) => remote,
+            None => self.remote.insert(RemoteMailbox::connect(
+                &self.connection.endpoint,
+                self.connection.pin.clone(),
+            )?),
+        };
+        let result = remote.request(operation);
+        // a refusal of the server keeps the connection; any other
+        // error leaves it unusable
+        if result.as_ref().is_err_and(|e| !e.is::<ServiceError>()) {
+            self.remote = None;
+        }
+        result
+    }
+}
+
+impl Mailbox for Reconnecting {
+    fn request(&mut self, operation: Operation) -> Result<Reply> {
+        let reused = self.remote.is_some();
+        let result = self.send(operation.clone());
+        if reused && self.remote.is_none() {
+            return self.send(operation);
+        }
+        result
+    }
+}
+
 fn tls_client(path: &Path, server: &Server) -> Result<Client> {
     let connector: Box<dyn im_core::client::Connector> =
         Box::new(|connection: &ConnectionInfo| {
-            let remote = RemoteMailbox::connect(
-                &connection.endpoint,
-                connection.pin.clone(),
-            )?;
-            Ok(Box::new(remote) as Box<dyn im_core::mailbox::Mailbox>)
+            let mailbox = Reconnecting {
+                connection: connection.clone(),
+                remote: None,
+            };
+            Ok(Box::new(mailbox) as Box<dyn Mailbox>)
         });
     Client::initialize_with_voucher(
         Vault::create(path, PASSWORD.as_bytes())?,

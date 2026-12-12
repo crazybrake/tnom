@@ -10,6 +10,17 @@
    flag of `tnom`, `tnom-gui`, `tnomd`, or a server setting) has its
    default and an example in README.md and in the matching document under
    docs/.
+1. user documents: [ABOUT.md](ABOUT.md) tells a person what tnom does and
+   what it does not do yet. a change that changes what a person can do,
+   see, or must keep in mind (a feature, a limit, a platform, a release
+   state) updates ABOUT.md in the same change, in plain words.
+1. documents on time: the agent keeps each document of the project current
+   with no reminder from the owner. before each commit, check which
+   documents the change makes wrong (ABOUT.md, README.md, AGENTS.md, and
+   docs/), and fix them in the same commit. before each merge to `master`,
+   read the "current status" of README.md and ABOUT.md against the work of
+   the branch. a stale text that the agent finds out of the task goes into
+   the same branch as a separate commit, or into the backlog.
 1. plans: [`docs/superpowers/README.md`](docs/superpowers/README.md) is the
    start point: the order of the stages, the state of each, and the next
    step. update its table when a stage starts, ends, or merges.

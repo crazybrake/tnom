@@ -4,15 +4,14 @@
 > superpowers:executing-plans for these tasks. use checkbox steps to track
 > implementation and verification.
 
-**goal:** move direct chats to the group model: an identity for each
-chat, a log for each chat on the server, join boxes, and a new profile
-format.
+**goal:** move direct chats to the group model: an identity for each chat,
+a log for each chat on the server, join boxes, and a new profile format.
 
-**architecture:** the server replaces queues and grants with group logs
-and join boxes. the client replaces the one identity and the one incoming
-queue with an identity and a log for each chat. a direct chat is an MLS
-group of two with the extension `im.group.v1`. the creator commits; the
-joiner sends a join request and gets a welcome in its reply log.
+**architecture:** the server replaces queues and grants with group logs and
+join boxes. the client replaces the one identity and the one incoming queue
+with an identity and a log for each chat. a direct chat is an MLS group of
+two with the extension `im.group.v1`. the creator commits; the joiner sends
+a join request and gets a welcome in its reply log.
 
 **tech stack:** Rust, OpenMLS 0.9.2, SQLCipher, rustls, XChaCha20-Poly1305
 from the `chacha20poly1305` crate, SHA-256 from `sha2`.
@@ -26,8 +25,8 @@ from the `chacha20poly1305` crate, SHA-256 from `sha2`.
 - each task ends with `cargo fmt --all --check`,
   `cargo clippy --locked --workspace --all-targets -- -D warnings`, and
   `cargo test --locked --workspace`, all passing.
-- no compatibility with the earlier protocol, profiles, or codes is
-  needed. the software was never published.
+- no compatibility with the earlier protocol, profiles, or codes is needed.
+  the software was never published.
 - protocol version becomes 2, and the server accepts only 2. there is no
   special handling of version 1.
 - the server stores only hashes of tokens: SHA-256 of the token bytes.
@@ -36,9 +35,9 @@ from the `chacha20poly1305` crate, SHA-256 from `sha2`.
 - each join box: at most 64 open requests, 8 KiB for each request.
 - IDs and tokens are random 32-byte values from `random_bytes`.
 - the vault is the only client store. no new plaintext file.
-- a vault with no `client-state-v2` record and with other records does
-  not open. it never opens as an empty new profile. the client shows the
-  usual "Profile could not open".
+- a vault with no `client-state-v2` record and with other records does not
+  open. it never opens as an empty new profile. the client shows the usual
+  "Profile could not open".
 - the contact code prefix is `im:`, and its binary magic is `IMCON001`.
 - no identity, credential, or signature key is shared between chats.
 - the user interface text stays English, and names come from
@@ -47,14 +46,14 @@ from the `chacha20poly1305` crate, SHA-256 from `sha2`.
 ## decisions this plan adds
 
 - `CreateLog` and `CreateJoinBox` keep the server admission rule of today:
-  they need the server enrollment token. all clients of one server have
-  the same token, so it links nothing. the spec table said "none; rate
+  they need the server enrollment token. all clients of one server have the
+  same token, so it links nothing. the spec table said "none; rate
   limited", and task 10 corrects the spec.
 - a new `CheckEnrollment` operation lets setup check the enrollment token
   with no log.
 - the reply box of a joiner is an ordinary log that the joiner creates.
-- `ChatId` becomes a random local value. it is not the MLS group ID, so
-  a chat has an ID before its group exists.
+- `ChatId` becomes a random local value. it is not the MLS group ID, so a
+  chat has an ID before its group exists.
 - the MLS extension type of `im.group.v1` is `0xF0A1`, in the private
   range. each key package and leaf must list it in its capabilities.
 - the partial measures against address linking (one connection for each
@@ -73,8 +72,8 @@ each line has a test in the named task.
 4. a record that cannot be decrypted, such as one from an earlier epoch
    beyond the kept keys, does not stop the processing of later records
    (task 7).
-5. a vault with unknown content never opens as an empty new profile
-   (task 4).
+5. a vault with unknown content never opens as an empty new profile (task
+   4).
 
 ---
 
@@ -119,17 +118,17 @@ each line has a test in the named task.
   }
   ```
 
-  `Code` gets `StaleEpoch` and `Closed`. `Operation::kind()` names each
-  new variant in snake case. the old variants are removed.
+  `Code` gets `StaleEpoch` and `Closed`. `Operation::kind()` names each new
+  variant in snake case. the old variants are removed.
 - produces: `MAX_JOIN_REQUEST: usize = 8192`, `MAX_FETCH: u32 = 32`.
 
 - [ ] **step 1: write the failing tests**
 
-  - `version_two_is_required`: a request with `version: 1` fails to
-    decode, and `version: 2` decodes.
+  - `version_two_is_required`: a request with `version: 1` fails to decode,
+    and `version: 2` decodes.
   - `each_operation_round_trips_exactly`: one value for each variant.
-  - `unknown_fields_and_old_operations_are_rejected`: `"op": "put"` and
-    an extra field fail.
+  - `unknown_fields_and_old_operations_are_rejected`: `"op": "put"` and an
+    extra field fail.
   - `join_request_above_8192_bytes_is_rejected` by `Blob` validation for
     `PostJoin`.
 
@@ -138,8 +137,8 @@ each line has a test in the named task.
 - [ ] **step 3: implement the types**
 
   keep the strict decoding rules of `docs/protocol.md`. the server and
-  client do not compile after this step; tasks 2 and 5 fix them. so
-  commit tasks 1 and 2 together.
+  client do not compile after this step; tasks 2 and 5 fix them. so commit
+  tasks 1 and 2 together.
 
 - [ ] **step 4: run `cargo test -p im-wire` and see it pass**
 
@@ -163,18 +162,18 @@ each line has a test in the named task.
 - [ ] **step 1: write the failing tests in `tests/logs.rs`**
 
   - `create_log_needs_enrollment`
-  - `append_and_fetch_keep_order_and_numbers`: seq 1, 2, 3; `after`
-    and `limit` work; `oldest` is 1.
+  - `append_and_fetch_keep_order_and_numbers`: seq 1, 2, 3; `after` and
+    `limit` work; `oldest` is 1.
   - `wrong_tokens_are_unauthorized` for read, write, and manage.
   - `one_commit_for_each_epoch`: a log made with epoch 0 accepts
-    `commit_epoch: Some(0)`, then refuses `Some(0)` with `StaleEpoch`,
-    then accepts `Some(1)`. `None` is always accepted.
+    `commit_epoch: Some(0)`, then refuses `Some(0)` with `StaleEpoch`, then
+    accepts `Some(1)`. `None` is always accepted.
   - `records_older_than_14_days_are_removed`, with the test clock.
   - `a_log_above_64_mib_drops_the_oldest_records`, and `oldest` moves.
   - `join_box_accepts_requests_until_closed`: after `CloseJoinBox`,
     `PostJoin` gets `Closed`.
-  - `join_box_limits`: request 65 gets `Quota`; a request above 8192
-    bytes gets `Invalid`.
+  - `join_box_limits`: request 65 gets `Quota`; a request above 8192 bytes
+    gets `Invalid`.
   - `fetch_joins_needs_the_manage_token_of_its_log`.
   - `tokens_are_stored_only_as_hashes`: scan the vault rows for the raw
     token bytes; none.
@@ -185,8 +184,8 @@ each line has a test in the named task.
 - [ ] **step 3: implement**
 
   replace the queue tables with `logs` (id, hashes, epoch, bytes),
-  `records` (log, seq, stored_at, payload), `join_boxes` (id, log,
-  write hash, open), and `join_requests`. run each operation in one vault
+  `records` (log, seq, stored_at, payload), `join_boxes` (id, log, write
+  hash, open), and `join_requests`. run each operation in one vault
   transaction, as now. remove old records when a log is touched.
 
 - [ ] **step 4: run `cargo test -p im-server` and see it pass**
@@ -224,9 +223,9 @@ each line has a test in the named task.
   ```
 
 - changes `chat_crypto` so that `create`, `join`, `seal`, and `open` take
-  the chat signer as a parameter and never call `load_identity`.
-  `create` puts `GroupState` in the group context and lists
-  `EXTENSION_TYPE` in the capabilities.
+  the chat signer as a parameter and never call `load_identity`. `create`
+  puts `GroupState` in the group context and lists `EXTENSION_TYPE` in the
+  capabilities.
 - removes `load_identity` and the profile-wide identity records.
   `verification_code(own, peer)` stays and uses `MemberId` values.
 
@@ -279,8 +278,8 @@ each line has a test in the named task.
       read_count: Option<u64>, problem: Option<Problem> }
   ```
 
-  `ChatView`, `MessageView`, and `Snapshot` keep their fields, so
-  `im-app` and `im-tui` do not change in this task.
+  `ChatView`, `MessageView`, and `Snapshot` keep their fields, so `im-app`
+  and `im-tui` do not change in this task.
 - changes: `Client::initialize(vault, mailbox, connection, enrollment)`
   calls `CheckEnrollment` and stores the enrollment token. it creates no
   log.
@@ -289,8 +288,8 @@ each line has a test in the named task.
 
   - `a_new_profile_has_no_chats_and_no_server_log`.
   - `setup_with_a_wrong_enrollment_token_fails_and_stores_nothing`.
-  - `unknown_vault_content_does_not_open`: write a `client-state-v1`
-    record into a new vault, then `Client::open` fails, and the vault is
+  - `unknown_vault_content_does_not_open`: write a `client-state-v1` record
+    into a new vault, then `Client::open` fails, and the vault is
     unchanged.
 
 - [ ] **step 2: run and see the failure**
@@ -367,27 +366,28 @@ each line has a test in the named task.
 **interfaces:**
 
 - consumes: tasks 1 to 5.
-- produces: `Client::create_contact(&mut self) -> Result<String>`
-  replaces `create_invitation`. `Client::join(&mut self, text: &str)
-  -> Result<ChatId>` replaces `import_invitation`. `Client::sync` handles
-  the stages `Creating` and `Joining`.
+- produces: `Client::create_contact(&mut self) -> Result<String>` replaces
+  `create_invitation`.
+  `Client::join(&mut self, text: &str) -> Result<ChatId>` replaces
+  `import_invitation`. `Client::sync` handles the stages `Creating` and
+  `Joining`.
 - the flow, for the creator in `sync`:
   1. `FetchJoins` for each `Creating` chat.
-  2. open each request with the secret. skip a request that does not
-     open, and one with a key package that is already in the group.
+  2. open each request with the secret. skip a request that does not open,
+     and one with a key package that is already in the group.
   3. add the first valid one with a commit. `Append` it with
      `commit_epoch: Some(0)`.
   4. `Append` the welcome to the reply log of the joiner.
   5. `CloseJoinBox`, and move the chat to `Ready`.
-- for the joiner in `sync`: `Fetch` the reply log, join with the
-  welcome, read `GroupState` for the log tokens, and move to `Ready`.
+- for the joiner in `sync`: `Fetch` the reply log, join with the welcome,
+  read `GroupState` for the log tokens, and move to `Ready`.
 - `ChatView.setup` maps `Creating` and `Joining` to `Setup::Pending`,
   `Ready` to `Setup::Ready`, and `Closed` to `Setup::Expired`.
 
 - [ ] **step 1: write the failing tests**
 
-  - `contact_join_sync_gives_two_ready_chats` with the in-process
-    service of the current test file.
+  - `contact_join_sync_gives_two_ready_chats` with the in-process service
+    of the current test file.
   - `the_same_request_twice_adds_the_person_once` (review focus 1).
   - `a_used_code_fails_with_a_clear_reason` (review focus 2): a second
     joiner gets `Closed` from `PostJoin`, and `join` returns
@@ -423,11 +423,11 @@ each line has a test in the named task.
   `Client::set_draft`, `Client::rename`, `Client::mark_read`, and
   `Client::snapshot` work as before for direct chats.
 - the flow:
-  - `send` seals a text with a random 16-byte message ID, saves it in
-    the outbox, then `Append`s it. `Appended` sets `ServerAccepted`.
-  - `sync` fetches each `Ready` log after the cursor. it skips records
-    from the own leaf. it stores each new text once by message ID, and
-    sends a receipt for it.
+  - `send` seals a text with a random 16-byte message ID, saves it in the
+    outbox, then `Append`s it. `Appended` sets `ServerAccepted`.
+  - `sync` fetches each `Ready` log after the cursor. it skips records from
+    the own leaf. it stores each new text once by message ID, and sends a
+    receipt for it.
   - a receipt sets `PeerReceived`.
   - the cursor and the processed records change in the same vault
     transaction as the history.
@@ -435,9 +435,9 @@ each line has a test in the named task.
 - [ ] **step 1: write the failing tests**
 
   - `text_and_receipt_go_both_ways_on_the_log`.
-  - `a_resent_message_after_a_stop_shows_once` (review focus 3): stop
-    the client after `Append` and before its transaction ends, by a
-    failing mailbox, then reopen and sync.
+  - `a_resent_message_after_a_stop_shows_once` (review focus 3): stop the
+    client after `Append` and before its transaction ends, by a failing
+    mailbox, then reopen and sync.
   - `a_bad_record_does_not_stop_later_records` (review focus 4): put a
     random blob in the log between two texts.
   - `history_survives_reopen_with_a_cursor`.
@@ -467,10 +467,10 @@ each line has a test in the named task.
 **interfaces:**
 
 - consumes: task 7.
-- produces: the command `/contact` replaces `/invite` in the registry,
-  with the summary "create a code for a new direct chat".
-  `Command::CreateInvite` becomes `Command::CreateContact`. the worker
-  maps `JoinProblem::Used` to its text.
+- produces: the command `/contact` replaces `/invite` in the registry, with
+  the summary "create a code for a new direct chat".
+  `Command::CreateInvite` becomes `Command::CreateContact`. the worker maps
+  `JoinProblem::Used` to its text.
 
 - [ ] **step 1: change the tests first**
 
@@ -501,8 +501,8 @@ each line has a test in the named task.
 - [ ] **step 2: change the proof**
 
   replace `/invite` with `/contact`. add the named checks
-  `contact_chats_use_separate_identities` (two direct chats of one
-  client show different verification codes to the same peer).
+  `contact_chats_use_separate_identities` (two direct chats of one client
+  show different verification codes to the same peer).
 
 - [ ] **step 3: run on macOS and in the Linux container**
 
@@ -517,15 +517,15 @@ each line has a test in the named task.
 
 - create: `docs/adr/0004-identity-and-log-for-each-chat.md`
 - modify: `PROJECT.md` (items 13 and 14), `docs/protocol.md`,
-  `docs/storage.md`, `docs/threat-model.md`, `README.md`, `AGENTS.md`
-  (the map), the spec (the `CreateLog` access line)
+  `docs/storage.md`, `docs/threat-model.md`, `README.md`, `AGENTS.md` (the
+  map), the spec (the `CreateLog` access line)
 
 - [ ] **step 1: write the documents**
 
   - the ADR replaces items 13 and 14, and lists the accepted limit: the
     server sees one network address for the logs of one client.
-  - `docs/protocol.md` describes version 2: operations, limits, the
-    contact code, the join request, and the flow of task 6.
+  - `docs/protocol.md` describes version 2: operations, limits, the contact
+    code, the join request, and the flow of task 6.
   - the README names `/contact`, and says that earlier profiles and codes
     do not open.
 

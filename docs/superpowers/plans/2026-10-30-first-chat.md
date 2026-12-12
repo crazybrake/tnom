@@ -1,20 +1,19 @@
 # first private chat implementation plan
 
-> for agentic workers: use superpowers:executing-plans for these tasks.
-> use checkbox steps to track implementation and verification.
+> for agentic workers: use superpowers:executing-plans for these tasks. use
+> checkbox steps to track implementation and verification.
 
 **goal:** prove encrypted MLS persistence and deliver a real direct chat
 through two ncurses clients and a TLS queue service.
 
 **architecture:** the approved five-crate workspace separates the core,
 wire protocol, transport, server, and terminal interface. a profile worker
-serializes core operations; only committed state can produce network or
-UI acceptance events.
+serializes core operations; only committed state can produce network or UI
+acceptance events.
 
 **tech stack:** Rust 1.99.1 on the observed host; minimum Rust 1.91.
-OpenMLS 0.9.2, its Rust crypto and basic-credential providers 0.6,
-SQLite provider 0.3, and rusqlite 0.37 with bundled SQLCipher. use
-Argon2id,
+OpenMLS 0.9.2, its Rust crypto and basic-credential providers 0.6, SQLite
+provider 0.3, and rusqlite 0.37 with bundled SQLCipher. use Argon2id,
 XChaCha20-Poly1305, SHA-256, rustls, serde, and native ncurses bindings.
 pin the resolved graph in Cargo.lock; record deviations before use.
 
@@ -48,8 +47,8 @@ each condition has a behavioral test in the task that owns it below.
 
 ## files and common interfaces
 
-create workspace Cargo.toml, Cargo.lock, rustfmt.toml, and .gitignore.
-keep Cargo caches and build output out of git. use Rust edition 2021.
+create workspace Cargo.toml, Cargo.lock, rustfmt.toml, and .gitignore. keep
+Cargo caches and build output out of git. use Rust edition 2021.
 
 the source units are:
 
@@ -67,9 +66,9 @@ the source units are:
 - `tests/linux/Dockerfile`: reproducible local Linux build and run.
 
 use `Result<T>` with errors that contain no decrypted record or secret.
-byte-oriented IDs and credentials use strict length-checked encodings.
-the core owns a logical `Mailbox` interface. the transport implements it;
-the domain never sees TCP, TLS, or ncurses handles.
+byte-oriented IDs and credentials use strict length-checked encodings. the
+core owns a logical `Mailbox` interface. the transport implements it; the
+domain never sees TCP, TLS, or ncurses handles.
 
 ## task 1: encrypted vault and real MLS transaction proof
 
@@ -77,11 +76,11 @@ the domain never sees TCP, TLS, or ncurses handles.
 modules. add `crates/im-core/tests/foundation.rs` and test support for
 child-process termination. record results in `docs/evidence/02-storage.md`.
 
-**interfaces:** produce `Vault::create(path: &Path, password: &[u8])`
-and `Vault::open(path: &Path, password: &[u8]) -> Result<Vault>`.
-produce `Vault::transaction<T>(operation) -> Result<T>` using one keyed
-rusqlite connection. the closure borrows that same connection for the
-OpenMLS provider and application SQL. produce stable identity loading and
+**interfaces:** produce `Vault::create(path: &Path, password: &[u8])` and
+`Vault::open(path: &Path, password: &[u8]) -> Result<Vault>`. produce
+`Vault::transaction<T>(operation) -> Result<T>` using one keyed rusqlite
+connection. the closure borrows that same connection for the OpenMLS
+provider and application SQL. produce stable identity loading and
 `verification_code(local: &[u8; 32], peer: &[u8; 32]) -> Result<String>`.
 
 - [x] write a failing test for wrong-password rejection and an encrypted
@@ -92,13 +91,14 @@ OpenMLS provider and application SQL. produce stable identity loading and
 - [x] write real two-participant MLS tests. reload both groups and decrypt
   a new message after reopening their encrypted profiles.
 - [x] add transaction rollback tests that fail if a mutated group is
-  reused.
-  add child-process termination before and after commit; prove application
-  records and working MLS ratchets recover together.
+      reused. add child-process termination before and after commit; prove
+      application records and working MLS ratchets recover together.
 - [x] run `cargo test -p im-core --test foundation`, then `cargo test`.
-  require passing normal, rollback, crash, and live-journal marker checks.
+      require passing normal, rollback, crash, and live-journal marker
+      checks.
 - [x] record the actual dependency graph, versions, commands, expected
-  failures, successful results, and limits. commit this foundation task.
+      failures, successful results, and limits. commit this foundation
+      task.
 
 the tests may use generated synthetic data. never print raw test passwords,
 identity secrets, invitation tokens, or captured private payloads.
@@ -112,38 +112,39 @@ identity secrets, invitation tokens, or captured private payloads.
 `Response` types, `read_frame(reader) -> Result<Request>` and bounded
 `write_frame(writer, response) -> Result<()>` without socket assumptions.
 produce `QueueService::handle(request: Request) -> Result<Response>` and
-`RemoteMailbox::connect(endpoint, certificate_pin) -> Result<Self>`.
-the latter implements the core's logical mailbox request interface.
+`RemoteMailbox::connect(endpoint, certificate_pin) -> Result<Self>`. the
+latter implements the core's logical mailbox request interface.
 
 - [x] write failing behavior tests for oversized headers before body read,
   unknown or duplicate fields, and response request-ID mismatches.
 - [x] implement protocol version 1, length framing, strict schema parsing,
   and canonical base64url fields with the approved limits.
-- [x] write service tests proving a writer cannot fetch, ACK, revoke,
-  or manage another queue, and enrollment cannot read existing queues.
+- [x] write service tests proving a writer cannot fetch, ACK, revoke, or
+      manage another queue, and enrollment cannot read existing queues.
 - [x] implement encrypted server initialization, capability hashes, scoped
   grants, expiry, quotas, idempotent put, and ACK tombstones.
-- [x] write a real TLS test that rejects a wrong certificate pin and
-  checks accepted ciphertext survives server-store reopen.
+- [x] write a real TLS test that rejects a wrong certificate pin and checks
+      accepted ciphertext survives server-store reopen.
 - [x] implement bounded TLS connections and masked server startup. private
-  enrollment is shown only in an explicit setup view, never routine logs.
-- [x] run `cargo test -p im-wire -p im-net -p im-server`, then `cargo
-  test`.
-  require real endpoint and durable-state assertions. commit the service.
+      enrollment is shown only in an explicit setup view, never routine
+      logs.
+- [x] run `cargo test -p im-wire -p im-net -p im-server`, then
+      `cargo test`. require real endpoint and durable-state assertions.
+      commit the service.
 
 ## task 3: complete durable direct-chat core
 
 **files:** implement core invitation and client modules. add
-`crates/im-core/tests/direct_chat.rs` and integration tests using the
-real TLS service from task 2. avoid a core-to-network dependency cycle.
+`crates/im-core/tests/direct_chat.rs` and integration tests using the real
+TLS service from task 2. avoid a core-to-network dependency cycle.
 
 **interfaces:** consume the vault, borrowing provider, and logical mailbox
 trait. produce `Client::create_invitation() -> Result<String>`,
 `Client::import_invitation(text: &str) -> Result<ChatId>`,
 `Client::sync() -> Result<()>`,
 `Client::send(chat: ChatId, text: &str) -> Result<MessageId>`, and
-`Client::verify(chat: ChatId, snapshot: &str) -> Result<()>`.
-produce immutable UI snapshots without private signing or read keys.
+`Client::verify(chat: ChatId, snapshot: &str) -> Result<()>`. produce
+immutable UI snapshots without private signing or read keys.
 
 - [x] write failing tests for modified invitation bytes, wrong credential
   bindings, and importing a second identity through a used invitation.
@@ -154,11 +155,11 @@ produce immutable UI snapshots without private signing or read keys.
 - [x] write a replay test: import and deliver setup twice, restart both
   profiles, and assert one chat with the original verification binding.
 - [x] implement send, receive, durable outbox, deduplication, draft
-  storage,
-  setup progress, receipts, and server-accepted versus peer-received
-states.
+      storage, setup progress, receipts, and server-accepted versus
+      peer-received states.
 - [x] add stale-display verification and key-replacement tests. invalid
-  packets must neither set verified nor permanently block a pinned contact.
+      packets must neither set verified nor permanently block a pinned
+      contact.
 - [x] add basic real-service bidirectional text, restart/history, replay,
   malformed ciphertext, and grant-revocation tests.
 - [x] run the direct-chat tests and the whole suite. commit the core slice.
@@ -168,18 +169,18 @@ this does not permit weakening atomic writes or authentication here.
 
 ## task 4: real ncurses UI and independent-process proof
 
-**files:** implement im-tui, PTY runner, Linux Dockerfile, usage docs,
-and `docs/evidence/03-first-chat.md`. keep terminal capture in memory only.
+**files:** implement im-tui, PTY runner, Linux Dockerfile, usage docs, and
+`docs/evidence/03-first-chat.md`. keep terminal capture in memory only.
 
 **interfaces:** consume the task-3 client commands through one background
-profile worker with bounded command and event channels. the UI renders
-only immutable snapshots. the worker owns the vault and MLS state.
+profile worker with bounded command and event channels. the UI renders only
+immutable snapshots. the worker owns the vault and MLS state.
 
-the TUI keys are `n` for new chat/import, `i` for create invitation,
-Enter to open a selected chat or send a composed line, arrows for list
-selection and scrolling, `v` for verification, Escape for back, and `q`
-to quit from the list. text-entry views treat letters as input, not global
-shortcuts. verification confirmation uses the displayed snapshot.
+the TUI keys are `n` for new chat/import, `i` for create invitation, Enter
+to open a selected chat or send a composed line, arrows for list selection
+and scrolling, `v` for verification, Escape for back, and `q` to quit from
+the list. text-entry views treat letters as input, not global shortcuts.
+verification confirmation uses the displayed snapshot.
 
 - [x] write a failing PTY scenario that starts an actual server and two
   actual TUI binaries, initializes profiles, shares an invitation in
@@ -187,10 +188,11 @@ shortcuts. verification confirmation uses the displayed snapshot.
 - [x] implement actual ncurses setup/unlock, list, import/export view,
   conversation, composition, verification, resize, and safe exit.
 - [x] keep network polling and password derivation off the UI thread.
-  sanitize remote control characters and keep status outside message text.
+      sanitize remote control characters and keep status outside message
+      text.
 - [x] extend PTY evidence to compare both real verification codes and
-  confirm through UI keys. restart both clients and prove saved history,
-  verification, and one visible copy of each received message.
+      confirm through UI keys. restart both clients and prove saved
+      history, verification, and one visible copy of each received message.
 - [x] add a hostile-text UI test that cannot forge a verified status line.
   validate UTF-8 text, a narrow terminal, and a resize while composing.
 - [x] run `cargo fmt --check`, `cargo test`, and the PTY runner natively.
@@ -202,18 +204,18 @@ shortcuts. verification confirmation uses the displayed snapshot.
 
 ## final review and completion audit
 
-use a fresh code reviewer for the whole implementation against the
-approved design, both contracts, threat model, and the five review-focus
-items. fix important findings with failing regression tests followed by
-the focused test and green whole suite. record any deferred minor items.
+use a fresh code reviewer for the whole implementation against the approved
+design, both contracts, threat model, and the five review-focus items. fix
+important findings with failing regression tests followed by the focused
+test and green whole suite. record any deferred minor items.
 
 step one requires the approved design, this reviewed plan, and commits.
-step two requires the real storage proof and its repeatable commands.
-step three requires actual independent TUI processes on macOS and Linux,
-not screenshots, mocks, or a compile-only result.
+step two requires the real storage proof and its repeatable commands. step
+three requires actual independent TUI processes on macOS and Linux, not
+screenshots, mocks, or a compile-only result.
 
-the final report maps all three steps to concrete evidence and commits.
-do not mark the goal complete while an explicit required proof is missing.
+the final report maps all three steps to concrete evidence and commits. do
+not mark the goal complete while an explicit required proof is missing.
 
 ## links and references
 

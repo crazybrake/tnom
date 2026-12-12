@@ -21,8 +21,8 @@ its exact fields and wire format remain to be designed.
 
 the accepted user flow is:
 
-1. Alice creates an invitation in the client and shares it with Bob
-   outside the messenger.
+1. Alice creates an invitation in the client and shares it with Bob outside
+   the messenger.
 2. Bob selects the new-chat action and imports the invitation text.
 3. the clients validate the setup data and establish the contact. both
    users can then exchange messages in the chat.
@@ -46,8 +46,8 @@ not create duplicate contacts or chats.
 
 - the new-chat action can accept invitation text without a user directory.
 - the inviter does not need to approve the same contact setup again.
-- an invitation can be forwarded before use. its holder must not be
-  treated as a verified real-world person solely because they used it.
+- an invitation can be forwarded before use. its holder must not be treated
+  as a verified real-world person solely because they used it.
 - contact identity checks remain part of the security design. a successful
   protocol exchange must not be shown as completed human verification.
 - stored invitation data and setup state follow the encrypted-storage

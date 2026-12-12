@@ -469,8 +469,10 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 
 ## documents
 
-- [publication](publication.md): source export and private audit boundaries.
-- [licensing](licensing.md): MIT, dependency inventory, and distribution gates.
+- [publication](publication.md): source export and private audit
+  boundaries.
+- [licensing](licensing.md): MIT, dependency inventory, and distribution
+  gates.
 - [testing](../TESTING.md): the kinds of tests, how to run them, coverage.
 - [README](../README.md): for people: status, build, usage. not a task
   guide.

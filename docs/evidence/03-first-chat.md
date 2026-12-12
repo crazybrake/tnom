@@ -18,10 +18,10 @@ driver is `0fd1f0b`. no Rust or Cargo file changed between those commits.
 | Linux aarch64 | 119 passed, one helper ignored | 81 passed | 0 |
 
 both runs submit distinct raw-burst and paced messages. the recipient's
-real UI reconstructs each complete 32768-byte message, including all
-10000 wide glyphs, and compares it with the intended string in memory.
-each message has an authenticated receipt. the single historical intake
-counter observation is not used as evidence of accepted message content.
+real UI reconstructs each complete 32768-byte message, including all 10000
+wide glyphs, and compares it with the intended string in memory. each
+message has an authenticated receipt. the single historical intake counter
+observation is not used as evidence of accepted message content.
 
 ## process proof
 
@@ -32,8 +32,8 @@ ANSI-only mock. the test uses real TCP and pinned TLS connections.
 
 all setup and conversation actions use visible UI prompts and keys. the
 runner has no test-only shortcut for identity verification or chat setup.
-it compares both actual generated identity codes in memory and confirms
-the displayed values through the UI.
+it compares both actual generated identity codes in memory and confirms the
+displayed values through the UI.
 
 the scenario covers:
 
@@ -42,8 +42,8 @@ the scenario covers:
 - invitation creation, exact copy, import, and selected-chat entry.
 - initially unverified peers and distinct setup, connection, and delivery
   status displays.
-- actual bidirectional Unicode text, server acceptance while the peer
-  is stopped, and authenticated peer receipt after it resumes.
+- actual bidirectional Unicode text, server acceptance while the peer is
+  stopped, and authenticated peer receipt after it resumes.
 - independent code comparison and explicit confirmation on both clients.
 - a narrow verification view that refuses partial-code confirmation.
 - resizing while composing a nonempty Unicode draft, then restoring the
@@ -64,9 +64,9 @@ output files. the SQLCipher foundation tests separately establish cipher
 settings, journal behavior, and rejection without a database key.
 
 terminal screens and generated secrets remain in process memory. report
-output contains named assertions, counters, and platform information.
-the runner removes its temporary profiles after scanning them. it does
-not save private terminal recordings.
+output contains named assertions, counters, and platform information. the
+runner removes its temporary profiles after scanning them. it does not save
+private terminal recordings.
 
 ## native reproduction
 
@@ -83,16 +83,16 @@ python3 -m venv .cache/pty-venv
 ```
 
 the observed runs used an already-populated Cargo cache with `--offline`.
-the actual cache location was `/private/tmp/im-cargo-home` on macOS.
-socket tests and the runner needed execution outside the sandbox's
-loopback restriction. this is an execution-environment requirement,
-not an alternative protocol implementation.
+the actual cache location was `/private/tmp/im-cargo-home` on macOS. socket
+tests and the runner needed execution outside the sandbox's loopback
+restriction. this is an execution-environment requirement, not an
+alternative protocol implementation.
 
 ## Linux reproduction
 
 the Dockerfile pins the Rust 1.99.1 bookworm base image by digest and
-installs native ncurses development files and the PTY runner packages.
-use a running local Docker engine:
+installs native ncurses development files and the PTY runner packages. use
+a running local Docker engine:
 
 ```sh
 docker build -f tests/linux/Dockerfile -t im-first-chat-linux .
@@ -141,8 +141,8 @@ security setting was changed as part of the proof.
 | real server and two ncurses clients | both platform suites and PTY runs |
 
 the actual TLS integration test also reopens both client profiles and the
-encrypted server while a message is pending in each delivery direction.
-the independent review's six Important findings were fixed with observed
+encrypted server while a message is pending in each delivery direction. the
+independent review's six Important findings were fixed with observed
 failing regressions followed by passing focused tests and the full suite.
 deferred minor findings and all executor rulings are recorded separately.
 

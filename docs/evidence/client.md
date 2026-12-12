@@ -41,8 +41,8 @@ the direct-chat suite checks:
 - a failed receive neither emits a receipt nor ACKs its service entry;
   retry after removing the storage fault accepts exactly one message.
 - an actual authenticated signing-key replacement blocks sending and
-  confirmation, preserves the old code, and stays blocked after restart.
-  a modified replacement packet cannot block the verified contact.
+  confirmation, preserves the old code, and stays blocked after restart. a
+  modified replacement packet cannot block the verified contact.
 - the owner retains the ID and capability data needed to revoke an
   invitation grant; a revoked grant cannot finish setup.
 - lost put responses retry the same envelope ID and exact ciphertext,
@@ -51,16 +51,16 @@ the direct-chat suite checks:
   receipt and creates no second history entry.
 - a full page of future-epoch packets does not hide the required creator
   commit. all 32 messages apply after that commit, without early ACK.
-- authenticated text that precedes setup acceptance stays pending,
-  survives client reopen, and is delivered exactly once after acceptance.
+- authenticated text that precedes setup acceptance stays pending, survives
+  client reopen, and is delivered exactly once after acceptance.
 - one failed transport turn makes one post attempt for 20 queued messages,
   then allows the same client to save a draft.
 - expired and revoked routes reject new sends, preserve drafts and queued
   history, and expose typed delivery problems after profile reopen.
 
-the real TLS test closes both clients and the encrypted service store
-while one message is server accepted and another exists only in a durable
-client outbox. reopening with the stored certificate preserves the pin,
+the real TLS test closes both clients and the encrypted service store while
+one message is server accepted and another exists only in a durable client
+outbox. reopening with the stored certificate preserves the pin,
 verification, history, draft, and both delivery paths. both peers exchange
 new messages after this restart. closed application files are scanned for
 independent synthetic plaintext markers.
@@ -70,17 +70,17 @@ encoding, field limits, time bounds, credential and KeyPackage binding,
 invalid signatures, suites, trailing bytes, and password-protected
 KeyPackage persistence.
 
-the crypto adapter suite checks real groups, creator authority, exactly
-two members, signed replacement commits and proposals, forged changes,
-future epochs, bounded out-of-order decryption, and SQL storage errors.
-a storage error remains retryable; it is not classified as a disposable
-invalid packet.
+the crypto adapter suite checks real groups, creator authority, exactly two
+members, signed replacement commits and proposals, forged changes, future
+epochs, bounded out-of-order decryption, and SQL storage errors. a storage
+error remains retryable; it is not classified as a disposable invalid
+packet.
 
 ## observed regressions
 
-the initial four client scenarios failed at explicit missing-feature
-stubs. after implementation, all four passed. later failing behavioral
-tests exposed three additional issues:
+the initial four client scenarios failed at explicit missing-feature stubs.
+after implementation, all four passed. later failing behavioral tests
+exposed three additional issues:
 
 1. grant IDs were discarded after creation, preventing owner revocation.
    they are now saved with the issued grant and inbound contact route.
@@ -88,8 +88,8 @@ tests exposed three additional issues:
    receipt. a durable hash-to-reply mapping and message-bound receipt
    relation now preserve and retry the original envelope.
 3. 32 future-epoch packets hid a later commit behind the first fetch page.
-   the bounded optional fetch cursor now visits later pages and wraps
-   after an empty page. pending entries remain unacknowledged.
+   the bounded optional fetch cursor now visits later pages and wraps after
+   an empty page. pending entries remain unacknowledged.
 
 the independent review added setup-order, bounded-work, and expiry/status
 regressions. their failures and fixes are recorded in the review report.
@@ -103,8 +103,8 @@ dependency cycle. it does not add a runtime service or protocol role.
 
 the application record is one bounded encrypted JSON value alongside the
 actual MLS tables. this preserves transaction atomicity but costs O(n)
-record updates and limits the serialized application state to 16 MiB.
-the PoC also bounds chats, invitations, pending outbox, and replay records.
+record updates and limits the serialized application state to 16 MiB. the
+PoC also bounds chats, invitations, pending outbox, and replay records.
 write grants expire within seven days; renewal is later work.
 
 these tests prove core and real TLS behavior. actual ncurses processes,

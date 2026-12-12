@@ -10,18 +10,19 @@ build a privacy-oriented messenger in Rust with private 1:1 and group
 chats, end-to-end encryption (E2EE), durable asynchronous message delivery,
 and a transport-independent architecture.
 
-the first version uses a conventional reachable server to store **only
-encrypted message envelopes** and provide asynchronous delivery. client
-stages are a terminal application, a macOS GUI, and an iPhone app. Tor
-transport is a later, separate stage: place the storage service behind a
-Tor v3 onion service and connect clients through Tor. later stages may add
-opportunistic direct peer-to-peer synchronization, multiple storage
+the first version uses a conventional reachable server to store
+**only encrypted message envelopes** and provide asynchronous delivery.
+client stages are a terminal application, a macOS GUI, and an iPhone app.
+Tor transport is a later, separate stage: place the storage service behind
+a Tor v3 onion service and connect clients through Tor. later stages may
+add opportunistic direct peer-to-peer synchronization, multiple storage
 services, audio calls, and video calls.
 
 no phone number, public user directory, or mandatory global account should
-be required by the messaging protocol. privacy is a design objective, **not
-a promise of perfect anonymity**: the initial server can still observe IP
-addresses, connection times, queue accesses, and traffic patterns.
+be required by the messaging protocol. privacy is a design objective,
+**not a promise of perfect anonymity**: the initial server can still
+observe IP addresses, connection times, queue accesses, and traffic
+patterns.
 
 ## 2. agreed decisions
 
@@ -45,15 +46,15 @@ addresses, connection times, queue accesses, and traffic patterns.
 8. **calls are future work**. reserve architectural separation for call
    signaling, media encryption, and independent pluggable media transports;
    do not implement them in the initial MVP.
-9. **platform order:** an interactive terminal client on Linux and
-   macOS first, then a macOS GUI, then an iPhone app (iOS). use Rust for
-   the shared core. mobile UI integration and background restrictions need
+9. **platform order:** an interactive terminal client on Linux and macOS
+   first, then a macOS GUI, then an iPhone app (iOS). use Rust for the
+   shared core. mobile UI integration and background restrictions need
    platform-specific design before the mobile stage.
 10. **terminal interaction:** open a chat list with Ctrl-K and `/chats`;
     allow selecting an existing chat or creating a new one; open the
     selected conversation for reading and composing messages. use a
-    one-time invitation to start a chat with
-    a new contact; its protocol and encoding remain to be designed.
+    one-time invitation to start a chat with a new contact; its protocol
+    and encoding remain to be designed.
 11. **encrypted persistence:** no user data or secrets may be persisted in
     plaintext. this includes history, drafts, contacts, chat metadata,
     identity keys, MLS state, delivery state, and connection settings.
@@ -63,13 +64,13 @@ addresses, connection times, queue accesses, and traffic patterns.
     persist neither the password nor the unwrapped database key. do not
     depend on Apple Keychain for key storage. exact algorithms, recovery,
     and system-level persistence requirements still need review.
-13. **identity scope:** each chat has its own identity for each member.
-    no identity is shared between chats. see ADR 0004, which replaces the
+13. **identity scope:** each chat has its own identity for each member. no
+    identity is shared between chats. see ADR 0004, which replaces the
     earlier rule of one identity for each user.
 14. **chat logs:** each chat has its own log on the server, with separate
-    read, write, and manage tokens. the server sees one network address
-    for the logs of one client. see ADR 0004, which replaces the earlier
-    rule of one incoming queue for each client.
+    read, write, and manage tokens. the server sees one network address for
+    the logs of one client. see ADR 0004, which replaces the earlier rule
+    of one incoming queue for each client.
 15. **contact consent:** creating and sharing a one-time invitation gives
     consent to establish a contact. the other user selects a new chat and
     imports the invitation. no second approval is required. possession of
@@ -77,9 +78,9 @@ addresses, connection times, queue accesses, and traffic patterns.
 16. **visible key verification:** every client, including the terminal
     client, must show a contact key verification status and provide a
     cryptographic value users can compare. do not present an encrypted
-    connection alone
-    as proof that a peer's key was not replaced. the display format,
-    verification method, and sending policy still need design.
+    connection alone as proof that a peer's key was not replaced. the
+    display format, verification method, and sending policy still need
+    design.
 
 ## 3. non-goals for MVP
 
@@ -183,9 +184,9 @@ needed by the protocol. specify:
 - test transport for deterministic failures, reorder, delay, disconnection.
 
 for the first stage, implement TLS to a conventional server. Tor-onion
-addressing and Arti integration remain an isolated adapter and are **not
-required to ship MVP**. avoid leaking remote IP endpoints or DNS concepts
-into the core data model.
+addressing and Arti integration remain an isolated adapter and are
+**not required to ship MVP**. avoid leaking remote IP endpoints or DNS
+concepts into the core data model.
 
 ### 5.2 server protocol (candidate operations)
 
@@ -211,10 +212,10 @@ and anti-abuse controls **without knowing plaintext**. define
 denial-of-service and open-registration policy before making a public
 service.
 
-the first version uses **one incoming queue per client** for all chats.
-the client authenticates and processes envelopes before assigning them to
-local conversations. the server can correlate traffic addressed to that
-queue. separate read and write permissions are required; exact credential
+the first version uses **one incoming queue per client** for all chats. the
+client authenticates and processes envelopes before assigning them to local
+conversations. the server can correlate traffic addressed to that queue.
+separate read and write permissions are required; exact credential
 distribution, revocation, and group fan-out remain to be designed. see
 [the queue decision](docs/adr/0001-single-client-inbox.md) for alternatives
 and consequences.
@@ -310,9 +311,9 @@ protection of operational secrets separately from client passwords. do not
 log message bodies or secret credentials. logging/metrics must avoid
 leaking queue secrets and minimize stable identifying data.
 
-decide how private-state backups work. a server ciphertext archive **cannot
-by itself** restore lost MLS secrets. backup encryption keys must remain
-under participant control.
+decide how private-state backups work. a server ciphertext archive
+**cannot by itself** restore lost MLS secrets. backup encryption keys must
+remain under participant control.
 
 ## 6. protocol and wire format
 
@@ -447,8 +448,9 @@ loss or duplicate display.
   congestion and TCP head-of-line blocking in Tor.
 - MLS-authenticated media key establishment / media E2EE; investigate
   SFrame and correct rekeying on membership changes.
-- a direct UDP/WebRTC mode may expose IP addresses: **never silently
-  downgrade anonymity**; explicit user consent for each less-private mode.
+- a direct UDP/WebRTC mode may expose IP addresses:
+  **never silently downgrade anonymity**; explicit user consent for each
+  less-private mode.
 - call signaling needs near-real-time delivery; expired offers must not
   ring hours later.
 - mobile background execution, push metadata exposure, and OS restrictions
@@ -479,9 +481,8 @@ loss or duplicate display.
    agreed single incoming queue per client?
 3. which metadata is exposed by queue access and group fan-out, given the
    accepted shared-queue correlation? is public server access anonymous,
-   invite-only, or rate-limited by bearer capabilities?
-   a candidate answer, anonymous one-time tokens, is in the
-   [backlog](docs/backlog.md).
+   invite-only, or rate-limited by bearer capabilities? a candidate answer,
+   anonymous one-time tokens, is in the [backlog](docs/backlog.md).
 4. what is the credential model for MLS group membership, and how do
    participants authenticate newly published KeyPackages?
 5. what is the exact ordering/concurrency strategy for MLS commits and
@@ -503,9 +504,9 @@ loss or duplicate display.
 12. what is the minimum protocol feature set that preserves future support
     for Tor and encrypted media signaling without adding unused complexity
     now?
-13. which key verification value and display format should the clients
-    use? may users send before the first comparison, and what happens when
-    a verified key changes? how is current group membership checked?
+13. which key verification value and display format should the clients use?
+    may users send before the first comparison, and what happens when a
+    verified key changes? how is current group membership checked?
 
 ## 11. engineering expectations
 

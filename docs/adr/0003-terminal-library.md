@@ -8,9 +8,9 @@ ncurses choice in the first-chat design for the terminal client.
 ## context
 
 the first terminal client used ncurses. the owner rejected its interface
-and asked for a slash-command client on the level of Claude Code and
-Codex. the new client needs Shift-Enter, bracketed paste, multi-line input,
-and later terminal images. a later graphical client must keep the same
+and asked for a slash-command client on the level of Claude Code and Codex.
+the new client needs Shift-Enter, bracketed paste, multi-line input, and
+later terminal images. a later graphical client must keep the same
 functions.
 
 ncurses does not parse these key modes or paste events, and its screen

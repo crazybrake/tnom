@@ -20,8 +20,8 @@ out of scope:
 - Linux and Windows builds. the choice of GPUI keeps them possible.
 - a background service that lets both clients use one profile at the same
   time. this comes later as its own design.
-- a signed and notarized `.app` or `.dmg`. the owner has no Apple
-  Developer ID. a person starts the app with "Open" in the context menu.
+- a signed and notarized `.app` or `.dmg`. the owner has no Apple Developer
+  ID. a person starts the app with "Open" in the context menu.
 - an invitation that also connects to a server. see "server code".
 
 ## goals
@@ -51,8 +51,8 @@ out of scope:
 other toolkits that we compared:
 
 - iced: its update model fits `im-app`, but it is less smooth.
-- SwiftUI with a Rust core by UniFFI: most native, but the view is not
-  Rust and works only on macOS.
+- SwiftUI with a Rust core by UniFFI: most native, but the view is not Rust
+  and works only on macOS.
 
 ## architecture
 
@@ -88,9 +88,9 @@ two small changes to `im-app`:
 - actions on a member take a name now. a button knows the `MemberId`, and
   an alias can be equal to another local name. new actions take a
   `MemberId`: `SetRoleOf`, `RemoveMember`, `AliasOf`, `ShowVerifyMember`.
-- an unlock failure is one text now. `im-gui` must know the reason,
-  because it deletes the Keychain entry only after a wrong password, never
-  when the profile is busy. a new event `Event::UnlockFailed` carries
+- an unlock failure is one text now. `im-gui` must know the reason, because
+  it deletes the Keychain entry only after a wrong password, never when the
+  profile is busy. a new event `Event::UnlockFailed` carries
   `UnlockFailure::{Busy, Password, Other}`.
 
 the `Availability` and `Place` data from `commands.rs` tell `im-gui` which
@@ -126,14 +126,14 @@ toolkit replaces only the views.
   directory when it opens the vault. it keeps the file descriptor open
   until the client stops. the operating system releases the lock when the
   process stops, also after a crash.
-- a second client, of either kind, gets the error `ProfileBusy`. `im`
-  shows "the profile is open in another im client; close it first".
-  `im-gui` shows the same text with a "Try again" button.
+- a second client, of either kind, gets the error `ProfileBusy`. `im` shows
+  "the profile is open in another im client; close it first". `im-gui`
+  shows the same text with a "Try again" button.
 - the lock also stops two terminal clients on one profile. today nothing
   stops this, and two writers of MLS state can use one key twice.
 - `im` asks for the password as today. `im-gui` keeps it in the Keychain.
-  if the Keychain password does not open the profile, `im-gui` deletes
-  the entry and asks for the password.
+  if the Keychain password does not open the profile, `im-gui` deletes the
+  entry and asks for the password.
 
 ## server code
 
@@ -141,11 +141,11 @@ the server code holds the endpoint, the pin, and the enrollment secret in
 one string, so that a person pastes one value.
 
 - format: `ims1:` and base64url with no padding of: version byte `1`,
-  endpoint length (2 bytes, big endian, 1 to 1024), endpoint UTF-8
-  bytes, pin (32 bytes), enrollment (32 bytes), and the first 4 bytes of
-  SHA-256 over the earlier bytes. the checksum finds a typing error
-  before any network request. the decoder ignores white space and box
-  characters, as `/join` does.
+  endpoint length (2 bytes, big endian, 1 to 1024), endpoint UTF-8 bytes,
+  pin (32 bytes), enrollment (32 bytes), and the first 4 bytes of SHA-256
+  over the earlier bytes. the checksum finds a typing error before any
+  network request. the decoder ignores white space and box characters, as
+  `/join` does.
 - `imd` puts the value of the new option `--public-endpoint HOST:PORT` in
   the code. the default is the `--listen` value. a listen address such as
   `0.0.0.0:7443` is not a value that clients can use, so `imd` refuses to
@@ -156,20 +156,20 @@ one string, so that a person pastes one value.
   QR code to the controlling terminal, the same place as `Enrollment:`.
   `imd --rotate-enrollment` gives a new code.
 - the code holds a secret. the clients treat it as `im1:`: it is not a
-  draft, it is not sent as a message, and it stays in `Zeroizing` memory.
-  a paste of `ims1:` in a composer is refused with a hint.
+  draft, it is not sent as a message, and it stays in `Zeroizing` memory. a
+  paste of `ims1:` in a composer is refused with a hint.
 - the first-start form of `im` and the `/enroll` panel accept `ims1:`. the
   three separate fields stay under "advanced" in both clients.
 - for a new enrollment, a client uses only the enrollment part. if the
-  endpoint of the code is not the endpoint of the profile, it refuses
-  with "this server code is for another server".
+  endpoint of the code is not the endpoint of the profile, it refuses with
+  "this server code is for another server".
 - `docs/protocol.md` gets a section about the format. the wire protocol
   does not change.
 
 ## screens
 
-the window has three columns: the chat list, the open chat, and an
-optional "Info" panel. the theme follows the system light or dark mode.
+the window has three columns: the chat list, the open chat, and an optional
+"Info" panel. the theme follows the system light or dark mode.
 
 ```text
 +--------------+------------------------------+-------------+
@@ -229,9 +229,9 @@ banners above the feed show `history_differs`, missed history, and other
 chat problems, with the texts of `im-app`. a reader sees "read only" in
 place of the composer.
 
-messages show a clock while they wait, one check when the server has
-them, and two checks when delivered, as the terminal client shows. the
-chat list shows unread counts, and the feed shows a "new messages" line.
+messages show a clock while they wait, one check when the server has them,
+and two checks when delivered, as the terminal client shows. the chat list
+shows unread counts, and the feed shows a "new messages" line.
 
 ### composer
 
@@ -255,15 +255,15 @@ ID; notification; badge. the tests use a fake.
 
 ### Keychain and Touch ID
 
-the Keychain entry holds the profile password. the service is `im`, and
-the account is the absolute profile path, so each profile has its own
-entry. the password stays in `Zeroizing` memory.
+the Keychain entry holds the profile password. the service is `im`, and the
+account is the absolute profile path, so each profile has its own entry.
+the password stays in `Zeroizing` memory.
 
 - plan A: an entry with `SecAccessControl` and `biometryCurrentSet`. the
-  Secure Enclave protects it. a change of enrolled fingers makes the
-  entry invalid, and `im-gui` asks for the password one time.
-- plan B: a normal entry that the Keychain ties to the app signature, and
-  a `LAContext` Touch ID check before the app reads it.
+  Secure Enclave protects it. a change of enrolled fingers makes the entry
+  invalid, and `im-gui` asks for the password one time.
+- plan B: a normal entry that the Keychain ties to the app signature, and a
+  `LAContext` Touch ID check before the app reads it.
 
 plan A can need an entitlement and a Team ID. the first plan step is a
 spike that finds which plan works with an ad-hoc or Personal Team
@@ -313,16 +313,16 @@ message text, names, or codes.
 - `im-core`: a second open of a locked profile gives `ProfileBusy`, also
   from a second process; an open after close works. `ims1:` round trip,
   checksum error, unknown version, and `Zeroizing`.
-- `im-app`: the member actions by `MemberId` and `Event::UnlockFailed`.
-  the tests of `im-tui` pass.
+- `im-app`: the member actions by `MemberId` and `Event::UnlockFailed`. the
+  tests of `im-tui` pass.
 - `im-gui` `model/`: most unit tests. they check which actions show for
   each role, which banners show, the notification text with and without
   "show message text", and the badge number.
 - `im-gui` views: `gpui::TestAppContext` with no window. a click on Delete
   sends `Command::DeleteMessage`. a paste of `im1:` opens the join dialog
   and sends nothing.
-- `Platform`: a fake in tests. tests with the real Keychain are
-  `#[ignore]` and run by hand on macOS.
+- `Platform`: a fake in tests. tests with the real Keychain are `#[ignore]`
+  and run by hand on macOS.
 - `im-evidence`: a real server, a client from the `im-gui` model, and a
   terminal client on the same profile, one after the other. a message sent
   in one shows in the other after restart.
@@ -335,8 +335,8 @@ message text, names, or codes.
 
 1. spike, thrown away: Keychain and Touch ID with an ad-hoc signature; a
    GPUI window with a virtual list of 10000 rows to measure smoothness.
-2. core: profile lock, unlock failure reasons, `ims1:` in `im-core`,
-   `imd`, and `im`, member actions by `MemberId`.
+2. core: profile lock, unlock failure reasons, `ims1:` in `im-core`, `imd`,
+   and `im`, member actions by `MemberId`.
 3. graphical client base: start, first start, unlock, chat list, feed,
    composer, direct chat, invitation, verification.
 4. groups: members, roles, rights, invitations and links, requests, names,
@@ -345,13 +345,13 @@ message text, names, or codes.
 6. documents and checks: README, threat model, protocol, checklist, full
    test run.
 
-the first plan covers phases 1 to 3. the second plan covers phases 4 to
-6, after the owner checks the first.
+the first plan covers phases 1 to 3. the second plan covers phases 4 to 6,
+after the owner checks the first.
 
 ## spike results
 
-the spike ran on 2026-11-07 on macOS with Xcode 27.2, the Metal
-Toolchain, and rustc 1.99.1. the code was thrown away.
+the spike ran on 2026-11-07 on macOS with Xcode 27.2, the Metal Toolchain,
+and rustc 1.99.1. the code was thrown away.
 
 | item | result | decision |
 | --- | --- | --- |
@@ -364,19 +364,18 @@ Toolchain, and rustc 1.99.1. the code was thrown away.
 
 notes for the table:
 
-- crate pair: `gpui-component` 0.6.6 to 0.9.0 depend on `gpui-pre`, not
-  on `gpui`. only `gpui-component` 0.5.0 and older use `gpui 0.2.2`. the
+- crate pair: `gpui-component` 0.6.6 to 0.9.0 depend on `gpui-pre`, not on
+  `gpui`. only `gpui-component` 0.5.0 and older use `gpui 0.2.2`. the
   decision is `gpui-pre =0.3.11`, `gpui-component =0.9.0`, and
-  `gpui-pre-platform =0.3.11`
-  (with feature `font-kit`).
+  `gpui-pre-platform =0.3.11` (with feature `font-kit`).
 - build: the Metal Toolchain comes with
   `xcodebuild -downloadComponent MetalToolchain`.
-- 10000 rows: the window has a virtual list of 10000 rows of 1 to 5
-  lines and a text input. frame drops, 120 Hz scroll, and IME (Russian
-  layout, emoji picker) need the owner.
+- 10000 rows: the window has a virtual list of 10000 rows of 1 to 5 lines
+  and a text input. frame drops, 120 Hz scroll, and IME (Russian layout,
+  emoji picker) need the owner.
 - test support: `gpui-pre` with feature `test-support` builds. a
-  `#[gpui::test]` with `TestAppContext` passes. view models stay pure
-  Rust, and a view test can use `TestAppContext`.
+  `#[gpui::test]` with `TestAppContext` passes. view models stay pure Rust,
+  and a view test can use `TestAppContext`.
 - Keychain A: `SecItemAdd` with `biometryCurrentSet` gives `-34018`
   (errSecMissingEntitlement), in the data protection keychain and in the
   file keychain. a Personal Team signature is not tried and needs the
@@ -386,9 +385,9 @@ notes for the table:
   once, because the spike had no window session. the Touch ID check must
   run in the GUI app. the prompt text needs the owner.
 - Keychain B decision: biometry is not verified and needs the owner.
-- plan B limit: the item is a plain generic password. only the code of
-  the app does the Touch ID check, not the OS. the Keychain access rule
-  ties the item to the app signature and stops other programs.
+- plan B limit: the item is a plain generic password. only the code of the
+  app does the Touch ID check, not the OS. the Keychain access rule ties
+  the item to the app signature and stops other programs.
 
 the GPUI names that compiled. the dependency lines are:
 
@@ -398,83 +397,79 @@ gpui-component = "=0.9.0"
 gpui-pre-platform = { version = "=0.3.11", features = ["font-kit"] }
 ```
 
-the feature `font-kit` is required. without it GPUI uses a text system
-that has no fonts, draws no text, and only writes a `log` warning. im-gui
-checks the font list at start and quits when it is empty.
+the feature `font-kit` is required. without it GPUI uses a text system that
+has no fonts, draws no text, and only writes a `log` warning. im-gui checks
+the font list at start and quits when it is empty.
 
-with `gpui-pre` renamed to `gpui`, the code imports `gpui::*`. the
-platform crate is used as `gpui_platform::application()`.
+with `gpui-pre` renamed to `gpui`, the code imports `gpui::*`. the platform
+crate is used as `gpui_platform::application()`.
 
 - start: `let app = gpui_platform::application();`, then
-  `app.run(|cx: &mut App| { ... })`. `gpui_component::init(cx)` comes
-  first in the closure.
-- window: `cx.open_window(WindowOptions::default(), |window, cx| ...)`.
-  the closure returns `cx.new(|cx| Root::new(view, window, cx))`, with
+  `app.run(|cx: &mut App| { ... })`. `gpui_component::init(cx)` comes first
+  in the closure.
+- window: `cx.open_window(WindowOptions::default(), |window, cx| ...)`. the
+  closure returns `cx.new(|cx| Root::new(view, window, cx))`, with
   `gpui_component::Root`. `cx.activate(true)` brings the app to the front.
 - virtual list: `gpui_component::v_virtual_list(view, "id", sizes, f)`.
-  `view` is `cx.entity()`. `sizes` is `Rc<Vec<Size<Pixels>>>`, one size
-  for each row. `f` takes `(&mut V, Range<usize>, &mut Window,
-  &mut Context<V>)` and returns `Vec<impl IntoElement>`. every row needs
-  its height in `sizes` first.
+  `view` is `cx.entity()`. `sizes` is `Rc<Vec<Size<Pixels>>>`, one size for
+  each row. `f` takes
+  `(&mut V, Range<usize>, &mut Window, &mut Context<V>)` and returns
+  `Vec<impl IntoElement>`. every row needs its height in `sizes` first.
 - text input: `gpui_component::input::{Input, InputState}`.
   `cx.new(|cx| InputState::new(window, cx))` makes the state, and
   `Input::new(&state)` draws it. a multi-line field is `TextareaState` and
   `Textarea` in the same module (not run).
-- timer task: `window.spawn(cx, async move |cx| loop {
-  cx.background_executor().timer(Duration::from_secs(1)).await;
-  let _ = entity.update(cx, |this, cx| { ...; cx.notify(); });
-  }).detach()`.
+- timer task:
+  `window.spawn(cx, async move |cx| loop { cx.background_executor().timer(Duration::from_secs(1)).await; let _ = entity.update(cx, |this, cx| { ...; cx.notify(); }); }).detach()`.
 - Dock reopen: `app.on_reopen(|cx| { ... })` on the value from
-  `gpui_platform::application()`, before `app.run`. it compiled. a click
-  on the Dock icon was not tested, because the spike had no screen.
+  `gpui_platform::application()`, before `app.run`. it compiled. a click on
+  the Dock icon was not tested, because the spike had no screen.
 - tests: the dev dependency line is
-  `gpui = { package = "gpui-pre", version = "=0.3.11", features =
-  ["test-support"] }` (one line in `Cargo.toml`).
-  `#[gpui::test] fn t(cx: &mut TestAppContext)`, with `use
-  gpui::{AppContext, TestAppContext}`. do not write `use gpui::*` in the
-  test module: the glob import makes `#[test]` resolve to `gpui::test`,
+  `gpui = { package = "gpui-pre", version = "=0.3.11", features = ["test-support"] }`
+  (one line in `Cargo.toml`).
+  `#[gpui::test] fn t(cx: &mut TestAppContext)`, with
+  `use gpui::{AppContext, TestAppContext}`. do not write `use gpui::*` in
+  the test module: the glob import makes `#[test]` resolve to `gpui::test`,
   and the build stops with "recursion limit reached".
 
 ## phase 4 design: groups
 
-the owner approved this section on 2026-11-08. it fills the info panel
-of a group. `im-core` and `im-app` already have each action; the work is
-in `im-gui`. a section shows only when the own role has its right.
+the owner approved this section on 2026-11-08. it fills the info panel of a
+group. `im-core` and `im-app` already have each action; the work is in
+`im-gui`. a section shows only when the own role has its right.
 
-- members (each role): name or alias, own name as a grey hint (`!` for
-  a clash), role, verified mark.
-- member menu: Verify, Set alias, Role (owner, admin, member, reader)
-  with `GRANT`, Remove with `REMOVE`.
+- members (each role): name or alias, own name as a grey hint (`!` for a
+  clash), role, verified mark.
+- member menu: Verify, Set alias, Role (owner, admin, member, reader) with
+  `GRANT`, Remove with `REMOVE`.
 - invite (`INVITE`): a one-time code with QR and Copy; a link form with
-  uses and days, and the fixed rule "Each join needs approval by an
-  owner or admin" (admission update of 2026-11-08).
+  uses and days, and the fixed rule "Each join needs approval by an owner
+  or admin" (admission update of 2026-11-08).
 - invitations (`INVITE`): live codes and links with kind, uses left, and
   expiry; Revoke.
-- requests (owner, or admin with `INVITE`): waiting join requests by
-  name; Approve, Reject;
-  a count in the chat header.
+- requests (owner, or admin with `INVITE`): waiting join requests by name;
+  Approve, Reject; a count in the chat header.
 - group title (`EDIT`): a field for all members.
 - admin rights (owner): check boxes for the rights of the admin role.
 - my name (each role): the own name in the group, done in the redesign.
 - leave (each role): Leave with a confirmation; an owner sees a hint to
   give the owner role first.
 
-- the member menu opens with a right click, with Shift-F10 on the
-  member in focus, and with Enter. Up and Down move in the member list.
-- Set alias and the link form are small sheets with Enter to confirm
-  and Esc to close.
-- Revoke, Approve, and Reject send the 1-based place of the row in the
-  last snapshot, as the terminal commands do. a list that changes
-  between the frame and the click can hit another row; the core checks
-  the right again, and the list is short. actions by ID are a later
-  change of `im-core`.
+- the member menu opens with a right click, with Shift-F10 on the member in
+  focus, and with Enter. Up and Down move in the member list.
+- Set alias and the link form are small sheets with Enter to confirm and
+  Esc to close.
+- Revoke, Approve, and Reject send the 1-based place of the row in the last
+  snapshot, as the terminal commands do. a list that changes between the
+  frame and the click can hit another row; the core checks the right again,
+  and the list is short. actions by ID are a later change of `im-core`.
 - Remove and Leave have a confirmation with Cancel as the default.
 - the answers are the notices of the terminal client, shown as toasts.
 
 tests: pure models for the member rows (alias, hint, clash, role, own
 member) and for the visible sections of each role; GPUI tests that each
-button performs its `Action`; a stand run with a group of three where
-alice is the owner.
+button performs its `Action`; a stand run with a group of three where alice
+is the owner.
 
 ## links and references
 

@@ -103,9 +103,8 @@ terminal.
 
 the iOS client uses Rust and GPUI with native UIKit input. the old
 standalone input experiment is retired; current checks use the production
-backend and native test hosts described in [iOS checks](docs/ios.md).
-iOS Settings > Notifications offers optional background checks, off by
-default.
+backend and native test hosts described in [iOS checks](docs/ios.md). iOS
+Settings > Notifications offers optional background checks, off by default.
 
 these notifications deliberately do not use Apple's Push Notification
 service (APNs). this avoids adding a remote push service, push tokens, and
@@ -1325,10 +1324,10 @@ evidence reports for the exact scope.
 
 ## license
 
-original project work is available under the [MIT license](LICENSE).
-keep its copyright and permission notice when distributing copies or
-substantial portions. dependencies and third-party assets retain their
-own licenses; see [distribution licensing](docs/licensing.md).
+original project work is available under the [MIT license](LICENSE). keep
+its copyright and permission notice when distributing copies or substantial
+portions. dependencies and third-party assets retain their own licenses;
+see [distribution licensing](docs/licensing.md).
 
 ## contribution rules
 

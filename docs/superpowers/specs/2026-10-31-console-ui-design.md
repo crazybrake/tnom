@@ -69,8 +69,8 @@ on it, so that a later GUI gets no command-line code.
 
 this crate only maps terminal events to `Action` values and draws `State`.
 it contains no application logic. the current `ui.rs` is removed. the new
-code has separate modules for layout, message view, composer, overlays,
-and key mapping.
+code has separate modules for layout, message view, composer, overlays, and
+key mapping.
 
 ### `im-core`
 
@@ -87,8 +87,8 @@ the local label stays as it is, and existing messages count as read.
 
 this cycle adds no placeholder types for images. it keeps two properties:
 
-- all pasted content enters the composer through one function that gets
-  the complete paste event.
+- all pasted content enters the composer through one function that gets the
+  complete paste event.
 - the message view computes height per message, not per text line, so that
   a later image block can fit in the view.
 
@@ -115,8 +115,8 @@ chat panel. message text does not stay in terminal scrollback after exit.
 - the top line shows the chat name and verification state. it also shows
   one other chat with unread messages, or the total if there are several.
 - each message line shows time, sender, and text. outgoing messages show
-  `·` for queued, `✓` for accepted by the server, and `✓✓` for received
-  by the peer. a delivery problem appears directly below its message.
+  `·` for queued, `✓` for accepted by the server, and `✓✓` for received by
+  the peer. a delivery problem appears directly below its message.
 - a `new` line marks the first unread message. a chat becomes read when it
   is open and its view is at the bottom.
 - the composer grows up to one third of the screen height. it shows a byte
@@ -129,8 +129,8 @@ chat panel. message text does not stay in terminal scrollback after exit.
 - first start and unlock: a centered form with masked secret fields.
   secrets never enter the message composer.
 - no chats: a short text that names `/invite` and `/join`.
-- changed peer key: a red line below the top line. send is blocked, and
-  the draft stays.
+- changed peer key: a red line below the top line. send is blocked, and the
+  draft stays.
 - `/invite`: an overlay shows the code. `y` copies the code with a system
   clipboard program. over SSH, or with no such program, it uses OSC 52.
   only this explicit key copies the code.
@@ -190,8 +190,8 @@ chat panel. message text does not stay in terminal scrollback after exit.
 many terminals cannot send Shift-Enter as a separate key. the client asks
 for the kitty keyboard protocol when it is available. Ctrl-J always works.
 
-paste uses bracketed paste. pasted line breaks stay in the composer and
-do not send the message.
+paste uses bracketed paste. pasted line breaks stay in the composer and do
+not send the message.
 
 ## command line
 
@@ -226,8 +226,8 @@ passwords are not accepted as arguments.
   is not absolute, it uses `~/.local/share/im/default`. macOS and Linux use
   the same rule, so that the documentation has one path.
 - `-p` or `IM_PROFILE` selects another profile. a value with no `/` is a
-  name in the same directory, so `im -p work` is
-  `~/.local/share/im/work`. a value with `/` is a path.
+  name in the same directory, so `im -p work` is `~/.local/share/im/work`.
+  a value with `/` is a path.
 - the client creates missing parent directories with mode 0700. the first
   start with a missing profile opens the setup form.
 - if the home directory is unknown and no path is given, the client exits
@@ -337,8 +337,8 @@ when a profile does not open. the file exists only after an explicit
   name, server address, password, invitation, or token.
 - data at rest: the same scenario scans the raw bytes of all files in the
   data directories, while the client runs and after it exits. the test
-  fails if a file contains one of these values. the only allowed plain
-  name is the profile directory name.
+  fails if a file contains one of these values. the only allowed plain name
+  is the profile directory name.
 - product name: a test checks the `[[bin]]` names and the help output
   against the `brand` values.
 
@@ -353,8 +353,8 @@ each step leaves the project in a working state with passing tests.
 3. new `im-tui`: replace the interface and remove ncurses.
 4. command line and logs: `im`, `imd`, `clap`, `tracing`, signals, and
    `/debug`.
-5. proof and documents: run both platforms, record evidence, and update
-   the README. add ADR 0003 for the change from ncurses to ratatui and
+5. proof and documents: run both platforms, record evidence, and update the
+   README. add ADR 0003 for the change from ncurses to ratatui and
    crossterm, and update `PROJECT.md` items 9 and 10 and the threat model.
 
 ## dependencies

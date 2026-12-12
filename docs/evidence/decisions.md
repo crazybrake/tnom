@@ -13,8 +13,8 @@ wrong. they do not replace the approved requirements.
 - extract task briefs and maintain the ledger directly when the skill's
   task parser requires uppercase headings that conflict with the project's
   lowercase Markdown rule. the cost is less script support.
-- delegate independent network, queue, and UI files to separate owners;
-  the executor verifies integrated results and commits. the same approach
+- delegate independent network, queue, and UI files to separate owners; the
+  executor verifies integrated results and commits. the same approach
   handles independent review fixes. the cost is interface integration,
   addressed by whole-workspace and real cross-platform process checks.
 - use one fresh whole-branch review followed by a coordinated regression
@@ -29,19 +29,19 @@ wrong. they do not replace the approved requirements.
   or false claims based only on test fixtures; the client regressions
   explicitly exercise that lifecycle.
 - use one bounded encrypted JSON application record beside the real MLS
-  tables, sharing the same connection and transaction. the costs are
-  O(n) application updates and a 16 MiB serialized-record ceiling.
+  tables, sharing the same connection and transaction. the costs are O(n)
+  application updates and a 16 MiB serialized-record ceiling.
 - use a sixth test-only crate, im-evidence, to avoid a production
   core/network/server dependency cycle. the cost is another test package.
-- add optional, default-zero `fetch.after_position` to pass a full page
-  of future-epoch packets without ACKing them. the cost is that a new
-  client's extended request cannot use an older prototype server. update
-  client and server together. queue position remains transport metadata.
+- add optional, default-zero `fetch.after_position` to pass a full page of
+  future-epoch packets without ACKing them. the cost is that a new client's
+  extended request cannot use an older prototype server. update client and
+  server together. queue position remains transport metadata.
 - bound the client to 128 chats, 256 issued invitations, 1000 unsubmitted
-  outbox entries, 10000 replay records, and 16 MiB application state.
-  the cost is that long-running or high-volume use reaches these limits.
-- keep seven-day grant and retention limits with no grant renewal yet.
-  the cost is that indefinite chat operation is not available. expiry,
+  outbox entries, 10000 replay records, and 16 MiB application state. the
+  cost is that long-running or high-volume use reaches these limits.
+- keep seven-day grant and retention limits with no grant renewal yet. the
+  cost is that indefinite chat operation is not available. expiry,
   permission, and quota problems must be visible now, and expired routes
   must preserve drafts while refusing new sends.
 - bound DNS callers while allowing one resolver worker and four waiting
@@ -55,23 +55,23 @@ wrong. they do not replace the approved requirements.
 
 ## evidence and scope
 
-- treat historical RED logs as observations, not independent attestation
-  of their creation time. committed tests, source changes, commands, and
+- treat historical RED logs as observations, not independent attestation of
+  their creation time. committed tests, source changes, commands, and
   recorded results are the reproducible evidence. the cost of overstating
   this would be a false claim about development provenance.
-- keep general groups, owner failover, and full fork recovery for the
-  later group stage. the cost is that the first chat is not a general
-  group messenger.
-- keep the expanded disconnect, loss, and reorder campaign for later.
-  the reproduced setup-order loss remains a required first-chat fix.
-  the cost is that these passing tests are not a general delivery
-  reliability guarantee.
+- keep general groups, owner failover, and full fork recovery for the later
+  group stage. the cost is that the first chat is not a general group
+  messenger.
+- keep the expanded disconnect, loss, and reorder campaign for later. the
+  reproduced setup-order loss remains a required first-chat fix. the cost
+  is that these passing tests are not a general delivery reliability
+  guarantee.
 - keep Tor, graphical macOS and iPhone clients, calls, files, and multiple
   devices for later work. the cost is that those features are unavailable
   in this deliverable.
 - exclude password recovery and hostile whole-profile rollback detection.
-  the costs are possible loss after a forgotten password and acceptance
-  of a restored valid older profile.
+  the costs are possible loss after a forgotten password and acceptance of
+  a restored valid older profile.
 - keep actual power failure, arbitrary swap, dumps, hibernation, backups,
   and terminal recording inside the deployment boundary. process-kill and
   application-file tests do not prove those host properties. the cost of

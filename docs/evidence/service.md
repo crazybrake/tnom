@@ -3,9 +3,9 @@
 ## result
 
 at service commit `ffdab50`, the native workspace passed 51 tests and one
-explicit child helper remains ignored at top level. that helper is run
-by the foundation crash tests. formatting and clippy with denied warnings
-also pass.
+explicit child helper remains ignored at top level. that helper is run by
+the foundation crash tests. formatting and clippy with denied warnings also
+pass.
 
 these checks prove the queue and TLS building blocks. the later complete
 chat and platform results are recorded in the terminal evidence report.
@@ -19,15 +19,15 @@ cargo fmt --all --check
 cargo clippy --offline --workspace --all-targets -- -D warnings
 ```
 
-the real localhost TLS tests needed execution outside the sandbox's
-socket restriction. the test endpoints bound loopback only. the run used
-Darwin arm64 and Rust 1.99.1. Linux runtime proof was pending at that
-stage; the final terminal report records the later passing Linux runs.
+the real localhost TLS tests needed execution outside the sandbox's socket
+restriction. the test endpoints bound loopback only. the run used Darwin
+arm64 and Rust 1.99.1. Linux runtime proof was pending at that stage; the
+final terminal report records the later passing Linux runs.
 
 ## protocol checks
 
-the six im-wire checks cover a real framed request roundtrip, rejecting
-an oversized header before reading the body, strict unknown and duplicate
+the six im-wire checks cover a real framed request roundtrip, rejecting an
+oversized header before reading the body, strict unknown and duplicate
 fields, canonical fixed-size base64, decoded ciphertext limits, and
 redacted credential debug output.
 
@@ -42,8 +42,8 @@ one adversarial test keeps the expected certificate but signs the TLS
 handshake with another private key. the connection is rejected, proving
 that a matching pin alone does not bypass handshake signature checks.
 
-production server TLS helpers also pass positive and timeout checks.
-the connector remains separate from framing and the logical mailbox API.
+production server TLS helpers also pass positive and timeout checks. the
+connector remains separate from framing and the logical mailbox API.
 
 ## queue checks
 
@@ -70,10 +70,10 @@ after enrollment hashes were read inside each creation transaction.
 the server binary adds four checks: help text, explicit setup before first
 creation, redaction of invalid arguments, and connection-slot accounting.
 
-the binary uses masked password entry. enrollment is shown only through
-the controlling terminal on explicit `--setup`. routine output contains
-only the public certificate pin and selected listening address. TLS
-private DER remains in the encrypted server vault; no PEM export exists.
+the binary uses masked password entry. enrollment is shown only through the
+controlling terminal on explicit `--setup`. routine output contains only
+the public certificate pin and selected listening address. TLS private DER
+remains in the encrypted server vault; no PEM export exists.
 
 full operator startup, restart, and client setup are driven by the later
 independent-process terminal evidence runner.

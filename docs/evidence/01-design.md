@@ -24,22 +24,22 @@ independent client processes, and native macOS and Linux execution.
 
 ## independent builder check
 
-a fresh Rust and security reviewer read the design, project, and ADRs.
-the reviewer was asked which important unanswered questions would prevent
-an implementation plan. the reviewer did not edit project files.
+a fresh Rust and security reviewer read the design, project, and ADRs. the
+reviewer was asked which important unanswered questions would prevent an
+implementation plan. the reviewer did not edit project files.
 
 the review raised two questions:
 
-- what authenticates a replacement identity key as belonging to an
-  existing contact?
+- what authenticates a replacement identity key as belonging to an existing
+  contact?
 - may the service observe standard MLS group IDs, epochs, and message
   types, or is a second encryption layer required?
 
 the revised design answers both. the first chat rejects in-place identity
 rotation and reports authenticated replacement attempts for pinned group
-members. an arbitrary server assertion cannot change trusted identity.
-the draft explicitly proposes allowing standard MLS header metadata.
-the owner approved these policy choices as part of M0.
+members. an arbitrary server assertion cannot change trusted identity. the
+draft explicitly proposes allowing standard MLS header metadata. the owner
+approved these policy choices as part of M0.
 
 ## observed toolchain and host
 
@@ -70,28 +70,28 @@ vm.swapusage: total = 3072.00M  used = 1626.25M
 free = 1445.75M  (encrypted)
 ```
 
-the swap result is wrapped above for readability. it is an observation
-at the time of the check, not a fixed deployment value. initial sandboxed
-host and Docker queries failed; authorized read-only checks succeeded.
+the swap result is wrapped above for readability. it is an observation at
+the time of the check, not a fixed deployment value. initial sandboxed host
+and Docker queries failed; authorized read-only checks succeeded.
 
-these checks show a usable native compiler and local Linux engine. they
-do not prove that the project builds or runs on either platform. those
-checks belong to steps two and three.
+these checks show a usable native compiler and local Linux engine. they do
+not prove that the project builds or runs on either platform. those checks
+belong to steps two and three.
 
-FileVault and encrypted swap are relevant environment evidence. they do
-not prove that all OS dumps, hibernation, terminal recordings, or future
+FileVault and encrypted swap are relevant environment evidence. they do not
+prove that all OS dumps, hibernation, terminal recordings, or future
 deployment configurations satisfy the disk requirement.
 
 ## dependency research
 
-the published OpenMLS SQLite provider source specifies version 0.3.0,
-Rust 1.91 or later, and rusqlite 0.37. the application must unify its
-SQLCipher feature selection with that dependency graph. a Rust compiler
-version alone does not establish compatible native libraries.
+the published OpenMLS SQLite provider source specifies version 0.3.0, Rust
+1.91 or later, and rusqlite 0.37. the application must unify its SQLCipher
+feature selection with that dependency graph. a Rust compiler version alone
+does not establish compatible native libraries.
 
-SQLCipher's design documents encrypted database and journal pages, and
-the need to disable other file-based temporary stores. application and
-MLS atomicity is an experiment to run, not a conclusion from those docs.
+SQLCipher's design documents encrypted database and journal pages, and the
+need to disable other file-based temporary stores. application and MLS
+atomicity is an experiment to run, not a conclusion from those docs.
 
 ## implementation evidence
 

@@ -54,22 +54,22 @@ the initial code review also missed it.
 
 the backend now uses the same ownership helper as a small macOS runtime
 test. that test reproduced the ABI panic, then passed with the corrected
-return type. it checks backpointers, lifetimes, and same/null requests.
-all three UIKit checks pass, including a password screen with no typing.
+return type. it checks backpointers, lifetimes, and same/null requests. all
+three UIKit checks pass, including a password screen with no typing.
 renewed review found no remaining actionable issue. the corrected device
 build passed and its update is installed. automatic launch was refused
-because the phone was locked. the owner then confirmed on 2026-11-21
-that cancellation no longer crashes and password entry works. after
-password unlock, the owner typed in the group composer and the new-group
-form. neither showed a password key icon or keyboard flicker.
+because the phone was locked. the owner then confirmed on 2026-11-21 that
+cancellation no longer crashes and password entry works. after password
+unlock, the owner typed in the group composer and the new-group form.
+neither showed a password key icon or keyboard flicker.
 
 ## validation limits
 
 the small UIKit host tests the production native adapter. its window
 pointer adapter substitutes for GPUI ownership. the separate runtime test
-covers the shared ownership helper. the live check covers the two
-reported input paths. no workspace-wide run was made for these native
-changes; the iOS stage remains in progress.
+covers the shared ownership helper. the live check covers the two reported
+input paths. no workspace-wide run was made for these native changes; the
+iOS stage remains in progress.
 
 ## links and references
 

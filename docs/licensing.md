@@ -23,8 +23,8 @@ this inventory. refresh the inventory when a dependency or feature changes.
 ## third-party obligations
 
 - GPUI and its components declare Apache-2.0. retain their license and
-  applicable notices. the pinned mobile backend offers GPL-3.0-or-later
-  OR AGPL-3.0-or-later OR Apache-2.0; this project uses the Apache-2.0
+  applicable notices. the pinned mobile backend offers GPL-3.0-or-later OR
+  AGPL-3.0-or-later OR Apache-2.0; this project uses the Apache-2.0
   alternative. retain its notices and document the preparation patches.
 - MPL-2.0 packages include `hpke-rs` and its provider crates and
   `option-ext`. binary recipients must be told how to obtain the covered
@@ -37,11 +37,11 @@ this inventory. refresh the inventory when a dependency or feature changes.
   their own notice inventory. their pinned top-level versions are in
   [the bridge build](../scripts/build-pt.sh).
 - the iOS IPtProxy package and embedded transport code need notices for the
-  pinned binary distribution, not only its Swift wrapper. the existing
-  host includes its MIT notice; audit the complete binary before release.
-- Lucide icons keep the existing [ISC notice][icons]. the app launcher
-  icon is separate from the Lucide assets. preserve applicable font and
-  image notices in the GUI dependency resources too.
+  pinned binary distribution, not only its Swift wrapper. the existing host
+  includes its MIT notice; audit the complete binary before release.
+- Lucide icons keep the existing [ISC notice][icons]. the app launcher icon
+  is separate from the Lucide assets. preserve applicable font and image
+  notices in the GUI dependency resources too.
 
 ## binary release gate
 

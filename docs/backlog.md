@@ -542,8 +542,8 @@ including alias, verification, roles, and swipe navigation:
 [design](superpowers/specs/2026-12-10-ios-participant-design.md).
 the owner accepted that bounded step on iPhone. the owner accepted
 [direct-chat Info](superpowers/plans/2026-12-11-ios-direct-info.md) on
-2026-12-11. [group Info](superpowers/plans/2026-12-11-ios-group-info.md) was
-also accepted on iPhone. other fields and interface migration remain
+2026-12-11. [group Info](superpowers/plans/2026-12-11-ios-group-info.md)
+was also accepted on iPhone. other fields and interface migration remain
 future work with no schedule.
 
 ## remove this device and sign out
@@ -926,9 +926,9 @@ this work needs a spec before a plan.
   `home()`; `retry_self` checks the mark only on today's `self_gateway()`
   and `self_wanted` is never cleared; `want_self(id)?` in the redeem can
   fail after a good registration; `Snapshot.server` shows the first
-  gateway, not the one of the self group. `chat_balance` still finds
-  the gateway by display name. the new-chat server choice and its
-  registration check now use the selected gateway directly.
+  gateway, not the one of the self group. `chat_balance` still finds the
+  gateway by display name. the new-chat server choice and its registration
+  check now use the selected gateway directly.
 - `contact_on` is not cleared on a failure, so a later group `/invite` says
   "Code made on <old home>".
 - access asks: the asked device sends the grant at the next sync; the grant
@@ -1445,15 +1445,15 @@ found in the final review of the main part of stage E (2026-11-21).
 
 ## server removal across own devices and with chats
 
-iOS now confirms local removal of an unused server. the core rechecks
-that it has no chats and no own-device setup/sync binding, keeps a usable
-profile, and forgets local access, alias, preference, and cached connection.
-new server management actions use the pinned fingerprint.
+iOS now confirms local removal of an unused server. the core rechecks that
+it has no chats and no own-device setup/sync binding, keeps a usable
+profile, and forgets local access, alias, preference, and cached
+connection. new server management actions use the pinned fingerprint.
 
 remaining work: removal when a server has chats, removal across own
 devices, and moving the self-group log before removing its server. these
-need explicit history and device-sync rules. local removal is not a ban:
-a new code, voucher, or own-device transfer can introduce the server again.
+need explicit history and device-sync rules. local removal is not a ban: a
+new code, voucher, or own-device transfer can introduce the server again.
 
 ## checks on GitHub Actions
 
@@ -1701,13 +1701,13 @@ is outside the iOS quality fixes.
 
 ## the local name of a closed group in iOS Info
 
-found during the removed-member leave fix on 2026-12-12. native group
-Info offers "Chat name on this device" (command 54) with no setup block,
-but [the handler](../crates/im-gui/src/views/root/participant/group.rs)
-refuses it when setup is not Ready. a removed member can open the local
-name form but cannot save it. local rename should use the same rules as
-the chat-list action; it needs no current group membership. the leave
-fix only exempts command 55, so this remains a separate task.
+found during the removed-member leave fix on 2026-12-12. native group Info
+offers "Chat name on this device" (command 54) with no setup block, but
+[the handler](../crates/im-gui/src/views/root/participant/group.rs) refuses
+it when setup is not Ready. a removed member can open the local name form
+but cannot save it. local rename should use the same rules as the chat-list
+action; it needs no current group membership. the leave fix only exempts
+command 55, so this remains a separate task.
 
 ## links and references
 
@@ -2216,8 +2216,8 @@ address stays one click away, for a check.
 
 local iOS aliases are now implemented and keyed by the pinned TLS
 fingerprint. they remain device-local. this backlog item requests a
-separate extension: synchronized own names on the other clients and
-across own devices. retain the existing local aliases during that work.
+separate extension: synchronized own names on the other clients and across
+own devices. retain the existing local aliases during that work.
 
 ## clippy fails on master in im-gui
 
@@ -2250,8 +2250,8 @@ restart or new voucher was needed.
 
 the first run did not capture enough state to identify the cause. this is
 an unclassified observation, not proof of a server or client defect. if it
-recurs, capture Tor progress, worker state, and the operation result without
-logging codes or server addresses. see the
+recurs, capture Tor progress, worker state, and the operation result
+without logging codes or server addresses. see the
 [real-server report](evidence/2026-12-12-real-server.md).
 
 ## Settings of tnom-gui in the form of macOS

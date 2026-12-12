@@ -4,8 +4,8 @@
 > superpowers:executing-plans for these tasks. use checkbox steps to track
 > implementation and verification.
 
-**goal:** replace the ncurses client with a ratatui slash-command client
-on a shared application layer, and give `im` and `imd` conventional Unix
+**goal:** replace the ncurses client with a ratatui slash-command client on
+a shared application layer, and give `im` and `imd` conventional Unix
 options and safe debug modes.
 
 **architecture:** the new `im-app` crate owns actions, commands, state, and
@@ -24,16 +24,15 @@ tracing, tracing-subscriber, signal-hook, Python with pyte for PTY proofs.
 - a comment block has at most three lines. a comment directly before a
   function can have up to ten.
 - user interface text and documents use English with simple wording.
-- Markdown phrases start with small letters. the last section is
-  "links and references". run `markdownlint` on changed documents.
-- commit messages follow `AGENTS.md`: one summary line, a short text, and
-  a bullet list with the reason for each change. lines have at most 75
+- Markdown phrases start with small letters. the last section is "links and
+  references". run `markdownlint` on changed documents.
+- commit messages follow `AGENTS.md`: one summary line, a short text, and a
+  bullet list with the reason for each change. lines have at most 75
   characters.
-- all checks pass at the end of each task:
-  `cargo fmt --all --check`,
+- all checks pass at the end of each task: `cargo fmt --all --check`,
   `cargo clippy --locked --workspace --all-targets -- -D warnings`, and
-  `cargo test --locked --workspace`.
-  use `TERM=xterm` until task 9 removes ncurses.
+  `cargo test --locked --workspace`. use `TERM=xterm` until task 9 removes
+  ncurses.
 - no user data leaves the vault. no cache, history, or scratch file.
 - user-visible product names and environment names come from
   `im_core::brand`. never write them as literals in new code.
@@ -49,15 +48,15 @@ each line has a test in the named task.
 
 1. text in the composer that starts with `/` can be a secret, such as
    `/join im1:...`. it must never be stored as a draft (task 5).
-2. a paste with line breaks that starts with `/` must not run as a
-   command. Enter sends it as text (task 4).
+2. a paste with line breaks that starts with `/` must not run as a command.
+   Enter sends it as text (task 4).
 3. SIGTERM, SIGHUP, or a panic must restore the terminal and keep the last
    draft: normal screen, no bracketed paste, no kitty mode (task 9).
 4. a very large paste above 32768 bytes must stay responsive, stay
    editable, and be refused at send with a visible reason (task 7).
 5. `/rename` input with control or direction characters, duplicate names,
-   and a very long name must not break the top line or make `/open`
-   select the wrong chat. an ambiguous name selects nothing (tasks 2, 4).
+   and a very long name must not break the top line or make `/open` select
+   the wrong chat. an ambiguous name selects nothing (tasks 2, 4).
 
 ---
 
@@ -79,10 +78,8 @@ each line has a test in the named task.
 - produces, in `im_core::paths`:
   `struct Env { xdg_data_home, home, state_directory: Option<OsString> }`,
   `Env::current() -> Env`,
-  `client_profile(arg: Option<&OsStr>, env: &Env)
-  -> Result<PathBuf, MissingHome>`,
-  `server_profile(arg: Option<&OsStr>, env: &Env)
-  -> Result<PathBuf, MissingHome>`,
+  `client_profile(arg: Option<&OsStr>, env: &Env) -> Result<PathBuf, MissingHome>`,
+  `server_profile(arg: Option<&OsStr>, env: &Env) -> Result<PathBuf, MissingHome>`,
   `ensure_parent(path: &Path) -> io::Result<()>`.
 
 - [ ] **step 1: write the failing tests in `tests/paths.rs`**
@@ -106,13 +103,13 @@ each line has a test in the named task.
 
 - [ ] **step 2: run and see the failure**
 
-  run: `TERM=xterm cargo test --locked -p im-core --test paths`.
-  expected: compile failure, because the modules do not exist.
+  run: `TERM=xterm cargo test --locked -p im-core --test paths`. expected:
+  compile failure, because the modules do not exist.
 
 - [ ] **step 3: implement `brand.rs` and `paths.rs`**
 
-  a value with `/` is a path. an empty value is the same as no value.
-  build directory names from `brand::NAME` and `brand::SERVER_NAME`.
+  a value with `/` is a path. an empty value is the same as no value. build
+  directory names from `brand::NAME` and `brand::SERVER_NAME`.
 
 - [ ] **step 4: run the tests and see them pass**
 
@@ -186,8 +183,8 @@ each line has a test in the named task.
 
 - produces: `im_app::worker::{Command, Event, SetupInput, spawn}` with the
   current meaning, plus `Command::Rename(ChatId, String)`,
-  `Command::MarkRead(ChatId)`, and `Event::Renamed(Snapshot)`.
-  `MarkRead` sends no event when nothing changed.
+  `Command::MarkRead(ChatId)`, and `Event::Renamed(Snapshot)`. `MarkRead`
+  sends no event when nothing changed.
 - produces: `im_app::text::clean_text(&str) -> String`.
 
 - [ ] **step 1: move the code with its unit tests**
@@ -202,8 +199,8 @@ each line has a test in the named task.
 
 - [ ] **step 3: run the workspace tests and the terminal proof**
 
-  run: `TERM=xterm cargo test --locked --workspace`.
-  run: `TERM=xterm cargo build --locked --workspace`, then
+  run: `TERM=xterm cargo test --locked --workspace`. run:
+  `TERM=xterm cargo build --locked --workspace`, then
   `.cache/pty-venv/bin/python scripts/prove_first_chat.py --probe-burst`.
   expected: all tests pass, and the proof ends with
   `PASS first_chat_complete`.
@@ -254,8 +251,8 @@ each line has a test in the named task.
   - `text_is_sent_as_text`, and `empty_and_space_only_text_is_empty`
   - `double_slash_sends_one_slash`: `//x` gives `Text("/x")`.
   - `unknown_command_is_not_text`: `/foo bar` gives `Unknown("foo")`.
-  - `multi_line_slash_text_is_text`: `"/quit\nnow"` gives `Text`.
-    a trailing line break does not change this rule.
+  - `multi_line_slash_text_is_text`: `"/quit\nnow"` gives `Text`. a
+    trailing line break does not change this rule.
   - `join_keeps_the_code_in_a_secret_buffer`
   - `missing_argument_gives_usage`: `/rename`, `/open`, `/join`, `/search`.
   - `help_takes_an_optional_argument`
@@ -316,8 +313,8 @@ each line has a test in the named task.
   pub fn find(messages: &[MessageView], query: &str) -> Vec<Hit>;
   ```
 
-  `dispatch` returns worker commands and does no input or output, so that
-  a test can check each transition. `composer_seed` gives the stored draft
+  `dispatch` returns worker commands and does no input or output, so that a
+  test can check each transition. `composer_seed` gives the stored draft
   when the active chat changes.
 
 - [ ] **step 1: write the failing tests**
@@ -403,8 +400,8 @@ each line has a test in the named task.
 
 - [ ] **step 3: implement `view`**
 
-  compute height per message with `feed_height`. render time with the
-  local time zone, in `HH:MM`. show messages from another day with
+  compute height per message with `feed_height`. render time with the local
+  time zone, in `HH:MM`. show messages from another day with
   `YYYY-MM-DD HH:MM`. use `libc::localtime_r`, because `libc` is already a
   dependency. draw text after `clean_text`.
 
@@ -454,8 +451,8 @@ each line has a test in the named task.
 - [ ] **step 1: write the failing tests**
 
   - `paste_keeps_line_breaks_and_normalizes_crlf`
-  - `paste_removes_escape_and_control_characters`: `\u{1b}[31m` and
-    `\u{7}` do not stay. tabs become spaces.
+  - `paste_removes_escape_and_control_characters`: `\u{1b}[31m` and `\u{7}`
+    do not stay. tabs become spaces.
   - `backspace_and_word_delete_keep_utf8_valid`: Cyrillic, CJK, emoji.
   - `up_and_down_keep_the_column_on_wrapped_lines`
   - `cursor_is_inside_the_field_for_each_position`
@@ -552,12 +549,12 @@ each line has a test in the named task.
 
 - [ ] **step 1: write the failing tests**
 
-  in `keys.rs`, use a table with the spec key table. it includes:
-  Enter sends; Shift-Enter, Alt-Enter, and Ctrl-J add a line; Page keys
-  scroll; Ctrl-K opens chats; Ctrl-F starts search; Esc closes a panel;
-  Ctrl-C clears a composer with text and quits with an empty composer. in
-  search, Enter and Down go to the next match and Up goes to the previous
-  match. in the invitation panel, `y` copies, and no other key copies.
+  in `keys.rs`, use a table with the spec key table. it includes: Enter
+  sends; Shift-Enter, Alt-Enter, and Ctrl-J add a line; Page keys scroll;
+  Ctrl-K opens chats; Ctrl-F starts search; Esc closes a panel; Ctrl-C
+  clears a composer with text and quits with an empty composer. in search,
+  Enter and Down go to the next match and Up goes to the previous match. in
+  the invitation panel, `y` copies, and no other key copies.
 
   in `terminal.rs`, run the real binary in a PTY through a small helper
   with `libc::forkpty`:
@@ -575,12 +572,12 @@ each line has a test in the named task.
 - [ ] **step 3: implement `keys.rs`, `terminal.rs`, and `app.rs`**
 
   `TerminalGuard` enables raw mode, the alternate screen, bracketed paste,
-  and the kitty keyboard flags where
-  `supports_keyboard_enhancement()` is true. it does not enable mouse
-  capture. the loop polls crossterm for 40 ms, applies worker events, and
-  calls `dispatch`. `Event::Paste` goes only to `insert_paste`. a pasted
-  command never runs until Enter. use `signal-hook` to set a flag for
-  SIGTERM and SIGHUP, then use the normal closing order.
+  and the kitty keyboard flags where `supports_keyboard_enhancement()` is
+  true. it does not enable mouse capture. the loop polls crossterm for 40
+  ms, applies worker events, and calls `dispatch`. `Event::Paste` goes only
+  to `insert_paste`. a pasted command never runs until Enter. use
+  `signal-hook` to set a flag for SIGTERM and SIGHUP, then use the normal
+  closing order.
 
 - [ ] **step 4: remove ncurses**
 
@@ -593,8 +590,8 @@ each line has a test in the named task.
 
 - [ ] **step 6: run the client by hand against a local server**
 
-  use the `run` skill or tmux, and check first start, invitation, send,
-  and exit. report what you saw.
+  use the `run` skill or tmux, and check first start, invitation, send, and
+  exit. report what you saw.
 
 - [ ] **step 7: commit**
 
@@ -852,12 +849,12 @@ and approval before implementation.
 - `PROJECT.md` items 13 and 14 have one stable identity and one incoming
   queue for each client. a separate identity for each group replaces item
   13. it needs an ADR, and existing direct chats need a rule.
-- one incoming queue for each client links groups at the server.
-  unlinkable identities need a separate queue and separate credentials for
-  each group. a shared endpoint and timing can still link a client, so the
-  design must state the limit that it accepts.
-- identity verification and the compared code become values for each
-  group. the invitation must not expose an identity from another group.
+- one incoming queue for each client links groups at the server. unlinkable
+  identities need a separate queue and separate credentials for each group.
+  a shared endpoint and timing can still link a client, so the design must
+  state the limit that it accepts.
+- identity verification and the compared code become values for each group.
+  the invitation must not expose an identity from another group.
 - rights need a model: who can invite, remove, and give rights, how MLS
   commits enforce it, and what happens when the last manager leaves.
 - MLS commit order and removal need rules for members who are offline.

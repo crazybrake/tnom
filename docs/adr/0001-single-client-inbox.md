@@ -21,10 +21,10 @@ use one incoming queue per client for messages from all chats. the client
 authenticates and processes each encrypted envelope before assigning its
 content to a local conversation.
 
-keep the queue identifier separate from the permanent user identity and
-the transport endpoint. separate permission to read and acknowledge the
-queue from permission to submit messages. this decision does not choose
-whether writers share a capability or receive separate credentials.
+keep the queue identifier separate from the permanent user identity and the
+transport endpoint. separate permission to read and acknowledge the queue
+from permission to submit messages. this decision does not choose whether
+writers share a capability or receive separate credentials.
 
 ## alternatives
 
@@ -40,8 +40,8 @@ timing, or the conventional server's observation of client IP addresses.
 
 - one incoming stream simplifies the initial fetch, retry, and recovery
   model across chats.
-- the server can associate traffic addressed to the same queue. this is
-  an accepted limitation of the first version.
+- the server can associate traffic addressed to the same queue. this is an
+  accepted limitation of the first version.
 - sharing a queue must not grant writers permission to fetch or delete
   other messages.
 - queue order must not be treated as authenticated MLS group order.
@@ -61,8 +61,8 @@ timing, or the conventional server's observation of client IP addresses.
 ## verification requirements
 
 - a write credential cannot fetch, acknowledge, or delete queue contents.
-- messages for different chats can share a queue without being displayed
-  in the wrong conversation.
+- messages for different chats can share a queue without being displayed in
+  the wrong conversation.
 - a repeated envelope is not displayed twice after retry or restart.
 - server order cannot bypass authenticated membership and epoch checks.
 

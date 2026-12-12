@@ -42,11 +42,11 @@ files: [feed](../../../crates/im-gui/src/views/feed.rs),
 ## result
 
 the regression failed with no dismissal request before the fix, then
-passed. the shell module passed 51 tests; the feed module passed 10.
-the device build and update succeeded. the owner confirmed on 2026-11-21
-that the keyboard hides. draft preservation and continued editing have
-automated coverage only. the full workspace and stage-final review remain
-for the iOS branch boundary, not each input fix.
+passed. the shell module passed 51 tests; the feed module passed 10. the
+device build and update succeeded. the owner confirmed on 2026-11-21 that
+the keyboard hides. draft preservation and continued editing have automated
+coverage only. the full workspace and stage-final review remain for the iOS
+branch boundary, not each input fix.
 
 ## subsequent input work
 

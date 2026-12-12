@@ -8,14 +8,14 @@ state, see the status section in the [README](../README.md).
 saved on 2026-10-30 at the owner's request. stop work after saving and
 committing this handoff. resume when the owner returns.
 
-the project is in architecture design, before M0 approval. there is no
-Rust source code, Cargo workspace, installed project dependency, or test
-suite. do not start implementation or scaffolding yet.
+the project is in architecture design, before M0 approval. there is no Rust
+source code, Cargo workspace, installed project dependency, or test suite.
+do not start implementation or scaffolding yet.
 
-use superpowers for the design process, as requested by the owner.
-continue brainstorming, then complete and review the design before
-writing the implementation plan. the full design and the first milestone
-still need owner approval.
+use superpowers for the design process, as requested by the owner. continue
+brainstorming, then complete and review the design before writing the
+implementation plan. the full design and the first milestone still need
+owner approval.
 
 ## repository rules
 
@@ -34,8 +34,8 @@ still need owner approval.
 - use Rust for the shared client core and server.
 - first deliver an ncurses terminal client for Linux and macOS, with the
   server needed for actual messaging.
-- show a chat list, select or create a chat, then open the conversation
-  to read and compose messages.
+- show a chat list, select or create a chat, then open the conversation to
+  read and compose messages.
 - later deliver a macOS GUI, then an iPhone app, using the shared core.
 - design the transport boundary now. implement Tor as a later stage.
 - support direct and group chats with MLS. evaluate OpenMLS; the exact
@@ -63,8 +63,8 @@ Keychain, since the terminal client must also work on Linux.
 
 SQLCipher was proposed and researched, but it is not an approved dependency
 choice. its encrypted page and journal support does not cover all file
-outputs automatically; temporary stores need explicit configuration.
-MLS state and application records need a shared crash-safe write boundary.
+outputs automatically; temporary stores need explicit configuration. MLS
+state and application records need a shared crash-safe write boundary.
 
 the OS can persist memory through swap, hibernation, or dumps. terminal
 session recording is another boundary. the environment requirements and
@@ -73,8 +73,8 @@ claim that database encryption alone satisfies the entire requirement.
 
 ## accepted contact flow
 
-1. Alice creates a one-time invitation and shares it with Bob outside
-   the messenger.
+1. Alice creates a one-time invitation and shares it with Bob outside the
+   messenger.
 2. Bob selects the new-chat action and imports the invitation text.
 3. the clients validate setup data and establish the contact and chat.
 
@@ -98,20 +98,20 @@ this point, received that explanation, and asked to continue.
 
 the proposed display has three states: unverified, verified, and key
 changed. text and symbols must preserve the meaning without colors.
-numbers, emoji, colors, and later QR codes were discussed; the exact
-format and code derivation are not approved.
+numbers, emoji, colors, and later QR codes were discussed; the exact format
+and code derivation are not approved.
 
 each user would record a successful comparison locally against the exact
 keys checked. a connection to the server alone must never set the peer's
-status to verified. verification records belong in encrypted local
-storage. changes of identity keys and group membership need explicit
-handling; checking one contact does not check all members of a group.
+status to verified. verification records belong in encrypted local storage.
+changes of identity keys and group membership need explicit handling;
+checking one contact does not check all members of a group.
 
 the most recent technical research confirmed that MLS credentials need
-application-level identity validation. OpenMLS BasicCredential does not
-by itself prove the binding between a real contact and a signing key.
-that binding must be checked when joining and processing group changes.
-no library versions or cryptographic algorithms were selected from this
+application-level identity validation. OpenMLS BasicCredential does not by
+itself prove the binding between a real contact and a signing key. that
+binding must be checked when joining and processing group changes. no
+library versions or cryptographic algorithms were selected from this
 research.
 
 ## exact point to resume
@@ -121,12 +121,12 @@ messages before the first independent key comparison, with an unverified
 status, or to require comparison before the first message.
 
 also decide what happens when a previously verified identity key changes.
-do not silently treat an unanswered policy question as owner approval.
-the manual verification details discussed after the last commit are
-preserved here; they do not yet have an accepted ADR.
+do not silently treat an unanswered policy question as owner approval. the
+manual verification details discussed after the last commit are preserved
+here; they do not yet have an accepted ADR.
 
-after settling verification, continue with group membership authority,
-MLS commit ordering, binding identities to credentials, and atomic storage
+after settling verification, continue with group membership authority, MLS
+commit ordering, binding identities to credentials, and atomic storage
 updates. other open questions are listed in `PROJECT.md`.
 
 important unresolved details include queue write credential distribution
@@ -142,8 +142,8 @@ multiple devices per identity are not approved for the first version.
 - `dc82fe8`: visible key verification requirement in `PROJECT.md`.
 
 the worktree was clean before this handoff. the documents passed
-markdownlint and the 75-character line check before their commits.
-there are no implementation tests to run yet.
+markdownlint and the 75-character line check before their commits. there
+are no implementation tests to run yet.
 
 use `markdownlint PROJECT.md docs/handoff.md docs/adr/*.md` for the design
 documents, and `git diff --check` for whitespace. the current `AGENTS.md`

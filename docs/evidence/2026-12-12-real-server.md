@@ -2,10 +2,10 @@
 
 ## scope
 
-source commit: `857a415`, branch `fix/group-first-send`, on macOS.
-the owner supplied one voucher for this check. two new, isolated,
-encrypted profiles used the owner's onion server through embedded Tor.
-the owner's existing profiles and the server configuration were not changed.
+source commit: `857a415`, branch `fix/group-first-send`, on macOS. the
+owner supplied one voucher for this check. two new, isolated, encrypted
+profiles used the owner's onion server through embedded Tor. the owner's
+existing profiles and the server configuration were not changed.
 
 this is automatic evidence against a real remote service. it does not
 replace an owner acceptance check or change a scenario's live mark.
@@ -46,19 +46,19 @@ after a successful profile reopen. a retry with the same profile succeeded.
 the cause is not established; no server restart or second voucher was used.
 see [the backlog](../backlog.md#real-server-contact-code-wait).
 
-the early deletion harness needed a clean read baseline and had to wait
-for a stored message with an available delete control. early GUI harness
-runs needed corrected coordinates, clearing a retained synthetic draft,
-and an actual row click when returning from the list. those incomplete
-runs are not passing product checks.
+the early deletion harness needed a clean read baseline and had to wait for
+a stored message with an available delete control. early GUI harness runs
+needed corrected coordinates, clearing a retained synthetic draft, and an
+actual row click when returning from the list. those incomplete runs are
+not passing product checks.
 
-no full workspace rerun, coverage, Clippy, server restart, Snowflake,
-Touch ID, or physical iPhone UI check ran in this task. the full workspace
-batch evidence remains in [release 0.1](../release.md).
+no full workspace rerun, coverage, Clippy, server restart, Snowflake, Touch
+ID, or physical iPhone UI check ran in this task. the full workspace batch
+evidence remains in [release 0.1](../release.md).
 
-private harnesses, encrypted profiles, and screenshots stay outside git.
-no voucher, server address, signing identity, or personal device identifier
-is included in this report.
+private harnesses, encrypted profiles, and screenshots stay outside git. no
+voucher, server address, signing identity, or personal device identifier is
+included in this report.
 
 ## links and references
 

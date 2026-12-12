@@ -287,9 +287,8 @@ use the real seal function of the module and a body it takes. and in
       `superpowers/README.md`: the row "rename to tnom" names the plan and
       the state.
 
-- [ ] **Step 3: format the documents.** use the `rumdl` command of the
-  global rules (line length 75) on each changed document, and check the
-  links.
+- [ ] **Step 3: format the documents.** use the `rumdl` command of the global
+  rules (line length 75) on each changed document, and check the links.
 
   Run:
   `rg -n '\bimd\b|\bim-gui\b|IM_PROFILE|IMD_|\bim:' README.md AGENTS.md TESTING.md BUGS.md docs -g '!docs/superpowers/plans/**' -g '!docs/superpowers/specs/**' -g '!docs/evidence/0*' -g '!docs/handoff.md'`

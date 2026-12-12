@@ -59,8 +59,8 @@ them end to end. its hangup check ran on a real PTY.
 the minor defects that remain:
 
 - SIGINT or SIGQUIT from outside leaves the terminal broken.
-- `//text` loses a slash in a draft after a refused send, so
-  `//join im1:x` can reach the vault as `/join im1:x`.
+- `//text` loses a slash in a draft after a refused send, so `//join im1:x`
+  can reach the vault as `/join im1:x`.
 - a sent message can return as a draft if its text changes and changes back
   before the send completes.
 - a second Enter during a pending action gives no notice.
@@ -87,10 +87,10 @@ the minor defects that remain:
   hand on macOS.
 - Shift-Enter needs a terminal with the kitty keyboard protocol. PTY checks
   use Ctrl-J, and key mapping tests cover Shift-Enter and Alt-Enter.
-- the mark for a new chat does not survive a restart. unread message
-  counts do.
-- a command must start the composer, so a person must clear a draft or
-  send it before a command.
+- the mark for a new chat does not survive a restart. unread message counts
+  do.
+- a command must start the composer, so a person must clear a draft or send
+  it before a command.
 - this PoC is not ready for production use.
 
 ## links and references

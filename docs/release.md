@@ -278,8 +278,8 @@ the real GUI views passed keyboard send and receive with a headless Metal
 renderer, unread retention in the list, and a closed direct chat retaining
 its read-only draft. the actual terminal first-start form displayed the
 no-backup warning. this adds automatic evidence for parts of scenarios 2,
-4, 5, 10, 13, and 15; it is not an owner live acceptance check. the scenario
-table's live marks and the release scope are unchanged.
+4, 5, 10, 13, and 15; it is not an owner live acceptance check. the
+scenario table's live marks and the release scope are unchanged.
 
 one initial contact-code attempt exceeded the 180-second harness deadline;
 a retry on the same profile succeeded. the cause is unclassified in the
@@ -289,18 +289,19 @@ iPhone UI check ran in this task.
 
 ## publication preparation
 
-preparation uses the [approved plan](superpowers/plans/2026-12-12-publication-prep.md).
-original project work uses [MIT](../LICENSE), with required upstream
-licenses retained. [source publication](publication.md) preserves the full
-`master` ancestry in a sanitized copy, with owner GPG signatures. original
-history, original signatures, and private audit evidence stay private. no GitHub publication is performed
-by the preparation stage.
+preparation uses the
+[approved plan](superpowers/plans/2026-12-12-publication-prep.md). original
+project work uses [MIT](../LICENSE), with required upstream licenses
+retained. [source publication](publication.md) preserves the full `master`
+ancestry in a sanitized copy, with owner GPG signatures. original history,
+original signatures, and private audit evidence stay private. no GitHub
+publication is performed by the preparation stage.
 
 source preparation does not close the live defects or make a binary ready
 for distribution. [licensing](licensing.md) lists the exact-dependency
 notice and future store gates. the retired standalone iOS input experiment
-has been replaced by the production-backed test hosts; protocol and
-storage compatibility fixtures remain in scope.
+has been replaced by the production-backed test hosts; protocol and storage
+compatibility fixtures remain in scope.
 
 ## release steps
 

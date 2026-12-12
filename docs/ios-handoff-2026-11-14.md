@@ -280,11 +280,10 @@ temporary evidence may disappear after cleanup or reboot:
 - `/private/tmp/im-ios-stack-build.log`
 - `/private/tmp/im-link-device-install.log`
 
-the owner requested notification of Claude session
-`DEVICE-UUID`. it was not delivered directly.
-computer-use access to Terminal was denied, and no direct CLI message
-command was available. the owner was given the report path
-`/private/tmp/im-link-bug-for-claude.md` to pass manually. there is no
+the owner requested notification of Claude session `DEVICE-UUID`. it was
+not delivered directly. computer-use access to Terminal was denied, and no
+direct CLI message command was available. the owner was given the report
+path `/private/tmp/im-link-bug-for-claude.md` to pass manually. there is no
 acknowledgement from Claude. this handover preserves the substantive report
 in the repository; the other session must adapt any shared fix to its newer
 multi-gateway state rather than copy it blindly.

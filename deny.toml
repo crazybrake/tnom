@@ -8,9 +8,15 @@ all-features = false
 [advisories]
 # Each advisory of the RustSec database fails the check, also an
 # unmaintained or yanked crate. An accepted advisory goes into `ignore`
-# with its ID and a reason.
+# with its ID and a reason; docs/backlog.md, "dependency advisories of
+# cargo deny", holds the work that removes each one.
 yanked = "deny"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 under ed25519-dalek 2: the AVX-512 backend of 4.x needs a nightly build, and the builds use stable Rust; the fix needs ed25519-dalek 3" },
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 under elliptic-curve 0.13: only P-256, P-384, and k256 use it, and no flow calls them: MLS uses X25519 and Ed25519 and refuses other suites, VOPRF uses Ristretto255, the P-256 signatures use ring; no fix in 0.5" },
+    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 under arti: the attack needs operations with an RSA private key, and a Tor client only checks RSA signatures of relays; the fix needs a newer arti" },
+    { id = "RUSTSEC-2026-0459", reason = "SQLite of libsqlite3-sys 0.35 (rusqlite 0.37, SQLCipher): the attack needs a crafted database and WAL pair in the profile directory, so write access to it; the fix needs rusqlite 0.44 together with openmls_sqlite_storage, refinery, and arti" },
+]
 
 [licenses]
 # The licenses that the current graph uses. A crate with a license out of

@@ -1482,26 +1482,28 @@ processes. its test now runs only on macOS. fix: read `/proc/PID/stat` and
 
 ## dependency advisories of cargo deny
 
-found on 2026-12-12 with `cargo deny check` (cargo-deny 0.22.3, the
-advisory database of that day) on master. the weekly dependencies job fails
-until each is fixed or accepted in `deny.toml` with a reason:
+on 2026-12-12 `cargo deny check` (cargo-deny 0.22.3) found 9 advisories and
+4 yanked versions on master. `cargo update` fixed `serde_json`, `url`,
+`serde`, `pin-project-lite`, and `curve25519-dalek` 5.x. four advisories
+have no fix that a `cargo update` can take; they are in `ignore` of
+[`deny.toml`](../deny.toml) with the reason why they do not reach this
+project now. remove each entry with the work that fixes it:
 
-- RUSTSEC-2026-0620, `curve25519-dalek` 4.1.3 and 5.0.0 (scalar
-  multiplication of the AVX-512 backend), under `ed25519-dalek` 2.2.0 and
-  3.0.0: the fix is 5.1.0 or later.
-- RUSTSEC-2026-0459, `libsqlite3-sys` 0.35.0 (the C SQLite of
-  CVE-2026-119375), under `rusqlite` 0.37.0: check whether the bundled
-  SQLCipher is affected; the database files are local and encrypted.
-- RUSTSEC-2023-0071, `rsa` 0.9.10 (Marvin attack), under
-  `ssh-key-fork-arti` (arti): no fixed version.
-- RUSTSEC-2026-0387, `crypto-bigint` 0.5.5 (timing of constant-time
-  operations), under `elliptic-curve` 0.13.8.
-- RUSTSEC-2026-0592, `url` 2.5.8 (stack overflow on nested `blob:` URLs),
-  under `gpui-pre`: the fix is 2.5.9.
-- RUSTSEC-2026-0649, 0650, and 0659, `serde_json` 1.0.154, under `cbindgen`
-  and others: the fix is 1.0.157.
-- yanked versions: `pin-project-lite` 0.2.17, `serde`, `serde_core`, and
-  `serde_derive` 1.0.229.
+- RUSTSEC-2026-0620, `curve25519-dalek` 4.1.3 under `ed25519-dalek` 2.2 in
+  `im-core`: move to `ed25519-dalek` 3 (`curve25519-dalek` 5.1). the
+  signatures of chats and devices change their library: check the stored
+  samples of releases and the wire tests.
+- RUSTSEC-2026-0459, the SQLite of `libsqlite3-sys` 0.35: move to
+  `rusqlite` 0.44 (SQLCipher 4.21, SQLite 3.54.1). SQLite is in the graph
+  in one version only, so `openmls_sqlite_storage` (0.4), `refinery`
+  (0.10), and arti move in the same change. a storage change: check the
+  stored samples ([release 0.1](release.md), scenarios 12 and 14).
+- RUSTSEC-2023-0071, `rsa` 0.9 under arti: comes with an arti that uses
+  `rsa` 0.10.
+- RUSTSEC-2026-0387, `crypto-bigint` 0.5 under `elliptic-curve` 0.13: comes
+  with the RustCrypto crates of the next major versions (through OpenMLS,
+  `hpke-rs`, and `voprf`). if a ciphersuite with P-256 or k256 is ever
+  used, fix it first.
 
 ## a long notice in a terminal form is cut
 

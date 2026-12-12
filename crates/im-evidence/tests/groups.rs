@@ -627,6 +627,22 @@ fn a_leaving_member_is_committed_out() -> Result<()> {
 }
 
 #[test]
+fn a_removed_member_can_leave_while_the_server_is_down() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let member = own_id(&bob, &ids[1]);
+    alice.remove_member(ids[0].clone(), &member)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&bob, &ids[1]).setup, Setup::Expired);
+    fixture.fault(Fault::Down);
+    bob.leave(ids[1].clone())?;
+    assert!(bob.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_removed_member_is_locked_out() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, mut carol) =

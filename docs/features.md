@@ -433,6 +433,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   `phone_explains_when_the_owner_cannot_leave`. the server-backed test
   `an_admin_can_leave_while_the_owner_stays` is in
   `im-evidence/tests/groups.rs`.
+- leave after removal: native iOS Info enables Leave for a closed group and
+  routes the confirmed action through the existing app state. busy,
+  duplicate, and owner guards remain. tests:
+  `group_info_removed_member_can_leave_and_waits_for_completion`,
+  `group_info_closed_chat_still_blocks_member_changes`,
+  `phone_removed_group_leave_keeps_confirmation`, and evidence
+  `a_removed_member_can_leave_while_the_server_is_down`.
 - tests: `im-core/tests/group_rules.rs`, `group_state.rs`,
   `im-evidence/tests/groups.rs`.
 

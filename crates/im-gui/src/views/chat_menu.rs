@@ -1572,6 +1572,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_removed_group_leave_keeps_confirmation(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut removed = group("g", "Old group", 0);
+        removed.setup = Setup::Expired;
+        removed.role = None;
+        let (_, bridge, cx) = phone(cx, &dir, removed);
+        select_action("chat-action-leave", cx);
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        assert!(performed(&bridge, cx).is_empty());
+        let yes = cx.debug_bounds("leave-yes").unwrap().center();
+        cx.simulate_click(yes, Default::default());
+        cx.run_until_parked();
+        assert!(performed(&bridge, cx).iter().any(|s| s == "Leave"));
+        assert!(bridge
+            .read_with(cx, |b, _| { b.session.state.leave_pending("g") }));
+    }
+
+    #[gpui::test]
     fn phone_info_confirms_deletion_of_an_expired_chat(
         cx: &mut TestAppContext,
     ) {

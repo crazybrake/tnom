@@ -1699,6 +1699,16 @@ proposed work: tag each foreground command/result with its originating view
 or request and test two windows with interleaved success and failure. this
 is outside the iOS quality fixes.
 
+## the local name of a closed group in iOS Info
+
+found during the removed-member leave fix on 2026-12-12. native group
+Info offers "Chat name on this device" (command 54) with no setup block,
+but [the handler](../crates/im-gui/src/views/root/participant/group.rs)
+refuses it when setup is not Ready. a removed member can open the local
+name form but cannot save it. local rename should use the same rules as
+the chat-list action; it needs no current group membership. the leave
+fix only exempts command 55, so this remains a separate task.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

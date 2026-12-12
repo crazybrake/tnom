@@ -260,7 +260,7 @@ impl NativeParticipant {
             ));
         }
         let leave_reason =
-            phone_leave_block(chat).or(ready).or(busy).or_else(|| {
+            phone_leave_block(chat).or(busy).or_else(|| {
                 state
                     .leave_pending(&chat.id)
                     .then_some("Leaving the group")
@@ -395,9 +395,8 @@ impl NativeParticipant {
         let chat = self.bound_chat(state)?;
         let group = self.group.as_mut()?;
         let mutating = matches!(code, 50..=55 | 70..=72 | 80);
-        if mutating
-            && (chat.setup != Setup::Ready || state.action_pending())
-        {
+        let needs_ready = code != 55 && chat.setup != Setup::Ready;
+        if mutating && (needs_ready || state.action_pending()) {
             return None;
         }
         Some(match code {
@@ -545,6 +544,41 @@ mod tests {
             NativeParticipant::new_group(&state, ViewId::MAIN, false)
                 .unwrap();
         (state, target)
+    }
+
+    #[test]
+    fn group_info_removed_member_can_leave_and_waits_for_completion() {
+        let (mut state, mut target) = fixture();
+        let chat = &mut state.snapshot.chats[0];
+        chat.setup = Setup::Expired;
+        chat.role = None;
+        chat.rights = Rights(0);
+        chat.members.retain(|member| !member.own);
+        let data = target.snapshot(&state).unwrap();
+        let leave = data["group_info"]["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .find(|row| row["code"] == 55)
+            .unwrap();
+        assert!(leave["reason"].is_null());
+        let action = target.command(55, "", &state).unwrap();
+        assert!(matches!(action, Action::Leave { confirmed: true }));
+        let commands = state.dispatch(action);
+        assert!(matches!(commands.as_slice(),
+            [im_app::worker::Command::Leave(id)] if id == "g"));
+        assert!(target.command(55, "", &state).is_none());
+    }
+
+    #[test]
+    fn group_info_closed_chat_still_blocks_member_changes() {
+        let (mut state, mut target) = fixture();
+        state.snapshot.chats[0].setup = Setup::Expired;
+        state.snapshot.chats[0].role = None;
+        for (code, text) in [(51, "Name"), (52, ""), (53, "2 7")] {
+            assert!(target.command(code, text, &state).is_none());
+        }
     }
 
     #[test]

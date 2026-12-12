@@ -28,26 +28,6 @@ chat, separately after voluntary leave and removal by the owner.
 proposed fix: allow a fresh valid invitation to join the group after a
 previous membership ends. keep rejection of a spent one-time code.
 
-## a removed group member cannot leave through the group menu
-
-owner report on 2026-12-12, during the macOS and iOS group check: after
-removal from a group, the person cannot leave it through the group menu.
-leaving through the chat list still works. the affected client and the
-exact menu response are not confirmed yet.
-
-automated reproduction on 2026-12-12 at `665c379`: native group Info
-refuses the leave command for a removed member with `Setup::Expired`.
-
-cause:
-[native group Info](crates/im-gui/src/views/root/participant/group.rs) puts
-command 55 (leave) behind the same `Setup::Ready` guard as changes that
-need active membership. the leave row also gets the not-ready reason.
-
-proposed fix: allow the person to remove the remaining chat locally from
-the group menu after removal, as from the chat list. the action must not
-depend on membership or server write access that the person no longer has.
-check both entry points with a removed participant.
-
 ## the iOS failed-message indicator gives no explanation
 
 owner report on 2026-12-12: tapping the exclamation mark on a failed

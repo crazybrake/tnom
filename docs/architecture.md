@@ -211,6 +211,12 @@ LastChat navigation state. Back restores the source focus, draft, and prior
 keyboard state. lock, logout, chat switch, and participant removal
 invalidate the native flow.
 
+native group Info allows the existing confirmed Leave action after a
+participant is removed. unlike membership changes, cleanup of a closed chat
+does not require Ready. its row and command retain busy, duplicate, and
+owner guards; the app and worker use the same leave path as the chat list.
+this adds no network operation or wait on the UI thread.
+
 on iOS, optional
 [background notifications](ios.md#background-notifications) retain the open
 worker and vault in memory. `Session::set_network_active` cancels network

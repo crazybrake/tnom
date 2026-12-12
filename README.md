@@ -32,6 +32,9 @@ arrives, also after a client restart. a reader still cannot send.
 deleted messages no longer count as unread. deleting one does not mark the
 other messages read; the first-unread marker skips deleted messages.
 
+after removal from a group, Leave group in iOS Info removes the closed
+chat, as the chat-list action does. confirmation is still required.
+
 Tor: `tnom` and `tnom-gui` reach a server with a `.onion` address through
 Tor built into the client (Arti), with optional bridges (Snowflake, obfs4,
 webtunnel). the address decides the path: an onion address goes only

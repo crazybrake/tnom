@@ -378,7 +378,7 @@ mod operator {
         command.env(im_core::brand::LISTEN_ENV, "127.0.0.1:0");
         command.arg("--log-file").arg(&log).arg("-v");
         let child = start(command);
-        assert!(wait_for(&log, "listening"));
+        assert!(wait_for(&log, "listening\n"));
         signal(&child, libc::SIGTERM);
         let output = child.wait_with_output().unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
@@ -982,7 +982,8 @@ mod operator {
         command.args(["-l", "127.0.0.1:0", "-v"]);
         command.arg("--log-file").arg(log);
         let child = start(command);
-        assert!(wait_for(log, "listening"));
+        // The earlier "listening on" line precedes signal handlers.
+        assert!(wait_for(log, "listening\n"));
         child
     }
 

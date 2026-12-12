@@ -89,7 +89,14 @@ each module in one line. the executables: `tnom` (crate `im-tui`),
 cargo build --locked --workspace
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
+scripts/check-md.sh
 ```
+
+GitHub Actions runs the same checks for each push and pull request
+([TESTING.md](TESTING.md#checks-on-github)). a change of a workflow keeps
+each action pinned to a commit and each tool to a version and SHA-256.
+install the hook against secrets once in each clone (its worktrees share
+it): `git config core.hooksPath scripts/hooks` (it needs gitleaks).
 
 # navigation
 

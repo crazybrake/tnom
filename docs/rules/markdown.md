@@ -26,15 +26,21 @@ rumdl fmt --no-config --enable MD013 \
   document.md
 ```
 
-## check links
+## check the documents
+
+[`scripts/check-md.sh`](../../scripts/check-md.sh) checks each document of
+the repository: the line breaks of rumdl and the links. `--fix` formats
+each document first. CI runs it with the rumdl version of
+[the workflow](../../.github/workflows/ci.yml).
+
+```sh
+scripts/check-md.sh
+scripts/check-md.sh --fix
+```
 
 each relative link must point to a file that exists, and a link with a
 fragment (`doc.md#part`) to a heading of that document. external links are
 not checked.
-
-```sh
-scripts/check-md-links.py
-```
 
 ## links and references
 

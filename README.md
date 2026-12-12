@@ -608,6 +608,18 @@ the full development checks are:
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+scripts/check-md.sh
+```
+
+GitHub Actions runs these checks on Linux and macOS for each push to
+`master` and each pull request, and checks the dependencies with
+`cargo deny` each week. no workflow publishes a program: build the programs
+from the source. [TESTING.md](TESTING.md#checks-on-github) gives the jobs.
+the hook against secrets in a commit needs gitleaks:
+
+```sh
+brew install gitleaks
+git config core.hooksPath scripts/hooks
 ```
 
 run the storage foundation separately when investigating storage changes:

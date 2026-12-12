@@ -1,0 +1,54 @@
+# Checks of the dependency graph with cargo-deny (`cargo deny check`).
+# The CI workflow .github/workflows/deps.yml runs it each week and on each
+# change of Cargo.lock or of this file. See docs/licensing.md.
+
+[graph]
+all-features = false
+
+[advisories]
+# Each advisory of the RustSec database fails the check, also an
+# unmaintained or yanked crate. An accepted advisory goes into `ignore`
+# with its ID and a reason.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# The licenses that the current graph uses. A crate with a license out of
+# this list fails the check: read its terms and the notes of
+# docs/licensing.md before it is added. GPL and LGPL are not in the list:
+# the crates that offer them (r-efi, self_cell) also offer MIT or Apache.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# The crates of this workspace are not published.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Crates come only from crates.io: a git dependency or another registry
+# needs a review first.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

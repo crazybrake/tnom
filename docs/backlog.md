@@ -1455,27 +1455,42 @@ devices, and moving the self-group log before removing its server. these
 need explicit history and device-sync rules. local removal is not a ban: a
 new code, voucher, or own-device transfer can introduce the server again.
 
-## checks on GitHub Actions
+## checks on GitHub Actions: later steps
 
-the owner asked on 2026-11-21: when the repo goes to GitHub, add GitHub
-Actions, so that each push and each pull request runs the checks. now the
-checks run only on the machine of the owner (AGENTS.md, "tests";
-[TESTING.md](../TESTING.md)).
+the workflows of [TESTING.md](../TESTING.md#checks-on-github) run the
+build, clippy, tests, the oldest Rust, markdown, secrets, and `cargo deny`.
+not in them yet:
 
-- the steps of AGENTS.md: `cargo build --locked --workspace`,
-  `cargo fmt --all --check`,
-  `cargo clippy --locked --workspace --all-targets -- -D warnings`, and
-  `cargo test --locked --workspace`.
-- a macOS runner: `tnom-gui` builds only on macOS. a Linux runner for the
-  other crates and `tnomd`, if the time of the macOS runner is too long.
-- a cache of `target/` and of the cargo registry, so that a run takes
-  minutes.
-- the packages outside the workspace (`tools/gui-stand`, `apps/ios/rust`
-  when it is in `master`) build in their own job, or stay out.
-- no secrets in the jobs: the tests make their own servers and vouchers.
-  `vouchers.txt`, `TODO.md`, `cont.txt`, and `images/` are not in the repo.
-- later: the coverage run of TESTING.md, and a check of the stored samples
-  of released versions ([release 0.1](release.md), scenarios 12 and 14).
+- the coverage run of TESTING.md, and a check of the stored samples of
+  released versions ([release 0.1](release.md), scenarios 12 and 14).
+- the packages outside the workspace (`tools/gui-stand`, `apps/ios/rust`)
+  and the terminal proof (`scripts/prove_first_chat.py`, the image of
+  `tests/linux/Dockerfile`).
+- the GUI tests on the macOS runner may need the login keychain; check the
+  first run of the tests job.
+
+## dependency advisories of cargo deny
+
+found on 2026-12-12 with `cargo deny check` (cargo-deny 0.22.3, the
+advisory database of that day) on master. the weekly dependencies job fails
+until each is fixed or accepted in `deny.toml` with a reason:
+
+- RUSTSEC-2026-0620, `curve25519-dalek` 4.1.3 and 5.0.0 (scalar
+  multiplication of the AVX-512 backend), under `ed25519-dalek` 2.2.0 and
+  3.0.0: the fix is 5.1.0 or later.
+- RUSTSEC-2026-0459, `libsqlite3-sys` 0.35.0 (the C SQLite of
+  CVE-2026-119375), under `rusqlite` 0.37.0: check whether the bundled
+  SQLCipher is affected; the database files are local and encrypted.
+- RUSTSEC-2023-0071, `rsa` 0.9.10 (Marvin attack), under
+  `ssh-key-fork-arti` (arti): no fixed version.
+- RUSTSEC-2026-0387, `crypto-bigint` 0.5.5 (timing of constant-time
+  operations), under `elliptic-curve` 0.13.8.
+- RUSTSEC-2026-0592, `url` 2.5.8 (stack overflow on nested `blob:` URLs),
+  under `gpui-pre`: the fix is 2.5.9.
+- RUSTSEC-2026-0649, 0650, and 0659, `serde_json` 1.0.154, under `cbindgen`
+  and others: the fix is 1.0.157.
+- yanked versions: `pin-project-lite` 0.2.17, `serde`, `serde_core`, and
+  `serde_derive` 1.0.229.
 
 ## a long notice in a terminal form is cut
 
@@ -2226,7 +2241,7 @@ on master after the merge of Tor, 63acc2d): `too_many_arguments` (10 of 7)
 at `views/composer.rs:172` and `views/root.rs:218`, and
 `items_after_test_module` at `views/composer.rs:528` (the module
 `notice_tests` stands before other items). the workspace check of AGENTS.md
-fails until they are fixed.
+and the macOS clippy job of CI fail until they are fixed.
 
 ## a burst of sync passes while Tor fails at once
 

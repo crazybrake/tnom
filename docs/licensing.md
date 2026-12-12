@@ -20,6 +20,12 @@ from the existing locked mobile build graph, including its prepared
 backend. no Android build exists yet; do not infer Android coverage from
 this inventory. refresh the inventory when a dependency or feature changes.
 
+the licenses that the dependency graph may use are listed in
+[`deny.toml`](../deny.toml). `cargo deny check` (each week in CI, see
+[testing](../TESTING.md#checks-on-github)) fails when a crate brings a
+license out of that list: read its terms and the notes below before it is
+added.
+
 ## third-party obligations
 
 - GPUI and its components declare Apache-2.0. retain their license and

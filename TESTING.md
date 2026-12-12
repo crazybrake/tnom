@@ -55,6 +55,52 @@ start as a child process.
 the rules for contributors and agents (which tests to run for a change, and
 when the full workspace runs) are in [AGENTS.md](AGENTS.md#tests).
 
+## checks on GitHub
+
+each push to `master` and each pull request runs the workflow
+[`ci.yml`](.github/workflows/ci.yml) on GitHub Actions. its jobs:
+
+| job | runner | what it runs |
+| --- | --- | --- |
+| rustfmt | Linux | `cargo fmt --all --check` |
+| clippy | Linux, macOS | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
+| tests | Linux, macOS | `cargo build --locked --workspace`, `cargo test --locked --workspace` |
+| oldest Rust | Linux | `cargo check --locked --workspace --all-targets` with the Rust of `rust-version` in [Cargo.toml](Cargo.toml) (1.92) |
+| markdown | Linux | [`scripts/check-md.sh`](scripts/check-md.sh): the line breaks of rumdl 0.3.4 and the relative links |
+| secrets | Linux | gitleaks 8.30.1 over the whole history, with [`.gitleaks.toml`](.gitleaks.toml) |
+
+the runners are `ubuntu-24.04` (x86_64) and `macos-15` (arm64). `im-gui`
+builds only on macOS, so clippy runs on both systems. iOS and Windows are
+not built. no job publishes a program, and no job uses a secret.
+
+the workflow [`deps.yml`](.github/workflows/deps.yml) runs `cargo deny`
+with [`deny.toml`](deny.toml): advisories and yanked crates of RustSec,
+licenses, and the sources of crates. a new advisory can fail it with no
+change of this repository, so it runs each Monday and on a change of
+`Cargo.lock`, a `Cargo.toml`, or `deny.toml`, not on each push.
+
+each action is pinned to a commit, and each downloaded tool to a version
+and its SHA-256. [Dependabot](.github/dependabot.yml) proposes the update
+of the actions each month as a pull request. to update a tool, change its
+version and its SHA-256 in the workflow; the rumdl version of the workflow
+must be the version on the machines of the developers.
+
+the same checks on a local machine:
+
+```sh
+scripts/check-md.sh
+gitleaks git --config .gitleaks.toml --redact .
+cargo deny check
+```
+
+the hook [`scripts/hooks/pre-commit`](scripts/hooks/pre-commit) stops a
+commit that adds a secret: gitleaks reads the staged changes. it needs
+gitleaks (`brew install gitleaks`) and is installed once in each clone:
+
+```sh
+git config core.hooksPath scripts/hooks
+```
+
 ## coverage
 
 coverage is the part of the code lines that the tests execute. it is
@@ -119,6 +165,7 @@ the measured build goes to `target/llvm-cov-target` and takes some GB;
 - [project instructions](AGENTS.md)
 - [feature map](docs/features.md)
 - [cargo-llvm-cov]
+- [GitHub Actions workflows](.github/workflows/)
 
 [group-rules]: crates/im-core/tests/group_rules.rs
 [evidence]: crates/im-evidence/tests/

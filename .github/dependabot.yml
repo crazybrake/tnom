@@ -1,0 +1,13 @@
+# Dependabot proposes a pull request when an action of the workflows has
+# a new release: the workflows pin each action to a commit, so an update
+# comes only through such a reviewed change. Crates are not updated here:
+# the dependencies workflow (cargo deny) reports their advisories.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

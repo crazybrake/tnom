@@ -1,0 +1,19 @@
+#!/bin/sh
+# Stop a commit that adds a secret: gitleaks reads the staged changes with
+# the rules of .gitleaks.toml. Install once in each clone:
+#
+#     git config core.hooksPath scripts/hooks
+#
+# CI runs the same check over the whole history (.github/workflows/ci.yml).
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks is not installed (brew install gitleaks)." >&2
+    echo "pre-commit: the commit stops: a commit with no check can" \
+        "carry a secret." >&2
+    exit 1
+fi
+
+root=$(git rev-parse --show-toplevel)
+exec gitleaks git --pre-commit --staged --redact --no-banner \
+    --config "$root/.gitleaks.toml" "$root"

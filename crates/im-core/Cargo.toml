@@ -4,6 +4,7 @@ name = "im-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 
 [dependencies]
 im-token = { path = "../im-token" }

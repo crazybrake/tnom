@@ -85,7 +85,7 @@ values: yes, part (a part of the scenario is covered), no.
 | 2 | a friend starts a profile from a voucher of the owner (terminal, macOS) | B | yes (core) | none recorded | prove script uses enrollment |
 | 3 | a friend starts a profile from a personal invitation, with no voucher | C | yes (core) | none recorded | — |
 | 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal; delete here: core, app, GUI at `2d6095f`) | part: delete on a down server, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
-| 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal) | part (2026-11-21) | join note of a one-time code |
+| 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal; first-text queue: groups at `173cfbc`) | part (2026-11-21) | join note of a one-time code |
 | 6 | a member with no access asks another for access in a chat and gets it; the new member invites later | C, D | yes (core; notice and texts: app at `2d6095f`; access line and delay at `09e66b0`) | fail (2026-11-21); the new notice is not checked yet | step 1 of `/access accept` not proven |
 | 7 | a person links a second own device; each chat, group, and leave reaches both | devices 1-3a | yes (core; moved-chat line at `09e66b0`) | none recorded | — |
 | 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | yes (core: `devices_sync.rs` at `8e2a2c7`) | no | live check on two own devices |
@@ -178,6 +178,25 @@ assertions failed and reproduced open defects. no product fix was made.
 
 diagnostic tests were kept as a local patch outside the normal test suite.
 the live marks and release scope above are unchanged.
+
+## first group text fix of 2026-12-12
+
+fix commit: `173cfbc`, on `fix/group-first-send`. a member with SEND can
+queue text after its welcome while waiting for its write token. the flush
+waits for access, then appends it without a manual retry. this also covers
+a one-time code and a restart with queued text.
+
+validation: all 105 groups tests, three sync module units, and the full
+workspace (2262 passed, 16 ignored) passed. `im-core` library Clippy and
+Rust formatting passed. regression checks cover delivery once, no
+unauthorized append, and progress in another chat. the initial workspace
+attempt was blocked by sandbox loopback permissions; the permitted run
+passed. Markdown and links were checked against the existing baseline.
+
+scenario 5 has new automatic evidence; its live mark is unchanged. no iOS
+build, installation, or physical acceptance check ran for this fix. the
+failed-message indicator's missing explanation remains open in
+[the defect list](../BUGS.md). the other release defects remain open.
 
 ## release steps
 

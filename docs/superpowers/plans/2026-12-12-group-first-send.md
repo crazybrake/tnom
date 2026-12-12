@@ -39,14 +39,14 @@ indicator is a separate UI defect. it is not part of this fix.
 
 ## status
 
-implemented and reviewed on `fix/group-first-send`, awaiting the owner. the
-approval regression failed with "chat is not ready" before the fix. all 105
-groups tests and three sync module units passed. the full workspace passed:
-2262 passed, 16 ignored. the first attempt was blocked by sandbox loopback
-permissions; the permitted run passed. `im-core` library Clippy, Rust
-formatting, and the diff passed. Markdown checks found no new findings
-compared with the base; old lint findings are in the backlog. no iOS build,
-install, or physical check ran for this fix.
+implemented at `173cfbc` and reviewed on `fix/group-first-send`, awaiting
+the owner. the approval regression failed with "chat is not ready" before
+the fix. all 105 groups tests and three sync module units passed. the full
+workspace passed: 2262 passed, 16 ignored. the first attempt was blocked by
+sandbox loopback permissions; the permitted run passed. `im-core` library
+Clippy, Rust formatting, and the diff passed. Markdown checks found no new
+findings compared with the base; old lint findings are in the backlog. no
+iOS build, install, or physical check ran for this fix.
 
 ## links and references
 

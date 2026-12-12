@@ -27,6 +27,10 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
   RUST_BACKTRACE: "1"
+  # The Rust of the checks: the version on the machines of the developers.
+  # A new stable brings new lints, so it comes in its own change: update
+  # the local Rust, fix the lints, then this version.
+  RUST_VERSION: 1.99.1
 
 jobs:
   fmt:
@@ -39,9 +43,9 @@ jobs:
           persist-credentials: false
       - name: install Rust
         run: |
-          rustup toolchain install stable --profile minimal \
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
             --component rustfmt
-          rustup default stable
+          rustup default "$RUST_VERSION"
       - run: cargo fmt --all --check
 
   clippy:
@@ -59,9 +63,9 @@ jobs:
           persist-credentials: false
       - name: install Rust
         run: |
-          rustup toolchain install stable --profile minimal \
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
             --component clippy
-          rustup default stable
+          rustup default "$RUST_VERSION"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -79,11 +83,12 @@ jobs:
           persist-credentials: false
       - name: install Rust
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked --workspace
-      - run: cargo test --locked --workspace
+      # Each test binary runs, also after a failure in another one.
+      - run: cargo test --locked --workspace --no-fail-fast
 
   msrv:
     # The oldest Rust that Cargo.toml promises (rust-version) must build

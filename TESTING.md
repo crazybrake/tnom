@@ -64,14 +64,18 @@ each push to `master` and each pull request runs the workflow
 | --- | --- | --- |
 | rustfmt | Linux | `cargo fmt --all --check` |
 | clippy | Linux, macOS | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
-| tests | Linux, macOS | `cargo build --locked --workspace`, `cargo test --locked --workspace` |
+| tests | Linux, macOS | `cargo build --locked --workspace`, `cargo test --locked --workspace --no-fail-fast` |
 | oldest Rust | Linux | `cargo check --locked --workspace --all-targets` with the Rust of `rust-version` in [Cargo.toml](Cargo.toml) (1.92) |
 | markdown | Linux | [`scripts/check-md.sh`](scripts/check-md.sh): the line breaks of rumdl 0.3.4 and the relative links |
 | secrets | Linux | gitleaks 8.30.1 over the whole history, with [`.gitleaks.toml`](.gitleaks.toml) |
 
-the runners are `ubuntu-24.04` (x86_64) and `macos-15` (arm64). `im-gui`
-builds only on macOS, so clippy runs on both systems. iOS and Windows are
-not built. no job publishes a program, and no job uses a secret.
+the runners are `ubuntu-24.04` (x86_64) and `macos-15` (arm64). the Rust of
+the checks is fixed (`RUST_VERSION` in the workflow, now 1.99.1): the
+version on the machines of the developers. a new stable Rust brings new
+lints, so it comes in its own change: update the local Rust, fix the lints,
+then the version of the workflow. `im-gui` builds only on macOS, so clippy
+runs on both systems. iOS and Windows are not built. no job publishes a
+program, and no job uses a secret.
 
 the workflow [`deps.yml`](.github/workflows/deps.yml) runs `cargo deny`
 with [`deny.toml`](deny.toml): advisories and yanked crates of RustSec,

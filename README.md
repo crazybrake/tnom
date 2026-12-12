@@ -25,6 +25,10 @@ a profile has no backup: if you lose all your devices, the profile and its
 chats are gone. the first start of `tnom`, `tnom-gui`, and the iOS app says
 so.
 
+after joining a group, a first message can wait briefly for its write
+access. it stays queued in the encrypted profile and goes out when access
+arrives, also after a client restart. a reader still cannot send.
+
 Tor: `tnom` and `tnom-gui` reach a server with a `.onion` address through
 Tor built into the client (Arti), with optional bridges (Snowflake, obfs4,
 webtunnel). the address decides the path: an onion address goes only

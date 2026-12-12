@@ -5,7 +5,7 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-12-11.
+of 2026-12-12.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
@@ -46,6 +46,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| First text after a group join | queue authorized text until the write token arrives | [plan](plans/2026-12-12-group-first-send.md) | implemented on `fix/group-first-send`, awaiting owner review; workspace 2262 passed/16 ignored; physical check pending; release scenario 5 |
 | Equal servers | explicit server choice for new groups and direct codes | [plan](plans/2026-12-11-equal-servers.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
 | Native group creation | UIKit creation, server aliases, and compact invitations | [plan](plans/2026-12-11-native-group-creation.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
 | Server management | remembered selection, pinned identity, unused-server removal | [plan](plans/2026-12-11-server-management.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |

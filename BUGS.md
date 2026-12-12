@@ -48,36 +48,18 @@ the group menu after removal, as from the chat list. the action must not
 depend on membership or server write access that the person no longer has.
 check both entry points with a removed participant.
 
-## the first group message after approval fails to arrive
+## the iOS failed-message indicator gives no explanation
 
-owner report on 2026-12-12, during the macOS and iOS group-link check:
-immediately after the owner approved the join, the applicant sent a message
-from iOS. it did not arrive at the other client and stayed marked with an
-exclamation mark on iOS.
+owner report on 2026-12-12: tapping the exclamation mark on a failed
+outgoing group message shows no explanation. the person cannot learn why it
+failed or whether retry is possible.
 
-the screenshot shows the joined group with two members. the first message
-has an exclamation mark; a later message has one check mark. the owner
-confirmed that the later message arrived on macOS and a new message from
-macOS arrived on iOS. tapping the exclamation mark shows no explanation.
-the first message's queue and server state are not known.
+cause: not investigated. the original incident followed a group-link
+approval. the first-send race is fixed separately; this entry keeps the
+missing error explanation open.
 
-automated reproduction on 2026-12-12 at `665c379`: after approval, send on
-the first `Setup::Ready` snapshot fails with "chat is not ready". the
-failure occurs before the text is queued in this reproduction.
-
-cause of the reproduced failure:
-[welcome processing](crates/im-core/src/client/group.rs) sets
-`Stage::Ready` with `writable = false`; a later access record enables
-writing. the [snapshot](crates/im-core/src/client.rs) exposes Ready from
-the stage alone, but `send_text` also requires `writable`. the screen can
-offer sending before the client can send. the original phone failure was
-not captured with its internal error, so that match is not proven.
-
-proposed fix: make the send state match the actual join readiness. keep a
-message queued during a temporary wait, or show a clear failure with a safe
-retry action. make the failure reason available from the error indicator.
-verify receipt on the other client and check that recovery or retry does
-not duplicate the message.
+proposed fix: make the failure reason available from the indicator and show
+the actions supported by that message state.
 
 ## the iOS pending group join text does not fit the screen
 

@@ -56,8 +56,8 @@ impl Client {
         let mut held: Vec<Token> = Vec::new();
         loop {
             let state = self.state()?;
-            // A chat with a changed peer key or a lost chat sends
-            // nothing.
+            // Lost or key-changed chats send nothing. Group texts wait
+            // for the write token; other chats and records can proceed.
             let position = state.outbox.iter().position(|item| {
                 let waits = matches!(&item.purpose,
                     Purpose::AccessGrant { ask, .. } if held.contains(ask));
@@ -65,9 +65,16 @@ impl Client {
                     && !blocked.contains(&item.chat)
                     && state.chat_index(&item.chat).is_ok_and(|index| {
                         let chat = &state.chats[index];
+                        let text =
+                            matches!(item.purpose, Purpose::Text { .. });
+                        let needs_access = chat.kind
+                            == crate::group::GroupKind::Group
+                            && !chat.writable
+                            && text;
                         chat.candidate.is_none()
                             && !chat.lost
                             && !down.contains(&chat.gateway)
+                            && !needs_access
                     })
             });
             let Some(position) = position else {

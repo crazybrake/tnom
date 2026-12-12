@@ -957,6 +957,11 @@ holds the manage token, only when the record names the current read token,
 and only for its own rights. a record is sealed when it is sent, not when
 it is queued, so it carries the tokens of that moment.
 
+a welcome gives group membership before the access record gives the write
+token. a member with SEND may queue text in this interval. the client keeps
+it in encrypted storage and appends it only after the write token arrives;
+a reader still cannot queue text.
+
 ### direct chat tokens
 
 a direct chat has a write token for both persons and a manage token that

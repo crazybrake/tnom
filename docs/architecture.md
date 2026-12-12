@@ -381,7 +381,11 @@ of `tnomd` with three clients is near zero (live check on 2026-12-03).
 
 1. `Client::send` seals the text with MLS (`App::Text`), puts it into the
    history (`Queued`) and the outbox, and saves the state in one vault
-   transaction; then `Client::push` sends the outbox.
+   transaction; then `Client::push` sends the outbox. a new group member
+   with SEND can queue text after its welcome, before its write token
+   arrives. the flush skips that text until an access record supplies the
+   token. other records and chats proceed. queued text survives a restart
+   and needs no manual retry.
 2. the outbox appends the record to the log of the chat (`append` with the
    write token); the reply gives its `seq`, and the entry becomes
    `ServerAccepted`.

@@ -405,6 +405,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   `chat_crypto/group.rs` `commit`, `open`. the first valid commit of an
   epoch in the log wins.
 - token rotation on removal or demotion: `Client::change`, `rotate`.
+- first text after a join: `Client::send` accepts a text when the MLS group
+  is ready and its current rights allow SEND. before the write token
+  arrives, `flush` skips the queued text and proceeds with other records
+  and chats. the access record releases it; the encrypted outbox survives a
+  restart. tests in `im-evidence/tests/groups.rs`:
+  `the_first_text_after_approval_waits_for_access`,
+  `the_first_text_after_a_one_time_join_waits_for_access`, and
+  `a_text_waiting_for_group_access_survives_reopen` check no unauthorized
+  append, delivery once, and progress of another chat.
 - leave: the app blocks new sends to the group until the worker answers. a
   successful deletion sends `Event::ChatLeft`; iOS closes Info and returns
   to Chats if the deleted chat was open. iOS explains the owner transfer

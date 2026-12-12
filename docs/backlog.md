@@ -1322,6 +1322,13 @@ found in the re-review of the final fix wave of stage D (2026-11-20).
 
 ## file references as links in the documents
 
+on 2026-12-12, `rumdl check --no-config` (with MD013, MD033, and MD041
+disabled) also found 24 existing findings in the [README](../README.md),
+[feature map](features.md), and [protocol](protocol.md): MD012, MD014,
+MD075, and MD076. comparison with `14f9a91` found no new findings in the
+first-group-send fix. clean the blank lines, split tables, and command
+example as a documentation task.
+
 the [markdown rules](rules/markdown.md) say since 2026-11-21 that a
 reference to a file is a link, not text in backticks. AGENTS.md, README.md,
 the [code map](code-map.md), and the

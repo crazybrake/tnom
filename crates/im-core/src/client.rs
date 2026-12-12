@@ -1996,7 +1996,6 @@ impl Client {
                         group.rights_of(&chat.own).has(Rights::SEND)
                     });
                 ensure!(allowed || !check, GroupProblem::NotAllowed);
-                ensure!(chat.writable, "chat is not ready");
             }
             let message_id = token()?;
             let timestamp = now()?;

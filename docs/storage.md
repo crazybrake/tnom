@@ -565,6 +565,11 @@ for outgoing text:
 3. insert history and the immutable outbox envelope.
 4. commit all writes before notifying the UI or submitting to the server.
 
+a new group member with SEND may store a queued text before its write token
+arrives. it uses this same transaction and outbox envelope. a restart keeps
+the queued text; the flush waits for the access record before appending it.
+no new stored field or schema version is needed.
+
 for incoming text:
 
 1. inspect durable deduplication and pending records.

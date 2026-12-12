@@ -256,6 +256,68 @@ fn a_revoked_link_adds_nobody() -> Result<()> {
 }
 
 #[test]
+fn the_first_text_after_approval_waits_for_access() -> Result<()> {
+    first_text_waits_for_access(link(5, true), false)
+}
+
+#[test]
+fn the_first_text_after_a_one_time_join_waits_for_access() -> Result<()> {
+    first_text_waits_for_access(once(), false)
+}
+
+#[test]
+fn a_text_waiting_for_group_access_survives_reopen() -> Result<()> {
+    first_text_waits_for_access(link(5, true), true)
+}
+
+fn first_text_waits_for_access(
+    options: InviteOptions,
+    reopen: bool,
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let group = alice.create_group("First text")?;
+    let joined =
+        bob.join(&alice.create_invite(group.clone(), options)?)?;
+    if options.approval {
+        sync_all(&mut [&mut alice, &mut bob])?;
+        assert_eq!(view(&bob, &joined).setup, Setup::Pending);
+        alice.approve(group.clone(), 1)?;
+    }
+    for _ in 0..8 {
+        bob.sync()?;
+        if view(&bob, &joined).setup == Setup::Ready {
+            break;
+        }
+        alice.sync()?;
+    }
+    assert_eq!(view(&bob, &joined).setup, Setup::Ready);
+    let message = bob.send(joined.clone(), "first text")?;
+    let other = bob.create_group("Other chat")?;
+    bob.send(other.clone(), "other text")?;
+    bob.push()?;
+    let sent = texts(&bob, &joined);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].delivery, Delivery::Queued);
+    assert_eq!(texts(&bob, &other)[0].delivery, Delivery::ServerAccepted);
+    assert_eq!(fixture.unauthorized_appends(), 0);
+    if reopen {
+        drop(bob);
+        bob = fixture.reopen("b")?;
+        assert_eq!(texts(&bob, &joined)[0].id, message);
+        assert_eq!(texts(&bob, &joined)[0].delivery, Delivery::Queued);
+    }
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&alice, &group), ["first text"]);
+    assert_eq!(texts(&bob, &joined)[0].delivery, Delivery::ServerAccepted);
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(incoming(&alice, &group), ["first text"]);
+    assert_eq!(fixture.unauthorized_appends(), 0);
+    Ok(())
+}
+
+#[test]
 fn an_approval_link_waits_for_a_manager() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
@@ -318,7 +380,7 @@ fn a_member_cannot_invite_while_members_invite_is_off() -> Result<()> {
 }
 
 #[test]
-fn a_new_member_can_send_only_after_its_access_record() -> Result<()> {
+fn a_new_member_appends_only_after_its_access_record() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
     let mut bob = fixture.client("b")?;
@@ -328,12 +390,15 @@ fn a_new_member_can_send_only_after_its_access_record() -> Result<()> {
     alice.sync()?;
     bob.sync()?;
     assert_eq!(view(&bob, &bob_group).setup, Setup::Ready);
-    assert!(bob.send(bob_group.clone(), "too early").is_err());
+    bob.send(bob_group.clone(), "waiting")?;
+    bob.push()?;
+    assert_eq!(texts(&bob, &bob_group)[0].delivery, Delivery::Queued);
+    assert_eq!(fixture.unauthorized_appends(), 0);
     bob.sync()?;
     bob.send(bob_group, "now")?;
     bob.sync()?;
     alice.sync()?;
-    assert_eq!(incoming(&alice, &group), ["now"]);
+    assert_eq!(incoming(&alice, &group), ["waiting", "now"]);
     Ok(())
 }
 

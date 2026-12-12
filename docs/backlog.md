@@ -1466,8 +1466,10 @@ not in them yet:
 - the packages outside the workspace (`tools/gui-stand`, `apps/ios/rust`)
   and the terminal proof (`scripts/prove_first_chat.py`, the image of
   `tests/linux/Dockerfile`).
-- the GUI tests on the macOS runner may need the login keychain; check the
-  first run of the tests job.
+- required checks: the ruleset `master` on GitHub (2026-12-12) blocks only
+  the deletion and force pushes. when CI is green for some weeks, move to
+  merges through pull requests and make the jobs of `ci.yml` required; the
+  rule of AGENTS.md that the owner merges and pushes changes with it.
 
 ## CPU and memory samples of the load tool on Linux
 

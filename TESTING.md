@@ -75,7 +75,9 @@ version on the machines of the developers. a new stable Rust brings new
 lints, so it comes in its own change: update the local Rust, fix the lints,
 then the version of the workflow. `im-gui` builds only on macOS, so clippy
 runs on both systems. iOS and Windows are not built. no job publishes a
-program, and no job uses a secret.
+program, and no job uses a secret. a new push to a pull request cancels the
+run of its old commit; the run of each commit of `master` stays, also when
+an older run starts again.
 
 the workflow [`deps.yml`](.github/workflows/deps.yml) runs `cargo deny`
 with [`deny.toml`](deny.toml): advisories and yanked crates of RustSec,

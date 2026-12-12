@@ -231,13 +231,24 @@ fn five_hundred_waiting_watches_run_no_request() {
     let mut writer = connect(&server);
     let log = log(&mut writer);
     let mut waiting = Vec::new();
+    // the wait outlasts the connects of all clients: on a slow machine
+    // they take seconds, and an early watch must not end in the check
     for _ in 0..500 {
         let mut client = primed(&server, &log);
         let log = log.clone();
-        waiting.push(thread::spawn(move || watch(&mut client, &log, 6)));
+        waiting.push(thread::spawn(move || watch(&mut client, &log, 30)));
     }
-    thread::sleep(Duration::from_secs(2));
+    // each watch waits after its first check: the server ran the log,
+    // the 500 primed watches, and the 500 waiting ones
+    let ready = 1 + 500 + 500;
+    let started = Instant::now();
+    while server.counters.requests.load(Ordering::Acquire) < ready
+        && started.elapsed() < Duration::from_secs(20)
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
     let before = server.counters.requests.load(Ordering::Acquire);
+    assert_eq!(before, ready, "each watch ran its first check");
     thread::sleep(Duration::from_secs(2));
     let after = server.counters.requests.load(Ordering::Acquire);
     assert_eq!(before, after, "requests ran while the watches waited");

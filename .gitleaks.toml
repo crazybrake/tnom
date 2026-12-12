@@ -6,4 +6,4 @@ useDefault = true
 [[allowlists]]
 description = "The public VOPRF suite name is not an API credential"
 regexTarget = "secret"
-regexes = ['''^ristretto255-SHA512$''']
+regexes = ['''^ristretto255-SHA512\.?$''']

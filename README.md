@@ -1,5 +1,12 @@
 # tnom
 
+<!-- rumdl-disable MD033 -->
+<p>
+  <img src="crates/im-gui/assets/app-icon.png"
+       alt="tnom logo" width="128" height="128">
+</p>
+<!-- rumdl-enable MD033 -->
+
 tnom, Trust No One Messenger.
 
 new here? read [about tnom](ABOUT.md) for a user introduction.

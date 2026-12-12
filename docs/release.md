@@ -84,8 +84,8 @@ values: yes, part (a part of the scenario is covered), no.
 | 1 | the owner runs `tnomd` on the own host, it starts again after a reboot, and it keeps its data | E | yes (password sources: `server_process.rs` at `09e66b0`) | none recorded | — |
 | 2 | a friend starts a profile from a voucher of the owner (terminal, macOS) | B | yes (core) | none recorded | prove script uses enrollment |
 | 3 | a friend starts a profile from a personal invitation, with no voucher | C | yes (core) | none recorded | — |
-| 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal; delete here: core, app, GUI at `2d6095f`) | part: delete on a down server, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
-| 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal; first-text queue: groups at `173cfbc`) | part (2026-11-21) | join note of a one-time code |
+| 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal; delete here: core, app, GUI at `2d6095f`); deleted unread at `93d88fa` | part: delete on a down server, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
+| 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal; first-text queue: groups at `173cfbc`); deleted unread at `93d88fa` | part (2026-11-21) | join note of a one-time code |
 | 6 | a member with no access asks another for access in a chat and gets it; the new member invites later | C, D | yes (core; notice and texts: app at `2d6095f`; access line and delay at `09e66b0`) | fail (2026-11-21); the new notice is not checked yet | step 1 of `/access accept` not proven |
 | 7 | a person links a second own device; each chat, group, and leave reaches both | devices 1-3a | yes (core; moved-chat line at `09e66b0`) | none recorded | — |
 | 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | yes (core: `devices_sync.rs` at `8e2a2c7`) | no | live check on two own devices |
@@ -197,6 +197,25 @@ scenario 5 has new automatic evidence; its live mark is unchanged. no iOS
 build, installation, or physical acceptance check ran for this fix. the
 failed-message indicator's missing explanation remains open in
 [the defect list](../BUGS.md). the other release defects remain open.
+
+## deleted unread fix of 2026-12-12
+
+fix commit: `93d88fa`, on `fix/group-first-send`. deleted texts no longer
+count as unread in direct chats and groups, and the first-unread position
+skips them. the stored read marker and log sequences are unchanged.
+
+225 distinct targeted tests passed, including 106 groups, 41 own-device
+sync, and 12 chat-view tests, plus state, own-data, history, app, GUI, and
+terminal checks. the regressions cover deleting some or all unread texts, a
+restart, later incoming text, and read sync between own devices. `im-core`
+library Clippy, Rust formatting, links, and the diff passed; Markdown has
+no new lint findings against the base.
+
+the workspace was not repeated for this predicate-only follow-up; its last
+complete run is the first-send fix at `173cfbc` above. coverage, iOS build,
+install, and physical-device acceptance were not run. live marks and
+release scope are unchanged. the disappearing macOS unread badge remains a
+separate open defect.
 
 ## release steps
 

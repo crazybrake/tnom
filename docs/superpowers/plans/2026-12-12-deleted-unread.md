@@ -29,8 +29,9 @@ affected modules and test files above. device acceptance is separate.
 
 ## status
 
-implemented and reviewed, awaiting the owner. the new state regression
-failed before the filter changed: the count stayed 2 instead of 1.
+implemented at `93d88fa` and reviewed, awaiting the owner. the new state
+regression failed before the filter changed: the count stayed 2 instead of
+1.
 
 225 distinct targeted tests passed: 22 state units, 22 own-data units, 106
 group tests, 41 own-device sync tests, 12 chat-view tests, six history

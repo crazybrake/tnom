@@ -404,29 +404,29 @@ code admits once, each link request waits for an owner or an admin with
 `invite`, and a profile has at most one chat or join attempt for a group.
 retries and restarts reuse that attempt.
 
-stages 1 to 3a of more devices for one person are in `master`, and stage 3b
-is on `feat/devices-3b`: a leaf binds to a person with `im.device.v1`, and
-`/device link` (or "Devices..." in the GUI) links a new device with a link
-code and a 6-digit compare. a new profile can start from the link code
-alone, with no server code. the link gives the gateways of the profile with
-their registration and enrollment secrets (no chat token: each device
-issues its own), and a voucher that one device redeems later reaches the
-others. the new device then joins each direct chat and group, on any
-gateway, one by one after a random pause. a chat that a device makes after
-the link reaches the other devices; the device that made it gives the
-person key to the primary and then changes its leaf key. a leave or a
-delete of a chat goes to all own devices, and the confirmation says so.
-stage 3b keeps the own data the same on each own device: the names that the
-person gives to members and to chats, the verified marks, and the read
-markers (a chat read on one device is read on the others). the open chat
-stays the choice of each device. stage 3c (on `feat/devices-3c`) moves the
-history of each chat out of the state record of the profile into records of
-its own, so a long history no longer fills the profile, and moves the whole
-older history of each chat to a new own device through a transfer log of
-the server; the old device can go offline after the upload. saved messages
-("New" menu of `tnom-gui`, or `/saved`) keep notes to self on each own
-device and move with the history. removal and recovery come in later
-stages.
+the stages 1 to 3c of more devices for one person are in `master`: a leaf
+binds to a person with `im.device.v1`, and `/device link` (or "Devices..."
+in the GUI) links a new device with a link code and a 6-digit compare. a
+new profile can start from the link code alone, with no server code. the
+link gives the gateways of the profile with their registration and
+enrollment secrets (no chat token: each device issues its own), and a
+voucher that one device redeems later reaches the others. the new device
+then joins each direct chat and group, on any gateway, one by one after a
+random pause. a chat that a device makes after the link reaches the other
+devices; the device that made it gives the person key to the primary and
+then changes its leaf key. a leave or a delete of a chat goes to all own
+devices, and the confirmation says so. stage 3b keeps the own data the same
+on each own device: the names that the person gives to members and to
+chats, the verified marks, and the read markers (a chat read on one device
+is read on the others). the open chat stays the choice of each device.
+stage 3c moves the history of each chat out of the state record of the
+profile into records of its own, so a long history no longer fills the
+profile, and moves the whole older history of each chat to a new own device
+through a transfer log of the server; the old device can go offline after
+the upload. saved messages ("New" menu of `tnom-gui`, or `/saved`) keep
+notes to self on each own device and move with the history. the removal of
+a device is in (see above); recovery of a profile with no device left is
+not.
 
 this project is under development. the design has owner approval. encrypted
 storage, real MLS persistence, the log service, and pinned TLS have

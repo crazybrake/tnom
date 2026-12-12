@@ -646,15 +646,17 @@ mod tests {
     #[test]
     fn new_frames_reset_budget_without_capping_connection_lifetime(
     ) -> Result<()> {
-        // the pauses add up to more than one budget, but each leaves most
-        // of the budget of its frame: a slow runner oversleeps by 100 ms
+        // the last request goes out after one budget (4 pauses of 300 ms
+        // > 1 s), and each pause leaves most of the budget of its frame:
+        // a CI runner can stall a thread for 200 ms
         const FRAMES: u32 = 5;
-        const PAUSE: Duration = Duration::from_millis(50);
+        const PAUSE: Duration = Duration::from_millis(300);
+        const FRAME_BUDGET: Duration = Duration::from_secs(1);
         let (listener, config, pin) = fixture();
         let address = listener.local_addr()?.to_string();
         let worker = thread::spawn(move || -> Result<()> {
             let (socket, _) = listener.accept()?;
-            let mut stream = accept_for(socket, config, BUDGET)?;
+            let mut stream = accept_for(socket, config, FRAME_BUDGET)?;
             for index in 0..FRAMES {
                 stream.begin_frame()?;
                 let start = Instant::now();
@@ -694,7 +696,7 @@ mod tests {
             assert!(matches!(reply?, Reply::Done));
             thread::sleep(PAUSE);
         }
-        assert!(start.elapsed() > BUDGET);
+        assert!(start.elapsed() > FRAME_BUDGET);
         worker.join().unwrap()?;
         Ok(())
     }

@@ -110,6 +110,13 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   `<profile>.tor/state`, and a new Arti with bridges cannot start without
   it ("Error setting up the guard manager"). a thread `tor-status` reads
   its state each 250 ms and sends `Event::Tor` when it changes.
+- a sleep of the computer restarts Tor. Arti keeps its channels and
+  circuits from before the sleep, which the relays closed, and each stream
+  on them waits for its timeout (10 s), for hours. `tor-status` compares
+  the wall clock with the monotonic clock, which stops in a sleep
+  (`SleepWatch`); a gap of 30 s or more (`SLEPT_AFTER`) stops a running Tor
+  (`Tor::restart`), and the next dial makes a new one with the same
+  bridges. a dial that waits goes to the new Tor.
 - a bridge choice does not wait for the pass of the worker: the session
   sends it to `tor-status` (`TorChoice`), which restarts Tor at once and
   off the UI thread, and the screens show it at once. a dial that waits in

@@ -1,4 +1,4 @@
-use crate::tor::{Tor, TorFactory};
+use crate::tor::{SleepWatch, Tor, TorFactory};
 use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
 use im_core::client::{Appearance, AppearanceField, WatchPlan};
@@ -23,7 +23,7 @@ use std::{
         Arc, Weak,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use zeroize::Zeroizing;
 
@@ -692,6 +692,7 @@ pub(crate) fn spawn_tor(
     let status = events.clone();
     thread::Builder::new().name("tor-status".into()).spawn(move || {
         let mut last = TorStatus::Off;
+        let mut sleep = SleepWatch::new();
         loop {
             match choices.recv_timeout(TOR_STATUS_EVERY) {
                 Ok(bridges) => match watched.upgrade() {
@@ -707,6 +708,11 @@ pub(crate) fn spawn_tor(
             let Some(tor) = watched.upgrade() else {
                 return;
             };
+            if sleep.woke(Instant::now(), SystemTime::now())
+                && tor.restart()
+            {
+                tracing::info!("the computer woke: Tor restarts");
+            }
             let fallback = tor.fallback(Instant::now());
             let now = tor.status();
             drop(tor);

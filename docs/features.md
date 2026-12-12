@@ -2031,8 +2031,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   `AppState.tor`, `AppState.bridges`; the Arti factory also runs on iOS.
   rule: a bridge choice restarts Tor at once through the thread
   `tor-status`, not after the pass of the worker (`Session::perform_in`,
-  `TorChoice`); the worker saves it and does not restart Tor again. tests:
-  `im-app` worker tests (`an_onion_server_is_reached_through_the_dialer`,
+  `TorChoice`); the worker saves it and does not restart Tor again. rule: a
+  sleep of the computer restarts a running Tor (`SleepWatch`,
+  `Tor::restart`, `SLEPT_AFTER` in `im-app/src/tor.rs`); unit tests
+  `a_wake_restarts_a_running_tor_with_its_bridges`,
+  `a_gap_of_the_wall_clock_is_a_sleep`. tests: `im-app` worker tests
+  (`an_onion_server_is_reached_through_the_dialer`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,
   `bridges_set_before_unlock_reach_the_first_connection`,
   `new_bridges_restart_tor_and_the_watch_comes_back`,

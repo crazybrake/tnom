@@ -7,12 +7,42 @@ use std::{
     collections::VecDeque,
     net::TcpStream,
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// A Tor with no bridge that makes no progress for this long goes to
 /// Snowflake: the network most likely blocks Tor.
 pub(crate) const FALLBACK_AFTER: Duration = Duration::from_secs(20);
+
+/// The wall clock goes on in a sleep of the computer and the monotonic
+/// clock stops: a gap of this length between them is a sleep.
+pub(crate) const SLEPT_AFTER: Duration = Duration::from_secs(30);
+
+/// Finds a sleep of the computer by the gap between the wall clock and
+/// the monotonic clock since the last look.
+pub(crate) struct SleepWatch {
+    monotonic: Instant,
+    wall: SystemTime,
+}
+
+impl SleepWatch {
+    pub(crate) fn new() -> Self {
+        Self { monotonic: Instant::now(), wall: SystemTime::now() }
+    }
+
+    /// True if the computer slept since the last look.
+    pub(crate) fn woke(
+        &mut self,
+        monotonic: Instant,
+        wall: SystemTime,
+    ) -> bool {
+        let still = monotonic.saturating_duration_since(self.monotonic);
+        let passed = wall.duration_since(self.wall).unwrap_or_default();
+        self.monotonic = monotonic;
+        self.wall = wall;
+        passed.saturating_sub(still) >= SLEPT_AFTER
+    }
+}
 
 /// Makes a Tor for the folders and the bridges of a profile.
 pub(crate) type TorFactory = Arc<
@@ -110,6 +140,20 @@ impl Tor {
     /// The bridges that the profile must keep now.
     pub(crate) fn take_unsaved(&self) -> Option<Bridges> {
         self.state().unsaved.take()
+    }
+
+    /// The computer woke: Arti keeps its channels and circuits from
+    /// before the sleep, which the relays closed, and each stream on them
+    /// waits until its timeout, for hours. A running Tor stops, and the
+    /// next dial makes a new one with the same bridges. True if a Tor
+    /// ran.
+    pub(crate) fn restart(&self) -> bool {
+        let mut state = self.state();
+        if state.dialer.is_none() {
+            return false;
+        }
+        state.stop();
+        true
     }
 
     /// The profile closed: Tor stops and forgets it.
@@ -308,5 +352,33 @@ mod tests {
         progress.store(100, Ordering::SeqCst);
         assert_eq!(tor.fallback(moved + FALLBACK_AFTER * 2), None);
         assert_eq!(*made.lock().unwrap(), [Bridges::Off]);
+    }
+    #[test]
+    fn a_wake_restarts_a_running_tor_with_its_bridges() {
+        let made = Arc::default();
+        let (tor, _) = tor(&made);
+        assert!(!tor.restart(), "no Tor runs yet");
+        dial(&tor);
+        assert!(tor.restart());
+        assert_eq!(tor.status(), TorStatus::Off);
+        assert_eq!(tor.take_unsaved(), None, "the choice did not change");
+        dial(&tor);
+        assert_eq!(*made.lock().unwrap(), [Bridges::Off, Bridges::Off]);
+    }
+
+    #[test]
+    fn a_gap_of_the_wall_clock_is_a_sleep() {
+        let mut watch = SleepWatch::new();
+        let (start, wall) = (watch.monotonic, watch.wall);
+        let tick = Duration::from_millis(250);
+        assert!(!watch.woke(start + tick, wall + tick));
+        // a long busy wait moves both clocks
+        let busy = SLEPT_AFTER * 2;
+        assert!(!watch.woke(start + tick + busy, wall + tick + busy));
+        // a sleep moves only the wall clock
+        let after = wall + tick + busy + SLEPT_AFTER + tick;
+        assert!(watch.woke(start + tick * 2 + busy, after));
+        // a wall clock set back is no sleep
+        assert!(!watch.woke(start + tick * 3 + busy, wall));
     }
 }

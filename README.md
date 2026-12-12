@@ -35,6 +35,10 @@ other messages read; the first-unread marker skips deleted messages.
 after removal from a group, Leave group in iOS Info removes the closed
 chat, as the chat-list action does. confirmation is still required.
 
+when the other person leaves a direct chat, its history becomes read-only.
+an unsent draft stays available to select and copy, but cannot be edited or
+sent in that chat. a new chat that is still connecting remains pending.
+
 Tor: `tnom` and `tnom-gui` reach a server with a `.onion` address through
 Tor built into the client (Arti), with optional bridges (Snowflake, obfs4,
 webtunnel). the address decides the path: an onion address goes only

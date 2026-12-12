@@ -225,6 +225,11 @@ impl ComposerView {
                 return false;
             }
             self.model.edited(Zeroizing::new(text.to_owned()));
+            if self.read_only {
+                self.input.update(cx, |input, cx| {
+                    input.set_value(text, window, cx);
+                });
+            }
             self.notice = None;
             perform_quiet_in(
                 &self.bridge,
@@ -283,7 +288,13 @@ impl ComposerView {
             self.model.refused = None;
             self.invitation = None;
         }
+        let became_read_only = read_only && !self.read_only;
         self.read_only = read_only;
+        if became_read_only && crate::mobile::native_composer(cx) {
+            self.input.update(cx, |input, cx| {
+                input.set_value(self.model.text.as_str(), window, cx);
+            });
+        }
         if notice != self.seen_notice {
             self.seen_notice = notice.clone();
             self.notice = notice;
@@ -349,7 +360,10 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.code_warning(cx).is_some() {
+        if self.read_only
+            || self.leave_pending(cx)
+            || self.code_warning(cx).is_some()
+        {
             return;
         }
         self.send(window, cx);
@@ -541,6 +555,136 @@ mod notice_tests {
     }
 
     #[gpui::test]
+    fn closed_direct_draft_is_copyable_but_cannot_send(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        closed_draft(cx, false);
+    }
+
+    #[gpui::test]
+    fn closed_direct_native_editor_keeps_the_copyable_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        closed_draft(cx, true);
+    }
+
+    fn closed_draft(cx: &mut gpui::TestAppContext, native: bool) {
+        use gpui::Focusable;
+        cx.update(gpui_component::init);
+        if native {
+            cx.update(|cx| {
+                cx.set_global(crate::mobile::Mobile::default());
+                cx.set_global(crate::mobile::NativeComposer);
+            });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = state(vec![chat("a", "Alpha")]);
+        model.dispatch(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = model;
+            b
+        });
+        let source = bridge.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ComposerView::new(source, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                if native {
+                    assert!(v.native_event(
+                        v.native.token,
+                        v.native.revision,
+                        1,
+                        "keep me",
+                        0,
+                        44.,
+                        true,
+                        window,
+                        cx,
+                    ));
+                } else {
+                    v.input.read(cx).focus_handle(cx).focus(window, cx);
+                }
+            });
+        });
+        if !native {
+            cx.simulate_input("keep me");
+        }
+        bridge.update(cx, |b, cx| {
+            let mut snapshot = b.session.state.snapshot.clone();
+            snapshot.chats[0].setup = im_core::client::Setup::Expired;
+            snapshot.chats[0].problem =
+                Some(im_core::client::Problem::PeerLeft);
+            b.session
+                .state
+                .apply(im_app::worker::Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("read-only-draft").is_some());
+        assert!(cx.debug_bounds("message-input-frame").is_none());
+        assert!(cx.debug_bounds("mobile-send").is_none());
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                assert!(v.read_only);
+                if native {
+                    assert!(v.native_snapshot(window, cx, true).is_none());
+                    assert!(!v.native_event(
+                        v.native.token,
+                        v.native.revision,
+                        2,
+                        "bad",
+                        1,
+                        44.,
+                        true,
+                        window,
+                        cx,
+                    ));
+                    assert!(v.native_event(
+                        v.native.token,
+                        v.native.revision,
+                        2,
+                        "keep me",
+                        2,
+                        44.,
+                        false,
+                        window,
+                        cx,
+                    ));
+                }
+                v.enter(window, cx);
+                assert_eq!(v.native.send_request, 0);
+                v.input.read(cx).focus_handle(cx).focus(window, cx);
+            });
+        });
+        cx.simulate_input("cannot edit");
+        cx.update(|window, cx| {
+            window.dispatch_action(
+                Box::new(gpui_component::input::SelectAll),
+                cx,
+            );
+            window.dispatch_action(
+                Box::new(gpui_component::input::Copy),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("keep me".into()),
+            );
+            assert_eq!(view.read(cx).model.text.as_str(), "keep me");
+            assert_eq!(
+                bridge.read(cx).session.state.draft("a"),
+                "keep me"
+            );
+            assert!(bridge.read(cx).session.state.notice.is_none());
+        });
+    }
+
+    #[gpui::test]
     fn native_input_edits_keep_draft_and_reject_old_document(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -672,12 +816,29 @@ impl Render for ComposerView {
             .border_color(border);
         if self.read_only {
             self.phone_input_bounds.set(None);
-            return column.child(
+            column = column.child(
                 div()
                     .p_2()
                     .text_color(muted)
                     .child(Banner::ReadOnly.text()),
             );
+            if !self.model.text.is_empty() {
+                column = column
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child("Draft (copy only)"),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "read-only-draft".into())
+                            .child(
+                                Textarea::new(&self.input).readonly(true),
+                            ),
+                    );
+            }
+            return column;
         }
         let radius = super::theme::tokens().radius_bubble;
         let field = Textarea::new(&self.input)

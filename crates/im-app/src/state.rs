@@ -1862,7 +1862,11 @@ impl AppState {
             return Vec::new();
         }
         if setup != Setup::Ready {
-            self.fail("Setup pending; draft kept");
+            self.fail(if setup == Setup::Expired {
+                "This chat is closed; draft kept"
+            } else {
+                "Setup pending; draft kept"
+            });
             return Vec::new();
         }
         if refused {

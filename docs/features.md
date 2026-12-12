@@ -384,6 +384,18 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_failed_leave_on_a_down_server_offers_the_delete_here`, `commands.rs`
   `leave_here_is_the_delete_here_action`, `im-gui`
   `a_leave_on_a_down_server_asks_to_delete_here`.
+- closed direct chats: `model/banners.rs` adds ReadOnly for Expired, while
+  Pending keeps its setup banner. the composer shows an existing draft in a
+  read-only text area for selection and copy, with no Send. the native
+  editor stops publishing a writable snapshot; final native cleanup
+  preserves the draft projection. app send rejects Expired with "This chat
+  is closed; draft kept". tests: `a_closed_direct_chat_is_read_only`,
+  `a_pending_direct_chat_is_not_read_only`,
+  `closed_direct_draft_is_copyable_but_cannot_send`,
+  `closed_direct_native_editor_keeps_the_copyable_draft`, and
+  `send_in_a_closed_chat_explains_closure_and_keeps_the_draft`.
+  `deleting_a_direct_chat_tells_the_peer` also checks draft persistence
+  after the peer leaves and the profile reopens.
 - tests: `im-evidence/tests/direct_chat.rs`, `chat_view.rs`.
 
 ## groups

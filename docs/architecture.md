@@ -323,6 +323,14 @@ no new timer, worker, network call, or storage call is introduced. covered
 chat views hide the editor; lock and profile close clear native text,
 selection, composition, and undo. other inputs retain the GPUI adapter.
 
+a closed direct chat has a read-only composer. an existing draft is
+projected into a read-only GPUI text area, so selection and copy remain
+available without editing or sending. the native composer snapshot is
+absent; its final cleanup can still save the latest draft. Enter cannot
+request a send or open a code-warning sheet while read-only. the app also
+refuses a late send for Expired as a closed chat, not pending setup.
+Pending retains its normal setup behavior. no new timer or worker is added.
+
 ## one sync pass
 
 `Client::pass` in `crates/im-core/src/client/sync.rs`, in this order:

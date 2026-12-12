@@ -95,30 +95,6 @@ reproducing this; do not assume that the count alone proves a read.
 proposed fix: keep the count until the messages meet the read conditions.
 check incoming messages with the chat closed and with another chat open.
 
-## a direct chat left by the peer still looks available for sending
-
-owner report on 2026-12-12, with macOS and iOS clients: deleting the test
-chat on one side leaves its history on the other side, but the remaining
-chat is confusing and cannot send messages.
-
-the macOS screenshot shows "The other person left this chat" both in a red
-banner and in the feed. the composer still accepts a draft. an attempt to
-send shows "Setup pending; draft kept" with Dismiss, which suggests that
-setup may finish rather than explaining that the peer left.
-
-automated reproduction on 2026-12-12 at `665c379`: a direct chat with
-`Setup::Expired` and `Problem::PeerLeft` has no ReadOnly banner.
-
-cause: [banners](crates/im-gui/src/model/banners.rs) only marks ready
-groups without SEND as ReadOnly.
-[the composer](crates/im-gui/src/views/composer.rs) uses that banner to
-block input; [send](crates/im-app/src/state.rs) then reports any non-ready
-setup as "Setup pending; draft kept".
-
-proposed fix: make the remaining chat clearly read-only after the peer
-leaves. explain why sending is unavailable and keep any existing draft
-available to copy. do not show a setup-pending error for this state.
-
 ## an iOS QR invitation opens Accept over an unrelated chat
 
 owner report on 2026-12-12: when accepting a new invitation through a QR

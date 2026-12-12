@@ -187,6 +187,7 @@ fn deleting_a_direct_chat_tells_the_peer() -> Result<()> {
     alice.send(chat.clone(), "bye")?;
     pump(&mut alice, &mut bob)?;
     bob.mark_read(bob_chat.clone())?;
+    bob.set_draft(bob_chat.clone(), "unfinished")?;
     assert_eq!(alice.stored_groups()?, 1);
     alice.leave(chat)?;
     assert!(alice.snapshot()?.chats.is_empty());
@@ -202,6 +203,10 @@ fn deleting_a_direct_chat_tells_the_peer() -> Result<()> {
     assert_eq!(seen.setup, Setup::Expired);
     assert_eq!(seen.problem, Some(Problem::PeerLeft));
     assert_eq!(seen.unread, 0);
+    assert_eq!(seen.draft, "unfinished");
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    assert_eq!(bob.snapshot()?.chats[0].draft, "unfinished");
     assert!(bob.send(bob_chat.clone(), "anyone?").is_err());
     let before = fixture.shared.appends.lock().unwrap().len();
     bob.leave(bob_chat)?;

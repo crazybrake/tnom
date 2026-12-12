@@ -156,6 +156,17 @@ fn send_is_refused_until_setup_is_ready() {
 }
 
 #[test]
+fn send_in_a_closed_chat_explains_closure_and_keeps_the_draft() {
+    let mut closed = chat("a", "ann");
+    closed.setup = Setup::Expired;
+    closed.problem = Some(im_core::client::Problem::PeerLeft);
+    let mut state = open(vec![closed]);
+    assert!(state.dispatch(Action::Send(secret("keep me"))).is_empty());
+    assert_eq!(notice(&state), "This chat is closed; draft kept");
+    assert_eq!(state.draft("a"), "keep me");
+}
+
+#[test]
 fn send_over_32768_bytes_gives_an_error_notice_and_no_command() {
     let mut state = open(vec![chat("a", "ann")]);
     let text = "x".repeat(32769);

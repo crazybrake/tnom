@@ -413,7 +413,10 @@ application tables, all inside the encrypted database, represent:
   number, the record token of an own text, and a deletion flag. a deletion
   erases the text; drafts are encrypted here. a final server refusal drops
   the envelope and marks the message failed in one transaction. a local
-  write failure can show an error in the open session.
+  write failure can show an error in the open session. when a direct peer
+  leaves, its retained chat also keeps the encrypted draft. the read-only
+  UI allows selecting and copying it. reopening the profile keeps the
+  draft; no new schema field is needed.
 - the history of a chat is not in the state record. it is in records of its
   own, `history/<chat id>/<n>`, each a JSON list of at most 256 entries,
   the oldest first, numbered from 0 with no gap. a save writes only the

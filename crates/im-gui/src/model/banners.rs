@@ -134,9 +134,10 @@ pub fn banners(chat: &ChatView) -> Vec<Banner> {
     {
         out.push(Banner::Unverified);
     }
-    if !direct
-        && chat.setup == Setup::Ready
-        && !chat.rights.has(Rights::SEND)
+    if (direct && chat.setup == Setup::Expired)
+        || (!direct
+            && chat.setup == Setup::Ready
+            && !chat.rights.has(Rights::SEND))
     {
         out.push(Banner::ReadOnly);
     }
@@ -150,6 +151,27 @@ mod tests {
     use crate::model::fixtures::{chat, group};
     use im_core::client::{Problem, Setup, Verification};
     use im_core::group::Rights;
+
+    #[test]
+    fn a_closed_direct_chat_is_read_only() {
+        let mut closed = chat("d", "Peer");
+        closed.setup = Setup::Expired;
+        closed.problem = Some(Problem::PeerLeft);
+        assert_eq!(
+            banners(&closed),
+            [
+                Banner::Problem(Problem::PeerLeft.description()),
+                Banner::ReadOnly,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pending_direct_chat_is_not_read_only() {
+        let mut pending = chat("d", "Peer");
+        pending.setup = Setup::Pending;
+        assert_eq!(banners(&pending), [Banner::SetupPending]);
+    }
 
     #[test]
     fn a_reader_sees_read_only() {

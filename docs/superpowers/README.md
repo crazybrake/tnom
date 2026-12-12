@@ -46,6 +46,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| Closed direct composer | keep closed chats read-only and preserve copyable drafts | [plan](plans/2026-12-12-closed-direct-composer.md) | implemented on `fix/group-first-send`, awaiting owner review; workspace targets 2276 passed/16 ignored after test-helper repair and continuation; physical check pending; release scenario 4 |
 | Leave after group removal | use existing cleanup from native Info without requiring Ready | [plan](plans/2026-12-12-removed-group-leave.md) | implemented at `9324cdb` on `fix/group-first-send`, awaiting owner review; 202 main-set tests passed; physical check pending; release scenario 5 |
 | Deleted unread text | exclude deleted texts from unread without moving the read marker | [plan](plans/2026-12-12-deleted-unread.md) | implemented at `93d88fa` on `fix/group-first-send`, awaiting owner review; 225 targeted tests passed; physical check pending; release scenarios 4 and 5 |
 | First text after a group join | queue authorized text until the write token arrives | [plan](plans/2026-12-12-group-first-send.md) | implemented at `173cfbc` on `fix/group-first-send`, awaiting owner review; workspace 2262 passed/16 ignored; physical check pending; release scenario 5 |

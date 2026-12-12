@@ -81,10 +81,10 @@ thread progress within 300 ms; the fixed scheduling finding was removed.
 the full workspace passed: 2255 passed, 16 ignored. all 20 Tor unit tests
 and six native transport tests passed. iPhone and simulator builds passed.
 format and diff checks passed. Clippy still reports the three existing GUI
-findings recorded in the
-[backlog](../../backlog.md#clippy-fails-on-master-in-im-gui). no new Clippy
-finding was reported. the local master merge preserves the checked source
-tree; it does not push or install another build.
+findings that were recorded in the backlog (fixed on `feat/github-ci`,
+2026-12-12). no new Clippy finding was reported. the local master merge
+preserves the checked source tree; it does not push or install another
+build.
 
 ## links and references
 

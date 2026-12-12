@@ -1416,6 +1416,7 @@ mod tests {
     use crate::bridge::Bridge;
     use crate::model::chat_menu::ChatAction;
     use crate::model::layout::Narrow;
+    use crate::views::NativeComposerEvent;
     use gpui::{px, AppContext, ClipboardItem, TestAppContext};
     use im_app::action::Action;
     use im_app::view::ViewId;
@@ -2293,26 +2294,30 @@ mod tests {
             composer.update(cx, |c, cx| {
                 let (token, rev) = (c.native.token, c.native.revision);
                 assert!(c.native_event(
-                    token,
-                    rev,
-                    1,
-                    "uncorrected",
-                    0,
-                    44.,
-                    true,
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 1,
+                        text: "uncorrected",
+                        command: 0,
+                        height: 44.,
+                        focused: true,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
                 assert!(!c.native_event(
-                    token,
-                    rev,
-                    1,
-                    "tnom:SU1MTkswMDQAAAAA",
-                    3,
-                    44.,
-                    true,
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 1,
+                        text: "tnom:SU1MTkswMDQAAAAA",
+                        command: 3,
+                        height: 44.,
+                        focused: true,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
             });
         });
@@ -2327,26 +2332,30 @@ mod tests {
                 assert_eq!(c.native.send_request, 1);
                 let (token, rev) = (c.native.token, c.native.revision);
                 assert!(c.native_event(
-                    token,
-                    rev,
-                    2,
-                    "corrected 🌍",
-                    1,
-                    44.,
-                    true,
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 2,
+                        text: "corrected 🌍",
+                        command: 1,
+                        height: 44.,
+                        focused: true,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
                 assert!(c.native_event(
-                    token,
-                    rev,
-                    3,
-                    "next draft",
-                    0,
-                    44.,
-                    true,
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 3,
+                        text: "next draft",
+                        command: 0,
+                        height: 44.,
+                        focused: true,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
             });
         });

@@ -1,6 +1,6 @@
 //! Main-thread native composer ABI. UIKit owns the editing document.
 use super::*;
-use im_gui::views::NativeComposerSnapshot;
+use im_gui::views::{NativeComposerEvent, NativeComposerSnapshot};
 
 #[repr(C)]
 pub struct ComposerTarget {
@@ -85,7 +85,9 @@ pub unsafe extern "C" fn im_ios_composer_event(
         unsafe { std::slice::from_raw_parts(text, length) }
     };
     let Ok(text) = std::str::from_utf8(bytes) else { return false; };
-    with_active_root(|root, window, cx| root.phone_composer_event(
+    let event = NativeComposerEvent {
         token, revision, sequence, text, command, height, focused,
-        window, cx))
+    };
+    with_active_root(|root, window, cx|
+        root.phone_composer_event(event, window, cx))
 }

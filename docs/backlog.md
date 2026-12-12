@@ -1741,22 +1741,6 @@ command 55, so this remains a separate task.
 [apns-docs]: https://developer.apple.com/documentation/usernotifications
 [apple-membership]: https://developer.apple.com/programs/whats-included/
 
-## clippy on master: items after a test module
-
-`cargo clippy --workspace --all-targets -- -D warnings` fails on master
-(commit 38719a2): `crates/im-gui/src/views/composer.rs:355`, the module
-`notice_tests` comes before the function `paste_handler`
-(`items_after_test_module`). fix: move the test module to the end of the
-file. found on `feat/async-io` on 2026-12-02; the branch does not touch the
-file.
-
-on 2026-12-10 (`feat/load-fixes`, clippy of Rust 1.99) the same command
-fails in `im-gui` with `too_many_arguments` (10 of 7):
-`ComposerView::native_event` (`views/composer.rs:172`) and
-`phone_composer_event` (`views/root.rs:208`). the branch does not touch
-`im-gui`; the rest of the workspace is clean. fix: put the event fields in
-one struct.
-
 ## async I/O part 1 review residuals
 
 found in the final review of `feat/async-io` on 2026-12-02; not fixed in
@@ -2233,15 +2217,6 @@ local iOS aliases are now implemented and keyed by the pinned TLS
 fingerprint. they remain device-local. this backlog item requests a
 separate extension: synchronized own names on the other clients and across
 own devices. retain the existing local aliases during that work.
-
-## clippy fails on master in im-gui
-
-found on 2026-12-11 (`cargo clippy -p im-gui --all-targets -- -D warnings`
-on master after the merge of Tor, 63acc2d): `too_many_arguments` (10 of 7)
-at `views/composer.rs:172` and `views/root.rs:218`, and
-`items_after_test_module` at `views/composer.rs:528` (the module
-`notice_tests` stands before other items). the workspace check of AGENTS.md
-and the macOS clippy job of CI fail until they are fixed.
 
 ## a burst of sync passes while Tor fails at once
 

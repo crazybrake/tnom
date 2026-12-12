@@ -30,6 +30,21 @@ use zeroize::Zeroizing;
 /// `ComposerView::invitation`.
 pub struct InvitationPasted;
 
+/// One event of the native input field of the phone, for
+/// `Root::phone_composer_event`: an edit of the text, a command (1 send,
+/// 2 the end of a composition, 3 a check of pasted text, 4 focus, 5
+/// height, 6 and 7 the input history), the height, and the focus.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeComposerEvent<'a> {
+    pub token: u64,
+    pub revision: u64,
+    pub sequence: u64,
+    pub text: &'a str,
+    pub command: u32,
+    pub height: f32,
+    pub focused: bool,
+}
+
 pub struct NativeComposerSnapshot {
     pub token: u64,
     pub revision: u64,
@@ -171,16 +186,19 @@ impl ComposerView {
 
     pub(crate) fn native_event(
         &mut self,
-        token: u64,
-        revision: u64,
-        sequence: u64,
-        text: &str,
-        command: u32,
-        height: f32,
-        focused: bool,
+        event: NativeComposerEvent<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let NativeComposerEvent {
+            token,
+            revision,
+            sequence,
+            text,
+            command,
+            height,
+            focused,
+        } = event;
         if token != self.native.token || revision != self.native.revision {
             return false;
         }
@@ -538,252 +556,6 @@ pub(crate) fn error_notice(
         .map(|notice| notice.text.clone())
 }
 
-#[cfg(test)]
-mod notice_tests {
-    use super::*;
-    use crate::model::fixtures::{chat, state};
-
-    #[test]
-    fn an_access_error_is_hidden_in_another_chat() {
-        let mut state = state(vec![chat("a", "Alpha"), chat("b", "Beta")]);
-        state.dispatch(Action::SelectChat("a".into()));
-        state
-            .dispatch(Action::AnswerAskOf(im_wire::Fixed([99; 32]), true));
-        assert!(error_notice(&state, ViewId::MAIN).is_some());
-        state.dispatch(Action::SelectChat("b".into()));
-        assert_eq!(error_notice(&state, ViewId::MAIN), None);
-    }
-
-    #[gpui::test]
-    fn closed_direct_draft_is_copyable_but_cannot_send(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        closed_draft(cx, false);
-    }
-
-    #[gpui::test]
-    fn closed_direct_native_editor_keeps_the_copyable_draft(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        closed_draft(cx, true);
-    }
-
-    fn closed_draft(cx: &mut gpui::TestAppContext, native: bool) {
-        use gpui::Focusable;
-        cx.update(gpui_component::init);
-        if native {
-            cx.update(|cx| {
-                cx.set_global(crate::mobile::Mobile::default());
-                cx.set_global(crate::mobile::NativeComposer);
-            });
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let mut model = state(vec![chat("a", "Alpha")]);
-        model.dispatch(Action::SelectChat("a".into()));
-        let bridge = cx.new(|_| {
-            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
-            b.session.state = model;
-            b
-        });
-        let source = bridge.clone();
-        let (view, cx) = cx.add_window_view(move |window, cx| {
-            ComposerView::new(source, ViewId::MAIN, window, cx)
-        });
-        cx.update(|window, cx| {
-            view.update(cx, |v, cx| {
-                if native {
-                    assert!(v.native_event(
-                        v.native.token,
-                        v.native.revision,
-                        1,
-                        "keep me",
-                        0,
-                        44.,
-                        true,
-                        window,
-                        cx,
-                    ));
-                } else {
-                    v.input.read(cx).focus_handle(cx).focus(window, cx);
-                }
-            });
-        });
-        if !native {
-            cx.simulate_input("keep me");
-        }
-        bridge.update(cx, |b, cx| {
-            let mut snapshot = b.session.state.snapshot.clone();
-            snapshot.chats[0].setup = im_core::client::Setup::Expired;
-            snapshot.chats[0].problem =
-                Some(im_core::client::Problem::PeerLeft);
-            b.session
-                .state
-                .apply(im_app::worker::Event::Update(snapshot, true));
-            cx.notify();
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("read-only-draft").is_some());
-        assert!(cx.debug_bounds("message-input-frame").is_none());
-        assert!(cx.debug_bounds("mobile-send").is_none());
-        cx.update(|window, cx| {
-            view.update(cx, |v, cx| {
-                assert!(v.read_only);
-                if native {
-                    assert!(v.native_snapshot(window, cx, true).is_none());
-                    assert!(!v.native_event(
-                        v.native.token,
-                        v.native.revision,
-                        2,
-                        "bad",
-                        1,
-                        44.,
-                        true,
-                        window,
-                        cx,
-                    ));
-                    assert!(v.native_event(
-                        v.native.token,
-                        v.native.revision,
-                        2,
-                        "keep me",
-                        2,
-                        44.,
-                        false,
-                        window,
-                        cx,
-                    ));
-                }
-                v.enter(window, cx);
-                assert_eq!(v.native.send_request, 0);
-                v.input.read(cx).focus_handle(cx).focus(window, cx);
-            });
-        });
-        cx.simulate_input("cannot edit");
-        cx.update(|window, cx| {
-            window.dispatch_action(
-                Box::new(gpui_component::input::SelectAll),
-                cx,
-            );
-            window.dispatch_action(
-                Box::new(gpui_component::input::Copy),
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            assert_eq!(
-                cx.read_from_clipboard().and_then(|item| item.text()),
-                Some("keep me".into()),
-            );
-            assert_eq!(view.read(cx).model.text.as_str(), "keep me");
-            assert_eq!(
-                bridge.read(cx).session.state.draft("a"),
-                "keep me"
-            );
-            assert!(bridge.read(cx).session.state.notice.is_none());
-        });
-    }
-
-    #[gpui::test]
-    fn native_input_edits_keep_draft_and_reject_old_document(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.update(gpui_component::init);
-        cx.update(|cx| {
-            cx.set_global(crate::mobile::Mobile::default());
-            cx.set_global(crate::mobile::NativeComposer);
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let mut model = state(vec![chat("a", "Alpha"), chat("b", "Beta")]);
-        model.dispatch(Action::SelectChat("a".into()));
-        let bridge = cx.new(|_| {
-            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
-            b.session.state = model;
-            b
-        });
-        let source = bridge.clone();
-        let (view, cx) = cx.add_window_view(move |window, cx| {
-            ComposerView::new(source, ViewId::MAIN, window, cx)
-        });
-        cx.update(|window, cx| {
-            view.update(cx, |v, cx| {
-                let token = v.native.token;
-                assert!(v.native_event(
-                    token, 1, 1, "hi 🌍", 0, 44., true, window, cx
-                ));
-                assert_eq!(v.model.text.as_str(), "hi 🌍");
-                assert!(!v.native_event(
-                    token, 1, 1, "stale", 0, 44., true, window, cx
-                ));
-                assert_eq!(
-                    v.bridge.read(cx).session.state.draft("a"),
-                    "hi 🌍"
-                );
-                v.bridge.update(cx, |b, _| {
-                    b.session
-                        .state
-                        .dispatch(Action::SelectChat("b".into()));
-                });
-                v.sync(window, cx);
-                assert!(!v.native_event(
-                    token,
-                    1,
-                    2,
-                    "wrong chat",
-                    0,
-                    44.,
-                    true,
-                    window,
-                    cx
-                ));
-                assert!(v.model.text.is_empty());
-                assert_eq!(
-                    v.bridge.read(cx).session.state.draft("a"),
-                    "hi 🌍"
-                );
-            });
-        });
-    }
-
-    #[gpui::test]
-    fn a_phone_access_error_can_be_dismissed(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.update(gpui_component::init);
-        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
-        let dir = tempfile::tempdir().unwrap();
-        let mut model = state(vec![chat("a", "Alpha")]);
-        model.dispatch(Action::SelectChat("a".into()));
-        model.apply(im_app::worker::Event::AccessAnswerFailed(
-            "a".into(),
-            "Could not check the invitation balance; try again",
-        ));
-        let bridge = cx.new(|_| {
-            let mut bridge =
-                Bridge::new(dir.path().join("p"), false).unwrap();
-            bridge.session.state = model;
-            bridge
-        });
-        let source = bridge.clone();
-        let (_, cx) = cx.add_window_view(move |window, cx| {
-            ComposerView::new(source, ViewId::MAIN, window, cx)
-        });
-        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(300.)));
-        cx.run_until_parked();
-        let dismiss = cx.debug_bounds("dismiss-error").unwrap();
-        assert!(dismiss.right() <= gpui::px(390.));
-        assert!(dismiss.size.height >= gpui::px(44.));
-        cx.simulate_click(dismiss.center(), Default::default());
-        cx.run_until_parked();
-        assert!(bridge.read_with(cx, |b, _| b
-            .session
-            .state
-            .notice
-            .is_none()));
-        assert!(cx.debug_bounds("composer-error").is_none());
-    }
-}
-
 fn paste_handler(
     view: gpui::WeakEntity<ComposerView>,
 ) -> impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool + 'static {
@@ -963,5 +735,279 @@ impl Render for ComposerView {
             column = column.child(self.confirm_sheet(warning, window, cx));
         }
         column
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+    use crate::model::fixtures::{chat, state};
+
+    #[test]
+    fn an_access_error_is_hidden_in_another_chat() {
+        let mut state = state(vec![chat("a", "Alpha"), chat("b", "Beta")]);
+        state.dispatch(Action::SelectChat("a".into()));
+        state
+            .dispatch(Action::AnswerAskOf(im_wire::Fixed([99; 32]), true));
+        assert!(error_notice(&state, ViewId::MAIN).is_some());
+        state.dispatch(Action::SelectChat("b".into()));
+        assert_eq!(error_notice(&state, ViewId::MAIN), None);
+    }
+
+    #[gpui::test]
+    fn closed_direct_draft_is_copyable_but_cannot_send(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        closed_draft(cx, false);
+    }
+
+    #[gpui::test]
+    fn closed_direct_native_editor_keeps_the_copyable_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        closed_draft(cx, true);
+    }
+
+    fn closed_draft(cx: &mut gpui::TestAppContext, native: bool) {
+        use gpui::Focusable;
+        cx.update(gpui_component::init);
+        if native {
+            cx.update(|cx| {
+                cx.set_global(crate::mobile::Mobile::default());
+                cx.set_global(crate::mobile::NativeComposer);
+            });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = state(vec![chat("a", "Alpha")]);
+        model.dispatch(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = model;
+            b
+        });
+        let source = bridge.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ComposerView::new(source, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                if native {
+                    assert!(v.native_event(
+                        NativeComposerEvent {
+                            token: v.native.token,
+                            revision: v.native.revision,
+                            sequence: 1,
+                            text: "keep me",
+                            command: 0,
+                            height: 44.,
+                            focused: true,
+                        },
+                        window,
+                        cx,
+                    ));
+                } else {
+                    v.input.read(cx).focus_handle(cx).focus(window, cx);
+                }
+            });
+        });
+        if !native {
+            cx.simulate_input("keep me");
+        }
+        bridge.update(cx, |b, cx| {
+            let mut snapshot = b.session.state.snapshot.clone();
+            snapshot.chats[0].setup = im_core::client::Setup::Expired;
+            snapshot.chats[0].problem =
+                Some(im_core::client::Problem::PeerLeft);
+            b.session
+                .state
+                .apply(im_app::worker::Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("read-only-draft").is_some());
+        assert!(cx.debug_bounds("message-input-frame").is_none());
+        assert!(cx.debug_bounds("mobile-send").is_none());
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                assert!(v.read_only);
+                if native {
+                    assert!(v.native_snapshot(window, cx, true).is_none());
+                    assert!(!v.native_event(
+                        NativeComposerEvent {
+                            token: v.native.token,
+                            revision: v.native.revision,
+                            sequence: 2,
+                            text: "bad",
+                            command: 1,
+                            height: 44.,
+                            focused: true,
+                        },
+                        window,
+                        cx,
+                    ));
+                    assert!(v.native_event(
+                        NativeComposerEvent {
+                            token: v.native.token,
+                            revision: v.native.revision,
+                            sequence: 2,
+                            text: "keep me",
+                            command: 2,
+                            height: 44.,
+                            focused: false,
+                        },
+                        window,
+                        cx,
+                    ));
+                }
+                v.enter(window, cx);
+                assert_eq!(v.native.send_request, 0);
+                v.input.read(cx).focus_handle(cx).focus(window, cx);
+            });
+        });
+        cx.simulate_input("cannot edit");
+        cx.update(|window, cx| {
+            window.dispatch_action(
+                Box::new(gpui_component::input::SelectAll),
+                cx,
+            );
+            window.dispatch_action(
+                Box::new(gpui_component::input::Copy),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("keep me".into()),
+            );
+            assert_eq!(view.read(cx).model.text.as_str(), "keep me");
+            assert_eq!(
+                bridge.read(cx).session.state.draft("a"),
+                "keep me"
+            );
+            assert!(bridge.read(cx).session.state.notice.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn native_input_edits_keep_draft_and_reject_old_document(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = state(vec![chat("a", "Alpha"), chat("b", "Beta")]);
+        model.dispatch(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = model;
+            b
+        });
+        let source = bridge.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ComposerView::new(source, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                let token = v.native.token;
+                assert!(v.native_event(
+                    NativeComposerEvent {
+                        token,
+                        revision: 1,
+                        sequence: 1,
+                        text: "hi 🌍",
+                        command: 0,
+                        height: 44.,
+                        focused: true,
+                    },
+                    window,
+                    cx,
+                ));
+                assert_eq!(v.model.text.as_str(), "hi 🌍");
+                assert!(!v.native_event(
+                    NativeComposerEvent {
+                        token,
+                        revision: 1,
+                        sequence: 1,
+                        text: "stale",
+                        command: 0,
+                        height: 44.,
+                        focused: true,
+                    },
+                    window,
+                    cx,
+                ));
+                assert_eq!(
+                    v.bridge.read(cx).session.state.draft("a"),
+                    "hi 🌍"
+                );
+                v.bridge.update(cx, |b, _| {
+                    b.session
+                        .state
+                        .dispatch(Action::SelectChat("b".into()));
+                });
+                v.sync(window, cx);
+                assert!(!v.native_event(
+                    NativeComposerEvent {
+                        token,
+                        revision: 1,
+                        sequence: 2,
+                        text: "wrong chat",
+                        command: 0,
+                        height: 44.,
+                        focused: true,
+                    },
+                    window,
+                    cx,
+                ));
+                assert!(v.model.text.is_empty());
+                assert_eq!(
+                    v.bridge.read(cx).session.state.draft("a"),
+                    "hi 🌍"
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn a_phone_access_error_can_be_dismissed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = state(vec![chat("a", "Alpha")]);
+        model.dispatch(Action::SelectChat("a".into()));
+        model.apply(im_app::worker::Event::AccessAnswerFailed(
+            "a".into(),
+            "Could not check the invitation balance; try again",
+        ));
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = model;
+            bridge
+        });
+        let source = bridge.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            ComposerView::new(source, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(300.)));
+        cx.run_until_parked();
+        let dismiss = cx.debug_bounds("dismiss-error").unwrap();
+        assert!(dismiss.right() <= gpui::px(390.));
+        assert!(dismiss.size.height >= gpui::px(44.));
+        cx.simulate_click(dismiss.center(), Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| b
+            .session
+            .state
+            .notice
+            .is_none()));
+        assert!(cx.debug_bounds("composer-error").is_none());
     }
 }

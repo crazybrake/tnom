@@ -1,5 +1,6 @@
 mod participant;
 
+use super::composer::NativeComposerEvent;
 use super::onboarding::{self, Fields};
 use super::shell::Shell;
 use crate::bridge::Bridge;
@@ -329,16 +330,11 @@ impl Root {
 
     pub fn phone_composer_event(
         &mut self,
-        token: u64,
-        revision: u64,
-        sequence: u64,
-        text: &str,
-        command: u32,
-        height: f32,
-        focused: bool,
+        event: NativeComposerEvent<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let (focused, command) = (event.focused, event.command);
         if self.phase != Seen::Open || self.flow.shows() {
             return false;
         }
@@ -354,12 +350,7 @@ impl Root {
             return false;
         }
         let composer = shell.composer.clone();
-        composer.update(cx, |v, cx| {
-            v.native_event(
-                token, revision, sequence, text, command, height, focused,
-                window, cx,
-            )
-        })
+        composer.update(cx, |v, cx| v.native_event(event, window, cx))
     }
 
     pub fn phone_member_menu(
@@ -821,6 +812,7 @@ mod tests {
     use crate::bridge::Bridge;
     use crate::model::unlock::Screen;
     use crate::platform::fake::FakePlatform;
+    use crate::views::NativeComposerEvent;
     use gpui::{AppContext, TestAppContext};
     use std::sync::Arc;
 
@@ -1194,26 +1186,30 @@ mod tests {
                 r.chats.as_ref().unwrap().read(cx).composer.clone();
             composer.update(cx, |c, cx| {
                 assert!(c.native_event(
-                    c.native.token,
-                    c.native.revision,
-                    1,
-                    "keep draft",
-                    0,
-                    44.,
-                    true,
+                    NativeComposerEvent {
+                        token: c.native.token,
+                        revision: c.native.revision,
+                        sequence: 1,
+                        text: "keep draft",
+                        command: 0,
+                        height: 44.,
+                        focused: true,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
                 assert!(c.native_event(
-                    c.native.token,
-                    c.native.revision,
-                    2,
-                    "keep draft",
-                    4,
-                    44.,
-                    true,
+                    NativeComposerEvent {
+                        token: c.native.token,
+                        revision: c.native.revision,
+                        sequence: 2,
+                        text: "keep draft",
+                        command: 4,
+                        height: 44.,
+                        focused: true,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
                 assert!(c.native.focused);
             });
@@ -1405,27 +1401,59 @@ mod tests {
                     (c.native.token, c.native.revision)
                 });
                 assert!(r.phone_composer_event(
-                    token, rev, 0, "", 4, 44., true, window, cx
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 0,
+                        text: "",
+                        command: 4,
+                        height: 44.,
+                        focused: true,
+                    },
+                    window,
+                    cx,
                 ));
                 shell.update(cx, |s, cx| s.show_info(window, cx));
                 assert!(r.phone_composer(window, cx, false).is_none());
                 assert!(r.phone_composer_event(
-                    token, rev, 0, "", 4, 44., false, window, cx
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 0,
+                        text: "",
+                        command: 4,
+                        height: 44.,
+                        focused: false,
+                    },
+                    window,
+                    cx,
                 ));
                 assert!(!composer.read(cx).native.focused);
                 assert!(!r.phone_composer_event(
-                    token, rev, 1, "bad", 1, 44., false, window, cx
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 1,
+                        text: "bad",
+                        command: 1,
+                        height: 44.,
+                        focused: false,
+                    },
+                    window,
+                    cx,
                 ));
                 assert!(r.phone_composer_event(
-                    token,
-                    rev,
-                    2,
-                    "final composition",
-                    2,
-                    44.,
-                    false,
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 2,
+                        text: "final composition",
+                        command: 2,
+                        height: 44.,
+                        focused: false,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
                 assert_eq!(
                     bridge.read(cx).session.state.draft("a"),
@@ -1441,15 +1469,17 @@ mod tests {
                     "lock discards the native document generation"
                 );
                 assert!(!r.phone_composer_event(
-                    token,
-                    rev,
-                    3,
-                    "late edit",
-                    2,
-                    44.,
-                    false,
+                    NativeComposerEvent {
+                        token,
+                        revision: rev,
+                        sequence: 3,
+                        text: "late edit",
+                        command: 2,
+                        height: 44.,
+                        focused: false,
+                    },
                     window,
-                    cx
+                    cx,
                 ));
             });
         });

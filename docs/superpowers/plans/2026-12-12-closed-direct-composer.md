@@ -29,10 +29,11 @@ threads, timers, or network calls.
 
 ## status
 
-implemented and reviewed, awaiting the owner. targeted validation passed:
-768 passed, one ignored (154 app state, 502 GUI, 12 chat views, 24 direct
-chat, and 76 terminal screen tests). the banner regression failed before
-the product change. `im-app` library Clippy and formatting passed.
+implemented at `05d0d77` and reviewed, awaiting the owner. targeted
+validation passed: 768 passed, one ignored (154 app state, 502 GUI, 12 chat
+views, 24 direct chat, and 76 terminal screen tests). the banner regression
+failed before the product change. `im-app` library Clippy and formatting
+passed.
 
 all workspace targets were checked: 2276 passed, 16 ignored. the initial
 run stopped at a server-process SIGUSR1 test. its helper matched an early

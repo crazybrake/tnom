@@ -84,7 +84,7 @@ values: yes, part (a part of the scenario is covered), no.
 | 1 | the owner runs `tnomd` on the own host, it starts again after a reboot, and it keeps its data | E | yes (password sources: `server_process.rs` at `09e66b0`) | none recorded | — |
 | 2 | a friend starts a profile from a voucher of the owner (terminal, macOS) | B | yes (core) | none recorded | prove script uses enrollment |
 | 3 | a friend starts a profile from a personal invitation, with no voucher | C | yes (core) | none recorded | — |
-| 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal; delete here: core, app, GUI at `2d6095f`); deleted unread at `93d88fa` | part: delete on a down server, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
+| 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal; delete here: core, app, GUI at `2d6095f`); deleted unread at `93d88fa`; closed composer at `05d0d77` | part: delete on a down server, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal; first-text queue: groups at `173cfbc`); deleted unread at `93d88fa`; removed-member leave at `9324cdb` | part (2026-11-21) | join note of a one-time code |
 | 6 | a member with no access asks another for access in a chat and gets it; the new member invites later | C, D | yes (core; notice and texts: app at `2d6095f`; access line and delay at `09e66b0`) | fail (2026-11-21); the new notice is not checked yet | step 1 of `/access accept` not proven |
 | 7 | a person links a second own device; each chat, group, and leave reaches both | devices 1-3a | yes (core; moved-chat line at `09e66b0`) | none recorded | — |
@@ -235,6 +235,34 @@ no repeat of the workspace, coverage, full GUI Clippy, iOS build/install,
 or physical acceptance check ran. the live mark for scenario 5 is
 unchanged. the local-name form of a closed group remains a separate finding
 in [the backlog](backlog.md).
+
+## closed direct composer and batch validation of 2026-12-12
+
+fix commit: `05d0d77`, on `fix/group-first-send`. expired direct chats are
+read-only. an existing draft remains selectable and copyable, with no
+editing or send action. final native cleanup preserves the projected draft.
+Expired send commands report "This chat is closed; draft kept"; Pending
+keeps the existing setup behavior.
+
+targeted validation passed: 768 tests, one ignored. it covers app state,
+the GUI library, chat views, direct-chat evidence, and terminal screens.
+the server-backed peer-leave test also keeps a draft after profile reopen.
+`im-app` library Clippy, formatting, links, and Markdown delta passed.
+
+all workspace targets for the four-fix batch were checked: 2276 passed, 16
+ignored. the initial workspace run stopped at the SIGUSR1 process test,
+whose helper could match "listening on" before signal handlers were
+registered. test-only commit `d2ffc9a` waits for the later async ready
+line. all 41 process tests then passed; validation continued with remaining
+server tests, token, Tor, terminal, wire, load, and all doc targets. the
+total combines prior passing targets with the continuation, replacing the
+failed process target; no complete rerun was needed.
+
+no coverage, full GUI Clippy, native app build, install, or physical
+acceptance check ran for this fix. scenario 4 has new automatic evidence;
+its live mark and the release scope remain unchanged. the four reproduced
+walkthrough defects are fixed in this branch. the other open owner reports
+remain in [the defect list](../BUGS.md).
 
 ## release steps
 

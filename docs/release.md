@@ -264,6 +264,29 @@ its live mark and the release scope remain unchanged. the four reproduced
 walkthrough defects are fixed in this branch. the other open owner reports
 remain in [the defect list](../BUGS.md).
 
+## real-server automatic check of 2026-12-12
+
+source commit: `857a415`, on `fix/group-first-send`. the
+[remote-service report](evidence/2026-12-12-real-server.md) records actual
+terminal onboarding by voucher, encrypted reopen, and bidirectional text
+through the owner's onion server and embedded Tor. recipient bytes were
+checked. app sessions also passed direct and group unread deletion,
+one-time group admission, reusable-link approval, first-text delivery,
+member removal, and local leave after removal.
+
+the real GUI views passed keyboard send and receive with a headless Metal
+renderer, unread retention in the list, and a closed direct chat retaining
+its read-only draft. the actual terminal first-start form displayed the
+no-backup warning. this adds automatic evidence for parts of scenarios 2,
+4, 5, 10, 13, and 15; it is not an owner live acceptance check. the scenario
+table's live marks and the release scope are unchanged.
+
+one initial contact-code attempt exceeded the 180-second harness deadline;
+a retry on the same profile succeeded. the cause is unclassified in the
+[backlog](backlog.md#real-server-contact-code-wait). no full workspace
+rerun, coverage, Clippy, server restart, Snowflake, Touch ID, or physical
+iPhone UI check ran in this task.
+
 ## release steps
 
 1. on the release commit, make the sample of the release:

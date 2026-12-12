@@ -2240,6 +2240,20 @@ UTC), then it stopped. a pass after a failure must keep the pause of 1 s
 (`POLL_EVERY`) and the watcher its backoff (`FIRST_BACKOFF`) also when the
 failure is at once, see [architecture](architecture.md), the watchers.
 
+## real-server contact-code wait
+
+an automatic check on 2026-12-12 at `857a415` opened a fresh voucher
+profile on the owner's onion server, then exceeded a 180-second deadline
+while making its first contact code. a retry on the same encrypted profile
+succeeded, and subsequent direct and group exchanges passed. no server
+restart or new voucher was needed.
+
+the first run did not capture enough state to identify the cause. this is
+an unclassified observation, not proof of a server or client defect. if it
+recurs, capture Tor progress, worker state, and the operation result without
+logging codes or server addresses. see the
+[real-server report](evidence/2026-12-12-real-server.md).
+
 ## Settings of tnom-gui in the form of macOS
 
 owner request on 2026-12-11: the app menu item "Devices…" becomes

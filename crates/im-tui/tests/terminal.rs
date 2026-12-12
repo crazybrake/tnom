@@ -63,6 +63,8 @@ fn spawn_in(
     // SAFETY: the child calls only execve and _exit, and all pointers stay
     // valid until after the call returns.
     let pid = unsafe {
+        // the size is `*mut` on macOS and `*const` on Linux
+        #[allow(clippy::unnecessary_mut_passed)]
         let pid = libc::forkpty(
             &mut master,
             std::ptr::null_mut(),

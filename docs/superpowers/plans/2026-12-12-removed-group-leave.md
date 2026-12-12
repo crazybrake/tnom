@@ -28,9 +28,9 @@ the closed group's local-name form is a separate backlog finding.
 
 ## status
 
-implemented and reviewed, awaiting the owner. the new native Info test
-failed before the fix because Leave had a not-ready disabled reason. the
-row is now enabled and the action dispatches one Leave command.
+implemented at `9324cdb` and reviewed, awaiting the owner. the new native
+Info test failed before the fix because Leave had a not-ready disabled
+reason. the row is now enabled and the action dispatches one Leave command.
 
 202 tests in the main validation set passed: 23 native participant, 28
 chat-menu, 37 group-Info, seven app leave tests, and 107 group evidence

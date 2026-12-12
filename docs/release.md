@@ -85,7 +85,7 @@ values: yes, part (a part of the scenario is covered), no.
 | 2 | a friend starts a profile from a voucher of the owner (terminal, macOS) | B | yes (core) | none recorded | prove script uses enrollment |
 | 3 | a friend starts a profile from a personal invitation, with no voucher | C | yes (core) | none recorded | — |
 | 4 | two people chat in a direct chat: verify, send, receipts, unread, delete a message, delete the chat | first chat, D | yes (core, terminal; delete here: core, app, GUI at `2d6095f`); deleted unread at `93d88fa` | part: delete on a down server, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
-| 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal; first-text queue: groups at `173cfbc`); deleted unread at `93d88fa` | part (2026-11-21) | join note of a one-time code |
+| 5 | a group: create, invite by a one-time code and by a link with approval, roles, remove, leave, events, own names | groups, D | yes (core, terminal; first-text queue: groups at `173cfbc`); deleted unread at `93d88fa`; removed-member leave at `9324cdb` | part (2026-11-21) | join note of a one-time code |
 | 6 | a member with no access asks another for access in a chat and gets it; the new member invites later | C, D | yes (core; notice and texts: app at `2d6095f`; access line and delay at `09e66b0`) | fail (2026-11-21); the new notice is not checked yet | step 1 of `/access accept` not proven |
 | 7 | a person links a second own device; each chat, group, and leave reaches both | devices 1-3a | yes (core; moved-chat line at `09e66b0`) | none recorded | — |
 | 8 | the own names, chat names, verified marks, and read markers are the same on each own device | 3b | yes (core: `devices_sync.rs` at `8e2a2c7`) | no | live check on two own devices |
@@ -216,6 +216,25 @@ complete run is the first-send fix at `173cfbc` above. coverage, iOS build,
 install, and physical-device acceptance were not run. live marks and
 release scope are unchanged. the disappearing macOS unread badge remains a
 separate open defect.
+
+## removed group leave fix of 2026-12-12
+
+fix commit: `9324cdb`, on `fix/group-first-send`. native iOS group Info
+allows a removed participant to confirm Leave and remove the closed chat
+through the existing action. owner, busy, duplicate, and confirmation
+guards remain; membership changes still require Ready.
+
+all 202 tests in the main validation set passed: 23 native participant, 28
+chat-menu, 37 group-Info, seven app leave, and 107 group evidence tests.
+the new regression failed before the fix on the disabled Leave row; it now
+checks the row, action, worker command, and duplicate guard. the
+server-backed regression confirms cleanup with the server down. formatting,
+links, Markdown delta, and diff checks passed.
+
+no repeat of the workspace, coverage, full GUI Clippy, iOS build/install,
+or physical acceptance check ran. the live mark for scenario 5 is
+unchanged. the local-name form of a closed group remains a separate finding
+in [the backlog](backlog.md).
 
 ## release steps
 

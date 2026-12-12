@@ -128,7 +128,7 @@ invent missing message data or read the client's database.
 - [client regressions](../../crates/im-evidence/tests/direct_chat.rs)
 - [network deadline tests](../../crates/im-net/src/tls.rs)
 - [UI regressions](../../crates/im-tui/tests/view.rs)
-- [actor status tests](../../crates/im-tui/src/worker.rs)
+- [actor status tests](../../crates/im-app/src/worker.rs)
 - [process evidence](03-first-chat.md)
 
 [design]: ../superpowers/specs/2026-10-30-first-chat-design.md

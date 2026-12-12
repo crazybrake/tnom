@@ -116,8 +116,8 @@ swap, dumps, terminal recording, power failure, or hostile old backups.
 
 - [direct-chat tests](../../crates/im-evidence/tests/direct_chat.rs)
 - [real TLS chat test](../../crates/im-evidence/tests/tls_chat.rs)
-- [invitation tests](../../crates/im-core/tests/invites.rs)
-- [crypto adapter tests](../../crates/im-core/src/chat_crypto.rs)
+- invitation tests: `crates/im-core/tests/invites.rs` (removed later)
+- [crypto adapter tests](../../crates/im-core/src/chat_crypto/mod.rs)
 - [client API](../../crates/im-core/src/client.rs)
 - [protocol](../protocol.md)
 - [storage](../storage.md)

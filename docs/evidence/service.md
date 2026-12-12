@@ -84,6 +84,6 @@ independent-process terminal evidence runner.
 - [storage evidence](02-storage.md)
 - [wire tests](../../crates/im-wire/tests/frames.rs)
 - [TLS tests](../../crates/im-net/tests/tls.rs)
-- [queue tests](../../crates/im-server/tests/queue.rs)
+- queue tests: `crates/im-server/tests/queue.rs` (removed later)
 - [operator tests](../../crates/im-server/tests/server_process.rs)
 - [later terminal evidence](03-first-chat.md)

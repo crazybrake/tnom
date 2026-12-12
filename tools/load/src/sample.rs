@@ -249,6 +249,8 @@ fn sample(
 mod tests {
     use super::*;
 
+    // read_pid has a body only on macOS; on other systems it fails
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_sample_of_the_own_pid_works() {
         let (cpu, rss) = read_pid(std::process::id()).expect("own pid");

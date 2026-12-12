@@ -1469,6 +1469,15 @@ not in them yet:
 - the GUI tests on the macOS runner may need the login keychain; check the
   first run of the tests job.
 
+## CPU and memory samples of the load tool on Linux
+
+found on 2026-12-12 by the first CI run on Linux: `read_pid` of
+[`tools/load/src/sample.rs`](../tools/load/src/sample.rs) has a body only
+on macOS (the task info of Mach). on Linux it fails with `Unsupported`, so
+a load test against a Linux server records no CPU and no memory of the
+processes. its test now runs only on macOS. fix: read `/proc/PID/stat` and
+`/proc/PID/status` on Linux, and run the test there too.
+
 ## dependency advisories of cargo deny
 
 found on 2026-12-12 with `cargo deny check` (cargo-deny 0.22.3, the

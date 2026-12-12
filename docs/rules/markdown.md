@@ -26,6 +26,16 @@ rumdl fmt --no-config --enable MD013 \
   document.md
 ```
 
+## check links
+
+each relative link must point to a file that exists, and a link with a
+fragment (`doc.md#part`) to a heading of that document. external links are
+not checked.
+
+```sh
+scripts/check-md-links.py
+```
+
 ## links and references
 
 - [project instructions](../../AGENTS.md)

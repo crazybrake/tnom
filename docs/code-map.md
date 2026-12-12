@@ -359,6 +359,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   crates, with a real server and real clients.
 - [`scripts/prove_first_chat.py`](../scripts/prove_first_chat.py): the
   terminal proof in PTYs.
+- [`scripts/check-md-links.py`](../scripts/check-md-links.py): checks the
+  relative links and heading anchors of each markdown document.
 - [`scripts/build-pt.sh`](../scripts/build-pt.sh): builds the bridge
   programs `lyrebird` and `snowflake-client` at pinned versions.
 - [`deploy/tor/`](../deploy/tor/compose.yaml): `tnomd` as a Tor onion

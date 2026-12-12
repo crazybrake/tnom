@@ -287,6 +287,21 @@ a retry on the same profile succeeded. the cause is unclassified in the
 rerun, coverage, Clippy, server restart, Snowflake, Touch ID, or physical
 iPhone UI check ran in this task.
 
+## publication preparation
+
+preparation uses the [approved plan](superpowers/plans/2026-12-12-publication-prep.md).
+original project work uses [MIT](../LICENSE), with required upstream
+licenses retained. [source publication](publication.md) starts a new
+public history from a reviewed snapshot; the development history and
+private audit evidence stay private. no GitHub publication is performed
+by the preparation stage.
+
+source preparation does not close the live defects or make a binary ready
+for distribution. [licensing](licensing.md) lists the exact-dependency
+notice and future store gates. the retired standalone iOS input experiment
+has been replaced by the production-backed test hosts; protocol and
+storage compatibility fixtures remain in scope.
+
 ## release steps
 
 1. on the release commit, make the sample of the release:

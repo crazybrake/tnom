@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 name = "im-net"
 version.workspace = true
 edition.workspace = true

@@ -94,10 +94,11 @@ each). a client reaches its server again within about 6 s after the server
 comes back, and `tnomd --setup` runs under a service manager with no
 terminal.
 
-an isolated [iOS input probe](tools/ios-input-spike/README.md) explores
-GPUI text entry on a phone. it is a throwaway experiment, not an iOS
-messenger. GPUI is selected for the iOS client, now in development. iOS
-Settings > Notifications offers optional background checks, off by default.
+the iOS client uses Rust and GPUI with native UIKit input. the old
+standalone input experiment is retired; current checks use the production
+backend and native test hosts described in [iOS checks](docs/ios.md).
+iOS Settings > Notifications offers optional background checks, off by
+default.
 
 these notifications deliberately do not use Apple's Push Notification
 service (APNs). this avoids adding a remote push service, push tokens, and
@@ -1314,6 +1315,13 @@ the service can observe log traffic and standard MLS header metadata.
 peer-code comparison checks identity binding; it is not a guarantee that no
 interception or endpoint compromise has occurred. see the threat model and
 evidence reports for the exact scope.
+
+## license
+
+original project work is available under the [MIT license](LICENSE).
+keep its copyright and permission notice when distributing copies or
+substantial portions. dependencies and third-party assets retain their
+own licenses; see [distribution licensing](docs/licensing.md).
 
 ## contribution rules
 

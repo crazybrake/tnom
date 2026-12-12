@@ -988,10 +988,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `im-gui/build.rs`. `tnom --version` shows `IM_COMMIT` (`im-cli`).
 - live check of the GUI with real data: `tools/gui-stand/` (see its
   README); headless screenshots, no screen permission.
-- iOS input experiment: [input probe][ios-input-probe]. uses the same
-  `Textarea` component as the macOS composer. no profile, network,
-  persistence, or APNs. its README records build and manual checks. this is
-  a throwaway probe, not an implemented iOS client.
+- iOS input experiment: the [standalone probe][ios-input-probe] is retired.
+  current keyboard, composer, and handoff checks use the production
+  prepared backend and native host; see the iOS checks below.
 - iOS client: [iOS host][ios-host] hosts the shared `im-gui` library.
   [main.m][ios-main-m] embeds GPUI in a single UIKit scene;
   [Info.plist][ios-info-plist] declares its lifecycle.
@@ -1694,6 +1693,16 @@ change. the state is of 2026-11-21. the file of each module is in the
 - measurements (ignored, print numbers):
   [`measure.rs`](../crates/im-evidence/tests/measure.rs) `welcome_sizes`
   (`MEASURE_MAX` limits the members) and `start_of_a_large_profile`.
+
+## publication and licensing
+
+original project work uses the [MIT license](../LICENSE). the
+[publication procedure](publication.md) separates the sanitized source
+snapshot from the private development history. the
+[dependency inventory](dependency-licenses.json) records exact registry
+versions and declared licenses; [distribution licensing](licensing.md)
+tracks the additional binary and store gates. these checks do not change
+protocol, stored state, or live acceptance marks.
 
 ## proofs
 

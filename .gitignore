@@ -11,3 +11,18 @@ __pycache__/
 /tools/gui-stand/*/target/
 /tools/gui-stand/*/Cargo.lock
 *.profraw
+
+# Local owner files and credentials never enter a source release.
+/TODO.md
+/cont.txt
+/vouchers.txt
+/v.txt
+/images/
+/tmp/
+/tnomd.log
+/.env
+/.env.*
+!/.env.example
+*.p8
+*.p12
+*.mobileprovision

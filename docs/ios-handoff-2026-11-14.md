@@ -8,10 +8,10 @@ and the owner's desktop client were left alone.
 
 ## workspace and decisions
 
-- worktree: `/Users/OPERATOR/src/im/gwt/ios-client`.
+- worktree: `gwt/ios-client`.
 - branch: `feat/ios-client`, originally based on local master `cb3bde5`.
 - `gwt` is the common parent for other worktrees, not one worktree.
-- do not edit or reset `/Users/OPERATOR/src/im`. another Claude session is
+- do not edit or reset `the main checkout`. another Claude session is
   developing gateway changes there. do not copy its state blindly.
 - the owner selected Rust and GPUI after an input probe. reuse `im-gui` and
   `im-app`; retain phone navigation and native platform boundaries.
@@ -19,7 +19,6 @@ and the owner's desktop client were left alone.
   without renewed scope. manual device-link codes are supported.
 - follow AGENTS.md, including English docs, width limits, encrypted
   persistence, proportional checks, and stage commits. use Superpowers.
-- user-facing replies start with lowercase `tony` and use Russian «ты».
 
 ## commits and uncommitted work
 
@@ -214,7 +213,7 @@ from the iOS worktree:
 ```sh
 # Reuse the existing compilation cache and limit concurrent compilers.
 CARGO_BUILD_JOBS=3 \
-CARGO_TARGET_DIR="$PWD/tools/ios-input-spike/target" \
+CARGO_TARGET_DIR="$PWD/target" \
 bash apps/ios/build.sh device
 
 # Discover the current physical-device identifier.

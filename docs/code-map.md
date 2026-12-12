@@ -437,7 +437,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   controlled OS replies with the production controller, in an isolated
   [host](../apps/ios/tests/background/main.m), through the
   [runner](../apps/ios/test-background.sh).
-- [iOS input probe][ios-probe]: the initial keyboard experiment.
+- [retired iOS input probe][ios-probe]: history note only; current input
+  checks use the keyboard, composer, and handoff hosts below.
 - [iOS input handoff](../apps/ios/input_handoff.rs): Objective-C reference
   ownership and window backpointers, shared by the backend and host tests.
 - [iOS shadow document](../apps/ios/native_document.rs): synchronizes the
@@ -468,6 +469,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 
 ## documents
 
+- [publication](publication.md): source export and private audit boundaries.
+- [licensing](licensing.md): MIT, dependency inventory, and distribution gates.
 - [testing](../TESTING.md): the kinds of tests, how to run them, coverage.
 - [README](../README.md): for people: status, build, usage. not a task
   guide.

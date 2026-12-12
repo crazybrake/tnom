@@ -37,8 +37,7 @@ one code envelope in `im-wire` that each code family (`IMINV`, `IMLNK`,
   rules); `docs/rules/markdown.md` (small letters, last section "links and
   references").
 - commits: one-line summary, empty line, a short text, bullets with *why*,
-  lines at most 75; end with
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  lines at most 75; follow the current repository commit policy.
 - tests (`AGENTS.md`, "tests"): one test by name while you code; before a
   commit the tests of the task and the unit tests of each changed module.
   the full workspace run is only in tasks 5 and 10:

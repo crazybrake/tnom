@@ -4,7 +4,8 @@
 
 the owner approved isolated publication preparation on 2026-12-12.
 the later correction requires complete history and an owner GPG signature
-on every rewritten commit, not a one-commit snapshot.
+on every rewritten commit, not a one-commit snapshot. publish only
+`master` and its complete ancestry; keep every other ref private.
 keep the original repository and its full history private. use MIT for
 original project work, retaining the owner's name and email. keep required
 third-party notices. do not publish, merge, tag a release, or replace the
@@ -56,15 +57,15 @@ its focused tests before the final one-time workspace run.
 
 ### task 4: reviewable public snapshot
 
-make a separate mirror copy of all reachable history and sanitize all
-published refs without pruning commits. normalize author and committer to
+make a private mirror backup, then prepare the complete `master` ancestry
+without pruning commits. keep all other refs out of the candidate. normalize author and committer to
 the owner, preserve dates and graph topology, and sign every commit with
 the owner GPG key. include no private configuration, backup, finding file,
 or ignored work file. do not push it. preserve the original privately.
 
 validation: compare mapped commit counts, parent lists, dates, messages,
-and reviewed tree changes; verify every GPG signature and all reviewed
-refs, no alternates or push remotes, and Git integrity.
+and reviewed tree changes; verify every GPG signature, only one `master`
+ref, no alternates or push remotes, and Git integrity.
 perform a fresh-context whole-branch review before declaring this stage
 complete. leave unresolved blockers explicit in the report.
 

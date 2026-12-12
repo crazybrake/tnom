@@ -2,9 +2,10 @@
 
 ## scope
 
-the public repository retains the full reachable development history,
-including branch ancestry, merges, authorship, and dates. sanitize every
-published ref in a separate copy. keep the original history and signatures
+the public repository publishes only `master`, with its complete reachable
+history, including all merge parents, authorship, and dates. sanitize this
+ancestry in a separate copy. other branches, remote-tracking refs, stash,
+and service refs stay private. keep the original history and signatures
 private and unchanged. do not squash the history into a root snapshot.
 
 the owner is the author and committer of all project commits. normalize
@@ -56,8 +57,8 @@ remain under [the iOS host](../apps/ios/AGENTS.md).
    from all reachable revisions and messages. keep empty commits and
    degenerate merges so sanitization does not prune the development graph.
 3. normalize author and committer identities, preserve dates, and sign all
-   filtered commits in parent-first order. remap every branch and tag to
-   the signed history. retain the mapping privately; never modify original
+   filtered commits in parent-first order. point the candidate's sole
+   `master` branch at the signed preparation tip; include no other refs. retain the mapping privately; never modify original
    refs as part of this preparation.
 4. compare commit counts, mapped parent lists, dates, messages, and source
    trees. check current-tree changes against the approved replacements.
@@ -66,11 +67,11 @@ remain under [the iOS host](../apps/ios/AGENTS.md).
    generated exclusions and remaining limits must be recorded honestly.
 6. verify every commit signature and Git integrity. make a fresh clone
    with no object alternates; verify it carries the same complete signed
-   graph and no private configuration or unreviewed refs.
+   `master` ancestry and no private configuration or other refs.
 7. review [licensing](licensing.md), the final diff, and the audit limits
    before the owner authorizes publication.
 
-publish only the reviewed sanitized refs. the candidate has no push remote
+publish only the reviewed sanitized `master` branch. the candidate has no push remote
 until the owner chooses the destination. do not push a backup, a mirror of
 the original history, or the private finding files. after adopting the
 sanitized repository, use its new hashes for future work; merging an old

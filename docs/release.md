@@ -292,7 +292,7 @@ iPhone UI check ran in this task.
 preparation uses the [approved plan](superpowers/plans/2026-12-12-publication-prep.md).
 original project work uses [MIT](../LICENSE), with required upstream
 licenses retained. [source publication](publication.md) preserves the full
-development graph in a sanitized copy, with owner GPG signatures. original
+`master` ancestry in a sanitized copy, with owner GPG signatures. original
 history, original signatures, and private audit evidence stay private. no GitHub publication is performed
 by the preparation stage.
 

@@ -46,7 +46,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
-| Publication preparation for 0.1 | owner-approved sanitized snapshot and MIT | [plan](plans/2026-12-12-publication-prep.md) | source cleanup implemented and independently reviewed on `chore/release-0.1-prep`; private history retained; binary notices and release acceptance open; no publication |
+| Publication preparation for 0.1 | owner-approved sanitized full history and MIT | [plan](plans/2026-12-12-publication-prep.md) | source cleanup reviewed on `chore/release-0.1-prep`; full-history sanitization and owner GPG signing in progress; original history retained; binary notices and acceptance open; no publication |
 | Closed direct composer | keep closed chats read-only and preserve copyable drafts | [plan](plans/2026-12-12-closed-direct-composer.md) | merged to `master` by the owner on 2026-12-12 at `05d0d77`; workspace targets 2276 passed/16 ignored after test-helper repair and continuation; physical check pending; release scenario 4 |
 | Leave after group removal | use existing cleanup from native Info without requiring Ready | [plan](plans/2026-12-12-removed-group-leave.md) | merged to `master` by the owner on 2026-12-12 at `9324cdb`; 202 main-set tests passed; physical check pending; release scenario 5 |
 | Deleted unread text | exclude deleted texts from unread without moving the read marker | [plan](plans/2026-12-12-deleted-unread.md) | merged to `master` by the owner on 2026-12-12 at `93d88fa`; 225 targeted tests passed; physical check pending; release scenarios 4 and 5 |

@@ -2,11 +2,17 @@
 
 ## scope
 
-the public repository starts from a reviewed source snapshot with one root
-commit. the original development history stays private. do not push the
-old repository, its backup, or its old refs into the public repository.
-historical commit identifiers in dated documents refer to the private
-pre-publication development history and are not public Git links.
+the public repository retains the full reachable development history,
+including branch ancestry, merges, authorship, and dates. sanitize every
+published ref in a separate copy. keep the original history and signatures
+private and unchanged. do not squash the history into a root snapshot.
+
+the owner is the author and committer of all project commits. normalize
+those identity fields to the approved owner name and email, preserving
+recorded dates and messages, including collaboration credits. sign every
+rewritten commit with the owner's GPG key. these new signatures attest to
+the reconstructed history at preparation time, not to historical signing
+times. keep the private old-to-new commit map for verification.
 
 publication preparation does not mark release 0.1 complete. the acceptance
 scenarios and remaining defects stay in [release](release.md) and
@@ -44,23 +50,31 @@ remain under [the iOS host](../apps/ios/AGENTS.md).
 
 ## export and verification
 
-1. export only reviewed tracked files from the preparation commit. never
-   copy the working directory wholesale or include ignored local files.
-2. start a new Git repository in the export. do not copy `.git`, alternates,
-   remotes, Git notes, reflogs, or Git bundles from the original repository.
-3. compare the export's path list and file bytes with the reviewed source.
-   reject symlinks escaping the export and unreviewed submodules.
-4. repeat secret and personal-data scans on the export and its root commit.
-   verify any narrow synthetic-data exception rather than suppressing a
-   directory of tests or documentation.
-5. verify that the new repository has one root commit and no inherited
-   refs or remotes. check Git integrity and test from a fresh clone.
-6. review [licensing](licensing.md), the final diff, and the coverage limits
+1. make and verify a private all-ref backup before filtering. inventory all
+   published refs, commits, parent lists, dates, and current source trees.
+2. use a separate mirror clone. remove private paths and sensitive values
+   from all reachable revisions and messages. keep empty commits and
+   degenerate merges so sanitization does not prune the development graph.
+3. normalize author and committer identities, preserve dates, and sign all
+   filtered commits in parent-first order. remap every branch and tag to
+   the signed history. retain the mapping privately; never modify original
+   refs as part of this preparation.
+4. compare commit counts, mapped parent lists, dates, messages, and source
+   trees. check current-tree changes against the approved replacements.
+5. repeat secret and personal-data checks over all reachable revisions and
+   commit messages, plus binary asset and synthetic-fixture verification.
+   generated exclusions and remaining limits must be recorded honestly.
+6. verify every commit signature and Git integrity. make a fresh clone
+   with no object alternates; verify it carries the same complete signed
+   graph and no private configuration or unreviewed refs.
+7. review [licensing](licensing.md), the final diff, and the audit limits
    before the owner authorizes publication.
 
-never use a mirror push or publish a bundle of the private history. after
-adopting the public repository, move future changes by reviewed patches;
-merging an old development branch would restore its ancestry.
+publish only the reviewed sanitized refs. the candidate has no push remote
+until the owner chooses the destination. do not push a backup, a mirror of
+the original history, or the private finding files. after adopting the
+sanitized repository, use its new hashes for future work; merging an old
+unsanitized branch would restore the private ancestry.
 
 ## links and references
 

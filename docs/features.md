@@ -1698,7 +1698,7 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 original project work uses the [MIT license](../LICENSE). the
 [publication procedure](publication.md) separates the sanitized source
-snapshot from the private development history. the
+history from the unchanged private original. the
 [dependency inventory](dependency-licenses.json) records exact registry
 versions and declared licenses; [distribution licensing](licensing.md)
 tracks the additional binary and store gates. these checks do not change

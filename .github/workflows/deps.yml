@@ -20,9 +20,14 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of its old commit. Each
+# commit of master keeps its own run: a run started again for an old
+# commit must not cancel the run of a newer one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request'
+    && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   deny:

@@ -1471,30 +1471,19 @@ not in them yet:
   merges through pull requests and make the jobs of `ci.yml` required; the
   rule of AGENTS.md that the owner merges and pushes changes with it.
 
-## the stalled fetch test fails on the Linux CI runner
+## a new client takes 2.3 s on Linux and 0.3 s on a Mac
 
-found on 2026-12-12 in the first CI run on master (`9f0dab6`, Linux):
-`stalled_fetch_probe_recovers_and_keeps_the_writes` of
-[`shared_profile.rs`](../crates/im-evidence/tests/shared_profile.rs)
-failed in its setup, at `create_contact_on` on the stalled gateway, with
-"request write failed". the same code passed in three runs of the branch.
-the test failed 15 s after its start; on a Mac the whole test takes 3.8 s,
-and the sender waits 0.7 s between its connect and that request.
-
-guess: the setup on the runner took more than 10 s, the test server closed
-the idle connection of the sender (the frame budget `TIMEOUT` of `im-net`
-is 10 s), and the next request wrote into a closed connection. the test now
-prints the time of each setup step; the next failure shows where the time
-goes.
-
-open question for the product: a client keeps its connection to a gateway
-between operations (`Mailboxes` in
-[`gateways.rs`](../crates/im-core/src/client/gateways.rs)), and
-`RemoteMailbox::request` does not connect again: after a failed write its
-channel is gone. after a pause longer than the idle timeout of the server,
-the first request of an operation such as a new contact code may fail.
-check when the client drops such a mailbox and whether a person sees the
-error; if yes, connect again once before a request that was not sent.
+found on 2026-12-13 with the setup times of
+`stalled_fetch_probe_recovers_and_keeps_the_writes`
+([`shared_profile.rs`](../crates/im-evidence/tests/shared_profile.rs)),
+debug build of the tests: each `Client::initialize_with_voucher` (a new
+vault and a voucher redeemed at a local server) takes about 2.3 s on a
+Linux machine with 16 cores and about 0.3 s on an Apple silicon Mac; a
+`redeem` at a second server about 1.9 s against 0.1 s. Argon2 and SQLCipher
+are built with optimization in the tests on both systems. measure a release
+build on Linux: if the difference stays, a person on Linux waits seconds at
+each start and each redeem. find the slow step (Argon2, the key derivation
+of SQLCipher, the TLS handshake, or the server side).
 
 ## CPU and memory samples of the load tool on Linux
 

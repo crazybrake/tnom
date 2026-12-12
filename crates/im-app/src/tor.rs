@@ -4,6 +4,7 @@ use anyhow::Result;
 use im_core::{client::Bridges, mailbox::TorNotReady};
 use im_net::{OnionDialer, TorDirs, TorStatus};
 use std::{
+    collections::VecDeque,
     net::TcpStream,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -21,6 +22,10 @@ pub(crate) type TorFactory = Arc<
 pub(crate) struct Tor {
     factory: TorFactory,
     state: Mutex<State>,
+    /// Choices that the screens applied before the worker reads their
+    /// command, in the order of the commands. A lock of its own: a stop
+    /// of Tor holds `state` for seconds, and the screens must not wait.
+    ahead: Mutex<VecDeque<Bridges>>,
 }
 
 #[derive(Default)]
@@ -50,7 +55,32 @@ impl State {
 
 impl Tor {
     pub(crate) fn new(factory: TorFactory) -> Arc<Self> {
-        Arc::new(Self { factory, state: Mutex::default() })
+        Arc::new(Self {
+            factory,
+            state: Mutex::default(),
+            ahead: Mutex::default(),
+        })
+    }
+
+    fn ahead(&self) -> MutexGuard<'_, VecDeque<Bridges>> {
+        self.ahead.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// The screens apply this choice now, before the worker reads its
+    /// command: the worker must not restart Tor for it a second time.
+    pub(crate) fn expect(&self, bridges: Bridges) {
+        self.ahead().push_back(bridges);
+    }
+
+    /// The command of a choice that the screens applied before: true
+    /// once for each `expect` of the same bridges.
+    pub(crate) fn applied_ahead(&self, bridges: &Bridges) -> bool {
+        let mut ahead = self.ahead();
+        if ahead.front() == Some(bridges) {
+            ahead.pop_front();
+            return true;
+        }
+        false
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

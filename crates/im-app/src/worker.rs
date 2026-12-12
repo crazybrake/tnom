@@ -20,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::{
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
-        Arc,
+        Arc, Weak,
     },
     thread,
     time::{Duration, Instant},
@@ -623,12 +623,13 @@ impl Mailbox for LazyMailbox {
 
 pub fn spawn() -> Result<(SyncSender<Command>, Receiver<Event>)> {
     spawn_cancellable(Cancellation::default())
+        .map(|(commands, events, _)| (commands, events))
 }
 
 pub(crate) fn spawn_cancellable(
     cancellation: Cancellation,
-) -> Result<(SyncSender<Command>, Receiver<Event>)> {
-    spawn_with(cancellation, arti())
+) -> Result<(SyncSender<Command>, Receiver<Event>, TorChoice)> {
+    spawn_tor(cancellation, arti())
 }
 
 /// The Tor of all clients: Arti with platform bridge transports.
@@ -639,19 +640,73 @@ fn arti() -> TorFactory {
 /// How often the worker looks at the state of Tor.
 const TOR_STATUS_EVERY: Duration = Duration::from_millis(250);
 
+/// The screens apply a choice of bridges at once, not after the pass of
+/// the worker: a pass that waits for a Tor that does not work can take
+/// minutes, and a restart of Tor is the way out of it. The thread of the
+/// Tor state restarts Tor, so that the screens do not wait for the stop
+/// of the old one; a dial that waits then goes to the new Tor.
+pub(crate) struct TorChoice {
+    tor: Weak<Tor>,
+    choices: mpsc::Sender<Bridges>,
+}
+
+impl TorChoice {
+    /// A choice that goes nowhere, for a session with no worker.
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self { tor: Weak::new(), choices: mpsc::channel().0 }
+    }
+
+    /// Restart Tor with these bridges now. The worker saves them when it
+    /// reads `Command::SetBridges`, and does not restart Tor again.
+    pub(crate) fn choose(&self, bridges: Bridges) {
+        let Some(tor) = self.tor.upgrade() else {
+            return;
+        };
+        tor.expect(bridges.clone());
+        drop(tor);
+        let _ = self.choices.send(bridges);
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn spawn_with(
     cancellation: Cancellation,
     factory: TorFactory,
 ) -> Result<(SyncSender<Command>, Receiver<Event>)> {
+    spawn_tor(cancellation, factory)
+        .map(|(commands, events, _)| (commands, events))
+}
+
+pub(crate) fn spawn_tor(
+    cancellation: Cancellation,
+    factory: TorFactory,
+) -> Result<(SyncSender<Command>, Receiver<Event>, TorChoice)> {
     let (commands, incoming) = mpsc::sync_channel(4);
     let (events, output) = mpsc::sync_channel(8);
+    let (choose, choices) = mpsc::channel::<Bridges>();
     let tor = Tor::new(factory);
+    let choice = TorChoice { tor: Arc::downgrade(&tor), choices: choose };
     // The state of Tor shows while a pass waits for a connection.
     let watched = Arc::downgrade(&tor);
     let status = events.clone();
     thread::Builder::new().name("tor-status".into()).spawn(move || {
         let mut last = TorStatus::Off;
-        while let Some(tor) = watched.upgrade() {
+        loop {
+            match choices.recv_timeout(TOR_STATUS_EVERY) {
+                Ok(bridges) => match watched.upgrade() {
+                    Some(tor) => tor.choose(bridges),
+                    None => return,
+                },
+                Err(RecvTimeoutError::Timeout) => {}
+                // the screens are gone; the worker may still stop
+                Err(RecvTimeoutError::Disconnected) => {
+                    thread::sleep(TOR_STATUS_EVERY);
+                }
+            }
+            let Some(tor) = watched.upgrade() else {
+                return;
+            };
             let fallback = tor.fallback(Instant::now());
             let now = tor.status();
             drop(tor);
@@ -667,13 +722,12 @@ pub(crate) fn spawn_with(
                     return;
                 }
             }
-            thread::sleep(TOR_STATUS_EVERY);
         }
     })?;
     thread::Builder::new()
         .name("profile-worker".into())
         .spawn(move || run(incoming, events, cancellation, tor))?;
-    Ok((commands, output))
+    Ok((commands, output, choice))
 }
 
 fn unlock(
@@ -1279,9 +1333,14 @@ fn run(
                             .map_err(|_| "The bridges could not be saved"),
                         (Ok(()), None) => Ok(()),
                     };
+                // the screens restarted Tor for a valid choice already
+                let applied = check_bridges(&bridges).is_ok()
+                    && tor.applied_ahead(&bridges);
                 match saved {
                     Ok(()) => {
-                        tor.choose(bridges.clone());
+                        if !applied {
+                            tor.choose(bridges.clone());
+                        }
                         if client.is_some() {
                             tor.take_unsaved();
                         }
@@ -2014,6 +2073,9 @@ mod tests {
         dials: Mutex<Vec<String>>,
         streams: Mutex<Vec<std::net::TcpStream>>,
         stopped: std::sync::atomic::AtomicBool,
+        /// A dial waits until a stop or its deadline, as Arti that lost
+        /// its circuits after a sleep of the computer.
+        stuck: bool,
     }
 
     impl im_net::OnionDialer for FakeTor {
@@ -2024,7 +2086,13 @@ mod tests {
             _deadline: Instant,
             _isolation: &str,
         ) -> Result<std::net::TcpStream> {
-            if !self.ready || self.stopped.load(SeqCst) {
+            while self.stuck
+                && !self.stopped.load(SeqCst)
+                && Instant::now() < _deadline
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if !self.ready || self.stuck || self.stopped.load(SeqCst) {
                 return Err(anyhow::Error::new(TorNotReady));
             }
             self.dials.lock().unwrap().push(host.to_owned());
@@ -2061,6 +2129,16 @@ mod tests {
             target: std::net::SocketAddr,
             ready: bool,
         ) -> TorFactory {
+            self.factory_stuck(target, ready, false)
+        }
+
+        /// The first Tor is stuck; each Tor after it works.
+        fn factory_stuck(
+            self: &Arc<Self>,
+            target: std::net::SocketAddr,
+            ready: bool,
+            stuck_first: bool,
+        ) -> TorFactory {
             let made = self.clone();
             Arc::new(move |dirs, bridges| {
                 let tor = Arc::new(FakeTor {
@@ -2069,6 +2147,7 @@ mod tests {
                     dials: Mutex::default(),
                     streams: Mutex::default(),
                     stopped: Default::default(),
+                    stuck: stuck_first && made.count() == 0,
                 });
                 made.tors.lock().unwrap().push((
                     dirs,
@@ -2227,6 +2306,46 @@ mod tests {
         assert_eq!(made.count(), 2);
         assert_eq!(made.bridges(1), Bridges::Snowflake);
         assert!(!made.tor(1).dials.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_tor_choice_restarts_a_stuck_tor_during_a_pass() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events, choice) = spawn_tor(
+            Cancellation::default(),
+            made.factory_stuck(served.address, true, true),
+        )
+        .unwrap();
+        commands
+            .send(Command::Unlock {
+                path: served.root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        // the first pass waits in a dial of the stuck Tor
+        let started = Instant::now();
+        while made.count() == 0
+            && started.elapsed() < Duration::from_secs(4)
+        {
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::sleep(Duration::from_millis(300));
+        // as the session: the choice at once, then the command
+        choice.choose(Bridges::Snowflake);
+        commands.send(Command::SetBridges(Bridges::Snowflake)).unwrap();
+        let mut bob = served.bob_via_tor();
+        bob.send(served.chat.clone(), "after the restart").unwrap();
+        bob.push().unwrap();
+        let shown = wait_unread(&events, Duration::from_secs(10));
+        commands.send(Command::Quit).unwrap();
+        assert!(shown.is_some(), "the pass waited for the stuck Tor");
+        assert!(made.tor(0).stopped.load(SeqCst), "the stuck Tor runs");
+        assert_eq!(made.count(), 2, "the worker restarted Tor again");
+        assert_eq!(made.bridges(1), Bridges::Snowflake);
     }
 
     #[test]

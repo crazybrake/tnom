@@ -452,3 +452,22 @@ and the chat shows with no Info layer.
   line.
 - proposed fix: a line "Waiting for the new device…" with a small motion
   under the code, until the request comes or the code expires.
+
+## tnom-gui stays offline after a night of sleep of the Mac
+
+- what a person sees: owner report on 2026-12-12. `tnom-gui` with an onion
+  server (profile `tony-onion`) was open for 12 hours while the Mac slept
+  and woke many times in the night. in the morning the server shows
+  "offline", and other clients reach the same server.
+- cause, as far as it is known: a sample of the process shows the worker in
+  a pass that waits in `ArtiDialer::dial` up to 60 s (`BOOTSTRAP_WAIT`) for
+  each connection, again and again. Arti keeps two connections to its
+  guards, and its runtime is idle; no onion dial ends. the GUI does not
+  react to the sleep and the wake of the Mac, so Arti keeps its state from
+  before the sleep. the process had no log; a log with `-vv` is necessary
+  to confirm the cause. a restart of Tor by a bridge choice did not help,
+  because the choice waited for the end of the pass: fixed on
+  `fix/tor-choice-at-once`, a choice now restarts Tor at once.
+- proposed fix, after the cause is confirmed: restart Tor after a wake of
+  the Mac (`NSWorkspaceDidWakeNotification`), or after some onion dials in
+  a row end by their deadline while Arti says that it is ready.

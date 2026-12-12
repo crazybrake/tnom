@@ -110,6 +110,14 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   `<profile>.tor/state`, and a new Arti with bridges cannot start without
   it ("Error setting up the guard manager"). a thread `tor-status` reads
   its state each 250 ms and sends `Event::Tor` when it changes.
+- a bridge choice does not wait for the pass of the worker: the session
+  sends it to `tor-status` (`TorChoice`), which restarts Tor at once and
+  off the UI thread, and the screens show it at once. a dial that waits in
+  the old Tor ends and goes to the new one. a pass that waits for a Tor
+  that does not work takes minutes (60 s for each connection), and before
+  this the choice, the only way out, waited for the end of that pass. the
+  worker then reads `Command::SetBridges`, checks and saves the choice, and
+  does not restart Tor a second time (`Tor::applied_ahead`).
 
 new-group and direct-code commands carry a gateway ID from the form to the
 worker and core. the selected server is rechecked at each layer. implicit

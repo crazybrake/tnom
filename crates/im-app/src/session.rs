@@ -1,8 +1,9 @@
 use crate::action::Action;
 use crate::state::{AppState, Phase};
 use crate::view::ViewId;
-use crate::worker::{self, Command, Event};
+use crate::worker::{self, Command, Event, TorChoice};
 use anyhow::Result;
+use im_core::client::check_bridges;
 use im_net::Cancellation;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ pub struct Session {
     cancellation: Cancellation,
     events: Receiver<Event>,
     outbox: VecDeque<Command>,
+    tor: TorChoice,
     worker_lost: bool,
     locking: bool,
     interface_active: bool,
@@ -25,7 +27,7 @@ impl Session {
     pub fn new(path: PathBuf, debug: bool) -> Result<Self> {
         let first = !path.try_exists()?;
         let cancellation = Cancellation::default();
-        let (commands, events) =
+        let (commands, events, tor) =
             worker::spawn_cancellable(cancellation.clone())?;
         Ok(Self {
             state: AppState::new(first, path, debug),
@@ -33,6 +35,7 @@ impl Session {
             cancellation,
             events,
             outbox: VecDeque::new(),
+            tor,
             worker_lost: false,
             locking: false,
             interface_active: true,
@@ -51,8 +54,26 @@ impl Session {
         {
             return;
         }
-        self.outbox.extend(self.state.dispatch_in(view, action));
+        for command in self.state.dispatch_in(view, action) {
+            self.choose_tor_now(&command);
+            self.outbox.push_back(command);
+        }
         self.flush();
+    }
+
+    /// A choice of bridges restarts Tor at once: the worker reads the
+    /// command only after its pass, and a pass that waits for a Tor that
+    /// does not work takes minutes. The screens show the choice at once.
+    /// The worker checks the choice again and saves it.
+    fn choose_tor_now(&mut self, command: &Command) {
+        let Command::SetBridges(bridges) = command else {
+            return;
+        };
+        if check_bridges(bridges).is_err() {
+            return;
+        }
+        self.tor.choose(bridges.clone());
+        self.state.apply(Event::Bridges(bridges.clone()));
     }
 
     /// Save a phone navigation step before the profile can be closed.
@@ -181,6 +202,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use im_core::client::Bridges;
     use std::sync::mpsc;
 
     fn with_channels(
@@ -193,11 +215,28 @@ mod tests {
             cancellation: Cancellation::default(),
             events,
             outbox: VecDeque::new(),
+            tor: TorChoice::none(),
             worker_lost: false,
             locking: false,
             interface_active: true,
         };
         (session, incoming)
+    }
+
+    #[test]
+    fn a_tor_choice_shows_before_the_worker_answers() {
+        let (_sender, events) = mpsc::sync_channel(4);
+        let (mut session, incoming) = with_channels(events);
+        session.state.phase = Phase::Open;
+        session.perform(Action::SetBridges(Bridges::Snowflake));
+        assert_eq!(session.state.bridges, Bridges::Snowflake);
+        assert!(matches!(
+            incoming.try_recv().unwrap(),
+            Command::SetBridges(Bridges::Snowflake)
+        ));
+        // a choice that the worker refuses does not show
+        session.perform(Action::SetBridges(Bridges::Lines(Vec::new())));
+        assert_eq!(session.state.bridges, Bridges::Snowflake);
     }
 
     #[test]

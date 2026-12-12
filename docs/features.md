@@ -2027,13 +2027,18 @@ change. the state is of 2026-11-21. the file of each module is in the
   `cargo test -p im-tor --test live -- --ignored`, with
   `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` for Snowflake.
 - worker: `im-app/src/tor.rs` (`Tor`, `TorFactory`), `Command::SetBridges`,
-  `Event::Tor`, `Event::Bridges` in `worker.rs`; `AppState.tor`,
-  `AppState.bridges`; the Arti factory also runs on iOS. tests: `im-app`
-  worker tests (`an_onion_server_is_reached_through_the_dialer`,
+  `Event::Tor`, `Event::Bridges`, `TorChoice` in `worker.rs`;
+  `AppState.tor`, `AppState.bridges`; the Arti factory also runs on iOS.
+  rule: a bridge choice restarts Tor at once through the thread
+  `tor-status`, not after the pass of the worker (`Session::perform_in`,
+  `TorChoice`); the worker saves it and does not restart Tor again. tests:
+  `im-app` worker tests (`an_onion_server_is_reached_through_the_dialer`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,
   `bridges_set_before_unlock_reach_the_first_connection`,
   `new_bridges_restart_tor_and_the_watch_comes_back`,
-  `a_profile_with_no_onion_server_starts_no_tor`).
+  `a_tor_choice_restarts_a_stuck_tor_during_a_pass`,
+  `a_profile_with_no_onion_server_starts_no_tor`), session test
+  `a_tor_choice_shows_before_the_worker_answers`.
 - terminal: `/tor [snowflake | no-snowflake | no-bridges | bridge LINE]`
   (`tor_action`, `tor_lines` in `im-app/src/commands.rs`;
   `Action::DropSnowflake` changes only Snowflake, `Action::TorStaysOn`

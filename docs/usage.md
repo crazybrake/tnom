@@ -465,8 +465,7 @@ TNOM_PT_DIR=target/pt/aarch64-apple-darwin tnom --snowflake
 ```
 
 `cargo run -p im-gui` puts the programs into the app and signs them. a
-server: see [tnomd as a service](server-service.md), section "Tor onion
-service".
+server: see [a tnom server in the Tor network](tor-server.md).
 
 ## the terminal client
 

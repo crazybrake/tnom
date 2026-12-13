@@ -2145,9 +2145,10 @@ protocol, stored state, or live acceptance marks.
   `the_console_shows_what_the_server_does`.
 - server: each endpoint is `HOST:PORT` (`has_port`); test:
   `a_public_endpoint_with_no_port_is_refused`.
-- server: `check_onion` in `im-server/src/main.rs`, `deploy/tor/`. tests:
-  `server_process.rs` (`an_onion_public_endpoint_is_accepted`,
-  `a_short_onion_name_is_refused`,
+- server: `check_onion` in `im-server/src/main.rs`; the setup on Ubuntu,
+  macOS, and in Docker in [tor-server.md](tor-server.md) (`deploy/tor/`,
+  `deploy/tnomd/Dockerfile`). tests: `server_process.rs`
+  (`an_onion_public_endpoint_is_accepted`, `a_short_onion_name_is_refused`,
   `an_onion_server_with_a_direct_objects_endpoint_is_refused`).
 
 ## open work

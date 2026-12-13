@@ -11,26 +11,38 @@ tnom, Trust No One Messenger.
 
 new here? read [about tnom](ABOUT.md) for a user introduction.
 
-a private messenger in Rust, with end-to-end encryption on MLS. it has a
-server (`tnomd`), a terminal client (`tnom`) for macOS and Linux, a native
-macOS client (`tnom-gui`), and an iPhone client. clients embed Tor for
-onion servers.
+tnom is a private messenger. its clients and its server are open source,
+and anyone can run a server of their own. Telegram keeps its server closed,
+and WhatsApp and Facebook Messenger keep both closed. Signal publishes
+both, but its apps use only the servers of Signal and need a phone number.
+tnom needs no phone number, no e-mail, and no name.
+
+the server needs few resources: with 100 active clients it used at most 84
+MiB of memory and one processor core ([load tests](docs/load.md)). it is
+one program, `tnomd`, that runs as a service, in Docker, or behind Tor
+([tnomd as a service](docs/server-service.md)).
+
+tnom encrypts all that it can: each message end to end with MLS, and each
+profile on its device with a key that a password unlocks. the aim is that
+neither the people who run a server nor anyone between a person and the
+server can read the messages, or learn who talks to whom. people compare a
+code of each chat to find a person in the middle. the clients have Tor
+built in, which hides where the people and the servers are. the
+[threat model](docs/threat-model.md) gives the limits.
 
 ## current status
 
-tnom is in development, before its first release 0.1. release 0.1 is for
-the owner and a few friends on the server of the owner.
-[release 0.1](docs/release.md) gives its scope, its scenarios, and what
-blocks it. the project is not ready for production use: the open work is in
-the [backlog](docs/backlog.md), and the open defects found on live devices
-are in [BUGS.md](BUGS.md).
+the source of tnom is public, and the programs work: a few people use them.
+version 0.1.0 has no release tag yet. the details are in other documents:
+the [release criteria](docs/release.md), the [known defects](BUGS.md), and
+the [open tasks](docs/backlog.md).
 
-| program | system | release 0.1 |
-| --- | --- | --- |
-| `tnomd`, the server | Linux, macOS | yes |
-| `tnom`, the terminal client | Linux, macOS | yes |
-| `tnom-gui`, the macOS client | macOS | yes |
-| the iPhone client | iOS 17 or later | yes; not in the App Store |
+| program | systems |
+| --- | --- |
+| `tnomd`, the server | Linux, macOS |
+| `tnom`, the terminal client | Linux, macOS |
+| `tnom-gui`, the macOS client | macOS |
+| the iPhone client | iOS 17 or later; build it from the source |
 
 what works: direct chats and groups of up to 300 members with roles,
 one-time codes and links with approval, verification of a person, delete
@@ -38,13 +50,14 @@ for all, search, more devices for one person (link, the same own data, the
 history on a new device, removal), access to a server by a voucher or an
 invitation, and onion servers through Tor with bridges.
 
-main limits:
+### known limitations
 
 - a profile has no backup: if you lose all your devices, the profile and
   its chats are gone.
-- from release 0.1, each version of 0.1.x opens the data of each earlier
-  0.1.x version.
-- no program is published as a binary: build each one from the source.
+- no program is published as a binary: build each one from the source, the
+  iPhone client too (it is not in the App Store or TestFlight).
+- a new version opens the profiles and the server data of an older one; an
+  older client keeps its chats with a newer server.
 
 encrypted storage, real MLS persistence, the log service, and pinned TLS
 have executable tests and recorded evidence ([TESTING.md](TESTING.md)).

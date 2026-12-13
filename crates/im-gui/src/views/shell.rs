@@ -1523,6 +1523,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_saved_chat_has_no_chat_action_menu(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.chats[0].saved = true;
+        });
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-more").is_none());
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.open_chat_menu(
+                    "a".into(),
+                    gpui::point(px(10.), px(10.)),
+                    gpui::Anchor::TopLeft,
+                    window,
+                    cx,
+                );
+                assert!(s.phone_chat_actions_chat.is_none());
+            });
+        });
+    }
+
+    #[gpui::test]
     fn phone_service_connection_fits_narrow_headers_and_recovers(
         cx: &mut TestAppContext,
     ) {

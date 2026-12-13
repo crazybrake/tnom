@@ -316,6 +316,16 @@ impl Sidebar {
         event: &gpui::ScrollEvent,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self
+            .rows
+            .iter()
+            .find(|row| row.id == chat)
+            .is_none_or(|row| row.saved)
+        {
+            self.swipe = None;
+            self.swiping = None;
+            return false;
+        }
         let delta = event.delta.pixel_delta(px(1.));
         if event.touch_phase == gpui::TouchPhase::Started {
             let base = self
@@ -790,7 +800,7 @@ impl Sidebar {
                     this.request_menu(menu_id.clone(), event.position, cx)
                 }),
             );
-        if !phone {
+        if !phone || row.saved {
             return content.into_any_element();
         }
         let chat = row.id.clone();
@@ -1135,6 +1145,40 @@ impl Render for Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn phone_saved_row_cannot_reveal_delete(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            let mut saved = chat("s", "Saved messages");
+            saved.saved = true;
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![saved, chat("d", "Normal")]);
+            b.session.state.online = Some(true);
+            b
+        });
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            Sidebar::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(size(px(390.), px(700.)));
+        cx.run_until_parked();
+        sidebar.update(cx, |s, cx| {
+            let event = gpui::ScrollEvent {
+                delta: gpui::ScrollDelta::Pixels(point(px(-80.), px(0.))),
+                touch_phase: gpui::TouchPhase::Started,
+                ..Default::default()
+            };
+            assert!(!s.swipe_row("s".into(), &event, cx));
+            assert!(s.swiping.is_none());
+            assert!(s.swipe.is_none());
+            assert!(s.swipe_row("d".into(), &event, cx));
+        });
+    }
 
     #[gpui::test]
     fn vertical_scroll_drops_stale_horizontal_capture(

@@ -2028,7 +2028,12 @@ protocol, stored state, or live acceptance marks.
   `Client::saved_chat`, `send_note`, `delete_note`, self events `note` and
   `note_deleted`). the chat comes at its first use (an open, a note of
   another own device, a moved history), is first in each list, and has no
-  peer, no Info, and no "unverified" mark. a profile with no self group
+  peer, no Info, and no "unverified" mark. GUI menus and phone swipes
+  exclude chat rename and deletion for the saved flag; message actions are
+  unchanged. regressions: `saved_chat_menus_exclude_unsupported_actions`,
+  `an_ordinary_chat_named_saved_messages_keeps_its_actions`,
+  `phone_saved_row_cannot_reveal_delete`, and
+  `phone_saved_chat_has_no_chat_action_menu`. a profile with no self group
   makes it at the first open. the notes move with the history under the
   group ID of the self group. screens: `/saved` (`Action::OpenSaved`,
   `Event::Opened`), "Saved messages" in the New menu of `tnom-gui` and the

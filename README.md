@@ -23,7 +23,8 @@ independent trusted channel before marking a peer verified.
 
 ## current status
 
-the first-start and password screens show the app icon.
+the first-start and password screens show the app icon. Saved messages has
+no chat-delete or rename action; notes can still be edited or deleted.
 
 the iOS chat list and chat header show the first connection, reconnection,
 and automatic retry waits. opening a profile or returning from a network

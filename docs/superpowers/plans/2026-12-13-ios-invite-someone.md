@@ -51,19 +51,19 @@ Leave for `chat.saved`. Open in new window remains where supported. carry
 saved identity into `ChatRow` if needed so swipe handling and rendering
 share that policy.
 
-- [ ] add `saved_chat_menus_exclude_unsupported_actions` and
+- [x] add `saved_chat_menus_exclude_unsupported_actions` and
       `an_ordinary_chat_named_saved_messages_keeps_its_actions`; assert
       both desktop and phone policy by the flag, not title.
-- [ ] add `phone_saved_row_cannot_reveal_delete` and native-menu/header
+- [x] add `phone_saved_row_cannot_reveal_delete` and native-menu/header
       caller coverage; assert no horizontal capture, trash control, or
       invalid menu action for true saved notes.
-- [ ] run each new test by name and observe its failure.
-- [ ] implement the shared policy and prevent saved rows from entering
+- [x] run each new test by name and observe its failure.
+- [x] implement the shared policy and prevent saved rows from entering
       swipe deletion. preserve per-message deletion.
-- [ ] run model chats/chat_menu, sidebar, chat_menu, and shell unit tests
+- [x] run model chats/chat_menu, sidebar, chat_menu, and shell unit tests
       that use the policy. run targeted Clippy, formatting, Markdown, and
       links.
-- [ ] update README, ABOUT, feature map, and iOS usage; remove the matching
+- [x] update README, ABOUT, feature map, and iOS usage; remove the matching
       Saved messages defect from BUGS. commit the verified task.
 
 ### Task 2: add token-bound personal invitation results

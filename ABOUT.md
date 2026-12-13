@@ -85,7 +85,9 @@ the rest of the group sees. a group can have up to 300 members.
 
 ## using tnom on your devices
 
-the welcome and password screens use the same icon as the app.
+the welcome and password screens use the same icon as the app. your Saved
+messages keeps its name and its place; you can edit and delete individual
+notes.
 
 on iOS, the chat list and the open chat show when the app connects or
 reconnects to a server. if a server does not answer, the app tells you that

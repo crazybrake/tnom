@@ -8,6 +8,11 @@ is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
+Saved messages does not offer Delete chat or Rename, and its row cannot
+swipe to a delete button. individual notes keep their existing edit and
+delete actions. the saved identity flag controls this, so another chat with
+the same name keeps its normal actions.
+
 the chat list and open chat header show `Connecting…` on first open and
 `Reconnecting…` after a network pause or a failed attempt. the label
 appears as soon as the profile opens or network work resumes. a spinner

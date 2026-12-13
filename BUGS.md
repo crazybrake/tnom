@@ -36,20 +36,6 @@ returning from a child page and show errors and request progress on the
 invitation page. preserve the existing invitation kinds and server
 eligibility rules.
 
-## Saved messages exposes unsupported chat actions
-
-what a person sees: the owner reports on 2026-12-13 that Saved messages
-offers Delete chat. the same generic action model also offers Rename.
-
-cause: chat menus append rename and leave actions without checking
-`ChatView::saved`; the phone swipe action also treats saved notes as an
-ordinary direct chat. the core rejects renaming and leaving saved notes.
-
-proposed fix: exclude both unsupported actions for the true saved chat in
-the menu model, native chat-row actions, and swipe actions. preserve note
-editing and deletion as message operations. match the saved flag rather
-than the display name.
-
 ## rejoining a group with a fresh one-time code can silently fail on iOS
 
 owner report on 2026-12-12, during the macOS and iOS group check: a person

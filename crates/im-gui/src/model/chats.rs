@@ -19,6 +19,7 @@ pub enum RowMark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatRow {
     pub id: ChatId,
+    pub saved: bool,
     pub title: String,
     pub preview: String,
     pub unread: usize,
@@ -52,6 +53,7 @@ pub fn chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
         .filter(|chat| chat.label.to_lowercase().contains(&filter))
         .map(|chat| ChatRow {
             id: chat.id.clone(),
+            saved: chat.saved,
             title: clean_text(&chat.label),
             preview: preview(chat),
             unread: chat.unread,
@@ -82,6 +84,7 @@ pub fn phone_chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
             let title = phone_chat_name(chat);
             title.to_lowercase().contains(&filter).then(|| ChatRow {
                 id: chat.id.clone(),
+                saved: chat.saved,
                 title,
                 preview: preview(chat),
                 unread: chat.unread,

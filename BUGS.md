@@ -3,6 +3,25 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## Settings shows unidentified duplicate chat-transfer statuses
+
+owner report on 2026-12-13: Settings shows a long unexplained list of chat
+names with `joins soon`, with each visible name repeated twice. it does not
+say which own device is joining or what it waits for.
+
+code check: `transfer::views` emits one entry per unfinished chat/device
+transfer, but `TransferView` keeps only the chat ID and coarse state.
+`DevicesPanel` therefore prints indistinguishable rows for different target
+devices. `Soon` includes offered, linked, and committing steps; it does not
+guarantee completion soon. the screenshot alone does not prove duplicate
+jobs or establish why the actual transfers remain pending.
+
+proposed fix: show a titled device/chat transfer section, retain the target
+device identity in the view, and group or label each destination clearly.
+show the actual progress or known waiting reason instead of promising
+`joins soon`. distinguish devices with equal names and keep initial message
+history status separate from chat membership transfer.
+
 ## same-name devices cannot be distinguished on iOS
 
 owner report on 2026-12-13: several linked devices can have the same name.

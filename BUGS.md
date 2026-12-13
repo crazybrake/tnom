@@ -3,6 +3,29 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## a linked device receives chats but not older messages
+
+owner report on 2026-12-13: after linking a device, the chats appear, but
+the old message history from the original device does not arrive. the
+report followed a question about Saved messages synchronization; whether
+ordinary history and saved notes fail in the same way is not confirmed.
+source and destination devices and the transfer status still need checking.
+
+cause: not investigated. initial history should transfer automatically
+after chat transfer. check whether the primary starts uploading, whether
+its server supports transfer logs, and whether the new device waits, fails,
+or fails to display progress. do not infer successful history transfer
+merely from the presence of chats.
+
+focused synthetic checks on 2026-12-13 passed:
+`a_new_device_gets_the_saved_messages` and
+`notes_of_two_devices_show_on_both` in the saved-message evidence suite.
+these checks do not reproduce or close the reported live-device failure.
+
+proposed fix: restore automatic transfer where it fails and show waiting,
+progress, and failure states clearly. keep existing data and distinguish
+initial history from delivery of new messages.
+
 ## same-name devices cannot be distinguished on iOS
 
 owner report on 2026-12-13: several linked devices can have the same name.

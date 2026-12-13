@@ -1124,6 +1124,19 @@ about the screen that makes a contact code or an invitation with access:
    that deletes what was made (a spent invitation cannot come back; say so
    before an invitation with access is made).
 
+## prioritize saved notes during initial history transfer
+
+owner question, 2026-12-13: consider transferring old Saved messages before
+the bulk history of ordinary chats when linking a new device. a person
+expects access to personal notes soon after linking.
+
+keep live message delivery responsive while history moves. this is a
+priority proposal, not an approved transfer design. first distinguish it
+from the
+[reported failure of initial history](../BUGS.md#a-linked-device-receives-chats-but-not-older-messages);
+changing transfer order alone does not explain a transfer that never
+starts. decide scheduling and progress presentation before implementation.
+
 ## chat-list tabs or folders
 
 owner request, 2026-12-13: organize chats in the user interface with tabs

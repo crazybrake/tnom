@@ -3,3 +3,10 @@
 # others as is. See scripts/sign-gui.sh.
 [target.'cfg(target_os = "macos")']
 runner = "scripts/sign-gui.sh"
+
+# SQLCipher writes its own log to stderr on Linux and to the system log
+# on Apple systems by default. On stderr the text goes over the screen of
+# the terminal client. This flag gives it no default target; the vault
+# also sets the target off after each key (crates/im-core/src/vault.rs).
+[env]
+LIBSQLITE3_FLAGS = "-DSQLCIPHER_OMIT_DEFAULT_LOGGING"

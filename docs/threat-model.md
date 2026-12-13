@@ -210,6 +210,10 @@ authenticity in that case.
   explicit failure handling.
 - observed: the macOS host reported FileVault enabled and encrypted swap.
   this does not prove every OS or terminal persistence path is protected.
+- limit: SQLCipher locks its memory only up to `ulimit -l`; past it, the
+  memory can go to swap. the failure is silent: the SQLCipher log is off,
+  so that it does not draw over the terminal client. the CI tests on Linux
+  pass this limit. the client does not warn of it yet (backlog).
 - completion must name the checked host properties and remaining limits. do
   not replace the owner's disk requirement with a database-only claim.
 

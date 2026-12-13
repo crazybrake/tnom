@@ -10,7 +10,44 @@ of each stage or plan, and before each merge to `master`. at each read,
 remove the done items, and name to the owner each item that is a defect or
 that the current work touches. an item that nobody reads is lost.
 
-## gateways and invitation onboarding
+## locked memory of SQLCipher past `ulimit -l`
+
+`cipher_memory_security` makes SQLCipher lock each of its allocations with
+mlock. on Linux the lock stops at the limit `ulimit -l` (often 8 MB; the
+Linux CI tests pass it, with about 28,000 failed locks in one run). past
+the limit, the memory of the vault can go to swap. on macOS and iOS the
+limit and the size of the locked memory are not measured.
+
+the SQLCipher log is off, so the failure is now silent. open points:
+
+- find the size of the locked memory of a real profile, and the limit on
+  Linux desktops, macOS, and iOS.
+- warn the person once (log and client) when the limit is low, for example
+  from `getrlimit(RLIMIT_MEMLOCK)` at the start, with the advice to raise
+  `ulimit -l` or to use encrypted swap.
+- decide if a low limit must stop the client, or only warn.
+- state the result in the threat model (i2).
+
+## a profile lock held by a child process of a parallel test
+
+found on 2026-12-13 in CI on macOS (PR #5):
+`actual_mls_groups_reload_and_decrypt_after_reopen`
+([`foundation.rs`](../crates/im-core/tests/foundation.rs)) failed with "The
+profile is open in another client" at `Vault::open`, right after the same
+test closed the profile. the change of the branch does not touch the lock;
+a rerun of the job is the check.
+
+probable cause, not proven: `profile.lock` is an `flock` on an open file.
+the crash tests of the same file start a child process (`crash_scenario`)
+in parallel. a child made by fork holds a copy of each open descriptor
+until its exec, and the `flock` of the profile stays with that copy for the
+time. the same race is open in a client that starts a process while it
+opens a profile again.
+
+fix: find if the lock outlives the `Vault`, for example with a loop of open
+and close while another thread starts processes. if so, give the lock a
+short retry, or run the crash tests in their own test file.
+
 
 the [gateway design][gateways] records the owner discussion of 2026-11-13:
 full access by invitation, independent gateways in one client, a

@@ -99,6 +99,7 @@ fn keyed_connection(path: &Path, key: &[u8; 32]) -> Result<Connection> {
         | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let conn = Connection::open_with_flags(path, flags)?;
     apply_key(&conn, key)?;
+    quiet_sqlcipher_log(&conn)?;
     configure_connection(conn)
 }
 
@@ -111,6 +112,7 @@ fn read_only_connection(
         | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let conn = Connection::open_with_flags(path, flags)?;
     apply_key(&conn, key)?;
+    quiet_sqlcipher_log(&conn)?;
     let version: String =
         conn.pragma_query_value(None, "cipher_version", |row| row.get(0))?;
     ensure!(!version.is_empty(), "SQLCipher is required");
@@ -121,6 +123,22 @@ fn read_only_connection(
     )?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
     Ok(conn)
+}
+
+// SQLCipher writes its own log to stderr on Linux and to the system log
+// on Apple systems. Each failed mlock (a low `ulimit -l`) gives one line,
+// and on stderr that text goes over the screen of the terminal client.
+// The build flag in .cargo/config.toml removes the default target. This
+// setting keeps the log off in a build without that flag; it is global to
+// the process, and the first key sets the default target, so it runs
+// after `apply_key`, on each connection.
+fn quiet_sqlcipher_log(conn: &Connection) -> Result<()> {
+    let status: String =
+        conn.pragma_update_and_check(None, "cipher_log", "off", |row| {
+            row.get(0)
+        })?;
+    ensure!(status == "0", "SQLCipher log setting failed");
+    Ok(())
 }
 
 fn apply_key(conn: &Connection, key: &[u8; 32]) -> Result<()> {
@@ -1021,5 +1039,50 @@ mod tests {
         assert!(SQL_OBSERVED.load(Ordering::SeqCst));
         assert!(!KEY_IN_SQL.load(Ordering::SeqCst));
         Ok(())
+    }
+
+    const QUIET_CHILD: &str = "TNOM_TEST_SQLCIPHER_QUIET_CHILD";
+
+    // A process with no locked memory makes each mlock of SQLCipher fail.
+    // SQLCipher writes each failure to stderr unless its log is off, and
+    // that text goes over the screen of the terminal client.
+    #[test]
+    fn sqlcipher_writes_nothing_to_stderr() {
+        if std::env::var_os(QUIET_CHILD).is_some() {
+            let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            // The struct is valid for the call; it changes only this process.
+            assert_eq!(
+                unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit) },
+                0
+            );
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("profile");
+            drop(Vault::create(&path, PASSWORD).unwrap());
+            let mut vault = Vault::open(&path, PASSWORD).unwrap();
+            vault
+                .transaction(|conn| record_put(conn, "quiet", &7u32))
+                .unwrap();
+            drop(vault);
+            drop(Vault::open_read_only(&path, PASSWORD).unwrap());
+            return;
+        }
+        let output =
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "vault::tests::sqlcipher_writes_nothing_to_stderr",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env(QUIET_CHILD, "1")
+                .output()
+                .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "child failed: {stderr}");
+        assert!(
+            !stderr.contains("sqlcipher"),
+            "SQLCipher wrote to stderr: {}",
+            stderr.lines().next().unwrap_or_default()
+        );
     }
 }

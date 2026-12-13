@@ -526,7 +526,9 @@ the main libraries are:
 
 `Cargo.lock` records the exact dependency graph. SQLCipher and OpenSSL are
 built from bundled sources. a separate system SQLCipher or OpenSSL
-installation is not required.
+installation is not required. `.cargo/config.toml` builds SQLCipher with
+`SQLCIPHER_OMIT_DEFAULT_LOGGING`, so that its log does not go to stderr
+over the terminal client; build from the repository to keep this flag.
 
 ## build requirements
 

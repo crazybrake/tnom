@@ -10,6 +10,24 @@ of each stage or plan, and before each merge to `master`. at each read,
 remove the done items, and name to the owner each item that is a defect or
 that the current work touches. an item that nobody reads is lost.
 
+## locked memory of SQLCipher past `ulimit -l`
+
+`cipher_memory_security` makes SQLCipher lock each of its allocations with
+mlock. on Linux the lock stops at the limit `ulimit -l` (often 8 MB; the
+Linux CI tests pass it, with about 28,000 failed locks in one run). past
+the limit, the memory of the vault can go to swap. on macOS and iOS the
+limit and the size of the locked memory are not measured.
+
+the SQLCipher log is off, so the failure is now silent. open points:
+
+- find the size of the locked memory of a real profile, and the limit on
+  Linux desktops, macOS, and iOS.
+- warn the person once (log and client) when the limit is low, for example
+  from `getrlimit(RLIMIT_MEMLOCK)` at the start, with the advice to raise
+  `ulimit -l` or to use encrypted swap.
+- decide if a low limit must stop the client, or only warn.
+- state the result in the threat model (i2).
+
 ## gateways and invitation onboarding
 
 the [gateway design][gateways] records the owner discussion of 2026-11-13:

@@ -91,7 +91,8 @@ on iOS, the chat list and the open chat show when the app connects or
 reconnects to a server. if a server does not answer, the app tells you that
 it will try again automatically. after a pause, the app checks the
 connection again; the last online state is not a new confirmation. an onion
-connection also shows progress while Tor starts.
+connection also shows progress while Tor starts. when connected, the online
+mark stays beside Chats.
 
 the Mac app has a chat list, a message view, search, and controls for
 invitations and groups. you can open a chat in its own window and use the

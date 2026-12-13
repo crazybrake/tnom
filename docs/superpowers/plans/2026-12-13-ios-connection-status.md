@@ -117,6 +117,12 @@ on its password screen. service-state appearance is covered by GUI
 fixtures, including 320 px and large text; a live phone check remains with
 the owner. no release acceptance mark changed.
 
+the owner then reported that online had moved below Chats. the follow-up
+stacks the list status only while a connection hint exists. a regression
+failed on the recovered indicator's vertical alignment before the fix.
+after the fix, GUI tests passed 507 with one ignored, and scoped Clippy
+passed. the full workspace was not repeated for this layout correction.
+
 ## links and references
 
 - [approved design](../specs/2026-12-13-ios-connection-status-design.md)

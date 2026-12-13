@@ -1598,6 +1598,12 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("app-connection-progress").is_none());
+        let title = cx.debug_bounds("chat-list-title").unwrap();
+        let status = cx.debug_bounds("connection-indicator").unwrap();
+        let plus = cx.debug_bounds("new-chat").unwrap();
+        assert!((title.center().y - status.center().y).abs() < px(1.));
+        assert!(title.right() <= status.left());
+        assert!(status.right() <= plus.left());
     }
 
     #[gpui::test]

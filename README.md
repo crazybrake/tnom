@@ -29,7 +29,7 @@ the iOS chat list and chat header show the first connection, reconnection,
 and automatic retry waits. opening a profile or returning from a network
 pause shows progress before the fresh server answer. onion connections show
 Tor bootstrap progress. an unavailable server does not mark chats on other
-working servers as offline.
+working servers as offline. the normal online indicator stays beside Chats.
 
 each version of 0.1.x opens the data of each earlier 0.1.x version: the
 server database and the profiles have a schema version with steps, a newer

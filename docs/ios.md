@@ -13,7 +13,9 @@ the chat list and open chat header show `Connecting…` on first open and
 appears as soon as the profile opens or network work resumes. a spinner
 runs only while the worker attempts a sync; reduced motion keeps the text
 without animation. onion attempts show `Connecting to Tor… N%` during
-bootstrap.
+bootstrap. the normal online indicator stays in its original position
+beside Chats and before the new-chat button. only connection progress uses
+the extra line.
 
 a failed attempt shows `Server unavailable` with `Retrying automatically`
 on a second line until the next attempt. the list says

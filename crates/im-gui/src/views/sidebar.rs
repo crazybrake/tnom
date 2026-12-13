@@ -943,10 +943,11 @@ impl Render for Sidebar {
                     |_, _, _, cx| cx.emit(HeaderPressed::Status),
                 ))
             });
+        let stacked = phone && progress.is_some();
         let title = div()
             .id("list-title")
             .debug_selector(|| "chat-list-title".into())
-            .when(!phone, |title| title.flex_1())
+            .when(!stacked, |title| title.flex_1())
             .text_size(t.text_title)
             .when(phone, |title| title.line_height(t.text_title * 1.35))
             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -960,8 +961,8 @@ impl Render for Sidebar {
             .min_w_0()
             .flex_1()
             .flex()
-            .when(phone, |heading| heading.flex_col())
-            .when(!phone, |heading| heading.items_center().gap_1())
+            .when(stacked, |heading| heading.flex_col())
+            .when(!stacked, |heading| heading.items_center().gap_1())
             .child(title)
             .child(status);
         let height = if phone && has_detail {

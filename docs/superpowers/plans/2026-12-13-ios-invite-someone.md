@@ -131,16 +131,16 @@ to the native root like native group creation. Native `ImInviteSomeonePage`
 exposes `readData`, `run`, `kind`, and `refresh` like the existing creation
 page, and uses the existing code/QR output page.
 
-- [ ] add Rust cases `native_invitation_opens_without_an_active_chat`,
+- [x] add Rust cases `native_invitation_opens_without_an_active_chat`,
       `native_invitation_requires_an_eligible_server`,
       `native_invitation_drops_stale_output`, and
       `native_invitation_failed_handoff_clears_its_source`; exercise
       native-capable phone mode without changing desktop/fallback behavior.
-- [ ] run each new Rust test by name and observe its failure.
-- [ ] implement the native invitation mode, view/token binding, safe
+- [x] run each new Rust test by name and observe its failure.
+- [x] implement the native invitation mode, view/token binding, safe
       payload validation, and supported phone handoff. preserve fields
       during child-page navigation and failed requests.
-- [ ] add native cases `testInvitationUsesNativeNavigation`,
+- [x] add native cases `testInvitationUsesNativeNavigation`,
       `testInvitationServerChoiceIsVisible`,
       `testInvitationFailureRetainsFields`,
       `testInvitationKeyboardAndEscape`, and
@@ -149,21 +149,21 @@ page, and uses the existing code/QR output page.
       reasons; both kinds; large text; selection checkmark; duplicate
       Create prevention; QR/Copy/Share; Back during pending output. use the
       real page with deterministic host responses.
-- [ ] implement the UIKit page using inset grouped sections and full-screen
+- [x] implement the UIKit page using inset grouped sections and full-screen
       push/pop. put Server first, retain selected name/address above the
       keyboard, use a server child page, show progress and inline errors,
       and use compact code labels with full payloads for QR/Copy/Share.
-- [ ] run native participant tests in the simulator, plus affected GUI
+- [x] run native participant tests in the simulator, plus affected GUI
       participant/new_chat/shell tests. verify portrait and landscape and
       Return/Tab/Shift-Tab/Escape behavior; report any hardware-only skip.
-- [ ] update README, ABOUT, features, iOS, architecture, code map, and
+- [x] update README, ABOUT, features, iOS, architecture, code map, and
       stage status. remove the Invite someone defect from BUGS in the fix
       commit. no release acceptance mark changes from fixture checks.
-- [ ] run full workspace once for this stage before final review, using
+- [x] run full workspace once for this stage before final review, using
       `caffeinate -i cargo test -q --workspace` with output retained in the
       ignored plan workspace. run scoped Clippy, formatting, Markdown,
       links, and diff checks.
-- [ ] perform one independent whole-change review under the already
+- [x] perform one independent whole-change review under the already
       selected inline workflow; address actionable findings with focused
       regression tests. commit and leave merge and push to the owner.
       report simulator and live device checks separately.
@@ -173,3 +173,25 @@ page, and uses the existing code/QR output page.
 - [approved design](../specs/2026-12-13-ios-invite-someone-design.md)
 - [iOS agent guide](../../../apps/ios/AGENTS.md)
 - [testing rules](../../../AGENTS.md#tests)
+
+## execution result, 2026-12-13
+
+all three tasks implemented in the isolated branch. native invitation mode
+reuses the participant ABI and the existing compact code/QR renderer, with
+a Share action. no wire, stored form, dependency, CLI flag, or release
+scope changed. Back discards scoped output while successful data can still
+arrive.
+
+checks: workspace 2314 passed, 16 ignored before the final presentation
+refinement; GUI 525 passed, 1 ignored afterward. native selected scenarios:
+15 passed, 1 skipped (hardware Escape in a software-keyboard session).
+separate checks confirm actual landscape dimensions and pending/reopen
+behavior. Tab/Shift-Tab and Return passed; physical Escape remains a live
+check under the existing backlog item. scoped Clippy, Markdown, links, and
+formatting pass. the owner still needs to accept the live interface.
+
+connection/history visibility and message wrapping landed as separate owner
+follow-ups. a queued old request makes a fresh form wait; it does not claim
+that the new form is creating a code. the native fields keep their draft,
+server, kind, and note during retries. the final review result and install
+receipts stay in the ignored work ledger.

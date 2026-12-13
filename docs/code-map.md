@@ -408,6 +408,11 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   access, local appearance, and delete commands.
 - [native creation subject](../crates/im-gui/src/views/root/participant/creation.rs):
   token/view-bound group creation, alias actions, and invitation output.
+- [native personal invitation](../crates/im-gui/src/views/root/participant/invitation.rs):
+  view/token-bound personal code output and pinned server validation.
+- [native Invite someone](../apps/ios/native/InviteSomeone.m) and
+  [interface](../apps/ios/native/InviteSomeone.h): full-screen invitation
+  form, server choice, retained fields, kind, and QR/Copy/Share navigation.
 - [native group creation](../apps/ios/native/GroupCreation.m) and
   [interface](../apps/ios/native/GroupCreation.h): UIKit creation, server
   choice, fixed server identity, keyboard-aware alias fields, and compact

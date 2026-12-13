@@ -22,6 +22,7 @@ impl NativeParticipant {
             member: None,
             group: None,
             creation: Some(Creation { submitted: false }),
+            invitation: None,
             view,
             keyboard: false,
             verification: None,

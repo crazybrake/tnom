@@ -608,6 +608,15 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- native iOS Invite someone:
+  `im-gui/src/views/root/participant/invitation.rs` and
+  `apps/ios/native/InviteSomeone.m` provide a chat-independent form,
+  explicit pinned server choice, invitation kinds, validation, progress,
+  retained fields on retry, and existing QR/Copy/Share output. tests:
+  `native_invitation_*` in GUI participant/root modules and
+  `testInvitation*` in the native participant suite. hardware Escape keeps
+  the existing software-keyboard-session skip and needs a live check.
+
 - view-bound personal invitation output: `im-app/src/action.rs`, `view.rs`,
   `worker.rs`, and `state/personal_invitation.rs` bind requests and results
   to a view, form token, and pinned server. app view tests
@@ -1141,11 +1150,13 @@ change. the state is of 2026-11-21. the file of each module is in the
 - iOS chat actions: [new_chat.rs][ios-views-new_chat-rs] opens the Chats
   actions panel in the center from the plus button and closes on a tap
   outside. it offers Create group and Invite someone when the profile has
-  access, then Paste the code and Settings. the creation and invitation
-  forms open as rounded centered sheets with the keyboard ready for their
-  required title or name. the group title and Create share a row in
-  landscape. a successful creation opens the new group directly unless a
-  chat was selected while waiting. the new group always appears in the
+  access, then Paste the code and Settings. supported iOS creation and
+  personal invitation forms use native navigation. Invite someone puts
+  Server first, with a separate checkmarked list and pinned identity above
+  the keyboard. it preserves fields on inline error and uses the shared
+  view/token-bound result; unsupported-native and desktop paths keep their
+  existing forms. a successful creation opens the new group directly unless
+  a chat was selected while waiting. the new group always appears in the
   list. the phone list uses the message feed's scroll bounce at its edges.
   Paste the code reads the clipboard in the action panel and imports a
   valid code. a group link opens a confirmation with an optional note. a

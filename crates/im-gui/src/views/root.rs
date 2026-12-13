@@ -1797,4 +1797,116 @@ mod tests {
         cx.run_until_parked();
         assert!(field_focused(window, cx));
     }
+    #[gpui::test]
+    fn native_invitation_opens_without_an_active_chat_and_consumes_source(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{gateway, state};
+        use std::{cell::Cell, rc::Rc};
+        cx.update(gpui_component::init);
+        let shown = Rc::new(Cell::new(0));
+        let source = shown.clone();
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeMemberPresenter(Rc::new(
+                move |token| source.set(token),
+            )));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = state(vec![]);
+            bridge.session.state.snapshot.gateways =
+                vec![gateway(1, "One"), gateway(2, "Two")];
+            bridge
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |root, window, cx| {
+            let form =
+                root.chats.as_ref().unwrap().read(cx).new_chat.clone();
+            form.update(cx, |form, cx| form.invite(window, cx));
+            assert_ne!(shown.get(), 0);
+            let token =
+                root.phone_participant_open(shown.get(), window, cx);
+            assert_ne!(token, 0);
+            let data: serde_json::Value = serde_json::from_str(
+                &root.phone_participant_snapshot(token, cx).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                data["personal_invitation"]["servers"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert!(data["personal_invitation"]["invitation"].is_null());
+            root.phone_participant_close(token, window, cx);
+            assert_eq!(
+                root.phone_participant_open(shown.get(), window, cx),
+                0
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn native_invitation_failed_handoff_clears_its_source(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{gateway, state};
+        use std::{cell::Cell, rc::Rc};
+        cx.update(gpui_component::init);
+        let shown = Rc::new(Cell::new(0));
+        let source = shown.clone();
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeMemberPresenter(Rc::new(
+                move |token| source.set(token),
+            )));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = state(vec![]);
+            bridge.session.state.snapshot.gateways =
+                vec![gateway(1, "One"), gateway(2, "Two")];
+            bridge
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |root, window, cx| {
+            let form =
+                root.chats.as_ref().unwrap().read(cx).new_chat.clone();
+            form.update(cx, |form, cx| form.invite(window, cx));
+            assert_ne!(shown.get(), 0);
+            root.phase = super::Seen::Locked;
+            assert_eq!(
+                root.phone_participant_open(shown.get(), window, cx),
+                0
+            );
+            assert!(form.read(cx).native_invitation.is_none());
+            root.phase = super::Seen::Open;
+            assert_eq!(
+                root.phone_participant_open(shown.get(), window, cx),
+                0
+            );
+        });
+    }
 }

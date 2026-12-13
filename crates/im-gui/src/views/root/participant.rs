@@ -3,6 +3,7 @@
 mod creation;
 mod direct;
 mod group;
+mod invitation;
 
 use super::{Root, Seen};
 use crate::model::members::{
@@ -23,6 +24,7 @@ use serde_json::{json, Value};
 pub(super) struct NativeParticipant {
     token: u64,
     creation: Option<creation::Creation>,
+    invitation: Option<bool>,
     chat: ChatId,
     member: Option<MemberId>,
     group: Option<group::GroupInfo>,
@@ -46,6 +48,7 @@ impl NativeParticipant {
             member: Some(member),
             group: None,
             creation: None,
+            invitation: None,
             view,
             keyboard,
             verification: None,
@@ -108,9 +111,18 @@ impl NativeParticipant {
 
     pub(super) fn dismiss_output(&self, state: &mut AppState) {
         state.dismiss_invitation_output(self.token);
+        if self.invitation.is_some() {
+            let _ = state.dispatch_in(
+                self.view,
+                Action::DismissPersonalInvitation(self.token),
+            );
+        }
     }
 
     fn snapshot(&self, state: &AppState) -> Option<Value> {
+        if self.invitation.is_some() {
+            return self.invitation_snapshot(state);
+        }
         if self.creation.is_some() {
             return self.creation_snapshot(state);
         }
@@ -154,6 +166,9 @@ impl NativeParticipant {
         text: &str,
         state: &AppState,
     ) -> Option<Action> {
+        if self.invitation.is_some() {
+            return self.invitation_command(code, text, state);
+        }
         if self.creation.is_some() {
             return self.creation_command(code, text, state);
         }
@@ -226,9 +241,35 @@ impl Root {
             || self.phase != Seen::Open
             || self.flow.shows()
         {
+            if let Some(shell) = &self.chats {
+                let form = shell.read(cx).new_chat.clone();
+                form.update(cx, |f, _| {
+                    if f.native_invitation == Some(source) {
+                        f.native_invitation = None;
+                    }
+                });
+            }
             return 0;
         }
         let Some(shell) = self.chats.clone() else { return 0 };
+        let form = shell.read(cx).new_chat.clone();
+        if form.read(cx).native_invitation == Some(source) {
+            let view = shell.read(cx).view;
+            let access = form.read(cx).native_invitation_access;
+            form.update(cx, |f, _| f.native_invitation = None);
+            let mut target = NativeParticipant::new_invitation(view);
+            target.invitation = Some(access);
+            let token = target.token;
+            self.participant = Some(target);
+            shell.update(cx, |shell, cx| {
+                shell.feed.update(cx, |feed, cx| {
+                    feed.cover_native(true, cx);
+                });
+                shell.dismiss_keyboard(window, cx);
+            });
+            cx.notify();
+            return token;
+        }
         let creation = shell.read(cx).new_chat.read(cx).native_creation
             == Some(source);
         if creation {

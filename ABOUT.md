@@ -97,6 +97,11 @@ connection again; the last online state is not a new confirmation. an onion
 connection also shows progress while Tor starts. when connected, the online
 mark stays beside Chats.
 
+on iOS, Invite someone opens a full-screen page like chat Info. it shows
+which server you chose and whether the invitation gives a private chat or
+also server access. a failed attempt keeps your fields so you can retry.
+copy, share, or scan the ready code.
+
 on every client, connection state and the move of older messages are shown
 separately. you can see which servers work, which are unavailable, and
 whether history is waiting or arriving. open Status for each server and

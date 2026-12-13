@@ -36,24 +36,6 @@ password or biometric authorization step from the ready-to-scan result.
 show pending, cancelled, and failed authorization states explicitly. this
 report records the defect; implementation is not requested yet.
 
-## Invite someone on iOS does not match native chat Info
-
-what a person sees: the owner reports on 2026-12-13 that Invite someone
-opens as an overlay rather than a full-screen swipe transition. the server
-choice is not clear, and the page does not match chat Info.
-
-cause: the [invitation form](crates/im-gui/src/views/new_chat.rs) still
-uses `phone_input_layer` and the inline shared server picker. native chat
-Info and group creation use the UIKit navigation stack and inset grouped
-sections.
-
-proposed fix: use the same native full-screen navigation and section style
-as chat Info. give Server a clear selectable row with the selected name and
-address, and a separate server-choice page. keep field values when
-returning from a child page and show errors and request progress on the
-invitation page. preserve the existing invitation kinds and server
-eligibility rules.
-
 ## rejoining a group with a fresh one-time code can silently fail on iOS
 
 owner report on 2026-12-12, during the macOS and iOS group check: a person

@@ -193,6 +193,13 @@ results adopt successful state without auto-selecting a chat, but only the
 matching visible form can show the code or safe error. lock drops the form
 and its output. this path leaves legacy desktop commands intact.
 
+iOS personal invitations reuse the native participant ABI and navigation
+coordinator. the form can open with no active chat; native fields stay on
+the page while worker snapshots change. a consumed source token opens one
+view-bound session. a failed handoff clears only that source. all creation
+work stays on the worker; native views only submit values and show scoped
+results. no timer or stored state is added by the new page.
+
 `im-app` (`crates/im-app/src/worker.rs`) runs the core on one worker thread
 for each open profile:
 

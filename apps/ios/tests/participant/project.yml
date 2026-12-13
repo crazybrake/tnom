@@ -17,6 +17,7 @@ targets:
       - ../../native/Participant.m
       - ../../native/GroupInfo.m
       - ../../native/GroupCreation.m
+      - ../../native/InviteSomeone.m
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.im.participant-tests

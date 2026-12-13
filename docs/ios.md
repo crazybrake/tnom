@@ -386,9 +386,27 @@ text. copy/share/QR retain the full code. leaving a pending creation page
 cancels automatic chat opening; the eventual group remains in the list.
 native pages close when the profile locks.
 
-**Invite someone** retains its centered form and operation-local server
-selector. the invitation label is shortened there too. the selected chat
-stays open if the person navigates while creation is pending. the list
+**Invite someone** opens a native full-screen inset-grouped page, with the
+same push/pop and swipe-back navigation as chat Info. Server comes first
+and opens a dedicated list with a checkmark. the selected name and full
+address remain above the keyboard, in portrait and landscape. a sole
+eligible server is selected visibly; several need an explicit choice. no
+eligible server leaves Create disabled with a reason.
+
+Private chat is the default kind. Server access also gives server access
+and uses one invitation; its eligibility reason is shown when blocked. the
+name is for the own chat list (up to 64 UTF-8 bytes); the optional
+recipient note is at most 32 UTF-8 bytes. field validation and the selected
+server control the same Create action for tap and Return. Tab and Shift-Tab
+move between the fields; Escape has native commands, with physical-keyboard
+acceptance still pending because of the simulator injection limitation.
+
+creation shows progress and blocks duplicate submission. an inline error
+keeps name, note, kind, and server for retry. the ready code opens the
+native QR/Copy/Share page; text is compact while each operation uses the
+full payload. Back or lock discards presentation of late results, and a
+successful job can update the chat list without opening a chat. desktop and
+unsupported-native phone fallback paths keep the shared form. the list
 springs back at its scroll limits. the Chats plus button waits for the
 result before another action can open. after unlocking, iOS restores the
 last open chat or returns to the chat list if the list was open.

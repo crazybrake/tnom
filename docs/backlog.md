@@ -2150,11 +2150,11 @@ found on 2026-12-10 while testing the UIKit participant screen. XCTest
 the software-keyboard simulator session. temporary event tracing showed no
 `UIPress` or custom command eligibility callback in the field; the field
 retained keyboard focus. Return and touch/swipe navigation pass. the
-hardware-Escape UI test skips software-keyboard sessions and remains a live
-check with a physical keyboard. UIKit Escape commands retain native editing
-shortcuts; do not treat a simulated Escape as verified hardware input until
-the responder receives it. the cause of the injection failure is not
-established.
+hardware-Escape UI tests (participant and personal invitation) skip
+software-keyboard sessions and remain a live check with a physical
+keyboard. UIKit Escape commands retain native editing shortcuts; do not
+treat a simulated Escape as verified hardware input until the responder
+receives it. the cause of the injection failure is not established.
 
 ## faint input text outside an iOS form
 

@@ -8,13 +8,23 @@ static NSString *FixtureServerKey(unsigned char value) {
 
 static NSMutableDictionary *fixture;
 static BOOL valid;
+static uint64_t activeToken = 76;
 uint64_t im_ios_participant_open(uint64_t source) {
     valid = source == 42;
-    return valid ? 77 : 0;
+    if (!valid)
+        return 0;
+    ++activeToken;
+    if (fixture[@"personal_invitation"]) {
+        fixture[@"personal_invitation"][@"invitation"] = NSNull.null;
+        fixture[@"personal_invitation"][@"error"] = NSNull.null;
+        fixture[@"personal_invitation"][@"pending"] = @NO;
+    }
+    return activeToken;
 }
 size_t im_ios_participant_snapshot(uint64_t token, uint8_t *output,
                                   size_t capacity) {
-    if (!valid || token != 77) return 0;
+    if (!valid || token != activeToken)
+        return 0;
     NSData *data = [NSJSONSerialization dataWithJSONObject:fixture
         options:0 error:nil];
     if (output && capacity >= data.length) {
@@ -24,10 +34,48 @@ size_t im_ios_participant_snapshot(uint64_t token, uint8_t *output,
 }
 bool im_ios_participant_action(uint64_t token, uint32_t code,
                                const uint8_t *text, size_t length) {
-    if (!valid || token != 77) return false;
+    if (!valid || token != activeToken)
+        return false;
     NSMutableDictionary *group = fixture[@"group_info"];
     NSString *value = [[NSString alloc] initWithBytes:text
         length:length encoding:NSUTF8StringEncoding] ?: @"";
+    NSMutableDictionary *invitation = fixture[@"personal_invitation"];
+    if (invitation) {
+        if (code != 100)
+            return false;
+        NSDictionary *input = [NSJSONSerialization
+            JSONObjectWithData:[value
+                                   dataUsingEncoding:NSUTF8StringEncoding]
+                       options:0
+                         error:nil];
+        if (!input || [invitation[@"busy"] boolValue])
+            return false;
+        invitation[@"busy"] = @YES;
+        invitation[@"pending"] = @YES;
+        invitation[@"error"] = NSNull.null;
+        BOOL fail = [NSProcessInfo.processInfo.arguments
+                        containsObject:@"--invite-fails"] &&
+                    ![fixture[@"invite_failed_once"] boolValue];
+        fixture[@"invite_failed_once"] = @YES;
+        BOOL slow = [NSProcessInfo.processInfo.arguments
+            containsObject:@"--invite-slow"];
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW,
+                          (int64_t)((slow ? 6 : .25) * NSEC_PER_SEC)),
+            dispatch_get_main_queue(), ^{
+              invitation[@"busy"] = @NO;
+              invitation[@"pending"] = @NO;
+              if (!valid || token != activeToken)
+                  return;
+              if (fail)
+                  invitation[@"error"] =
+                      @"Could not create invitation; try again.";
+              else
+                  invitation[@"invitation"] =
+                      @"tnom:abcdefghijkl0123456789mnopqrstuvwx";
+            });
+        return true;
+    }
     NSMutableDictionary *creation = fixture[@"creation"];
     if (creation) {
         NSDictionary *input = length ? [NSJSONSerialization JSONObjectWithData:[value dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : @{};
@@ -108,7 +156,10 @@ bool im_ios_participant_action(uint64_t token, uint32_t code,
     }
     return true;
 }
-void im_ios_participant_close(uint64_t token) { valid = NO; }
+void im_ios_participant_close(uint64_t token) {
+    if (token == activeToken)
+        valid = NO;
+}
 
 @interface ParticipantHost : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -230,6 +281,37 @@ void im_ios_participant_close(uint64_t token) { valid = NO; }
                 [@{@"id": FixtureServerKey(3), @"name": @"No access", @"alias": NSNull.null,
                     @"endpoint": @"third.example:443", @"available": @NO, @"reason": @"Ask a member for access"} mutableCopy]]} mutableCopy];
     }
+    if ([NSProcessInfo.processInfo.arguments
+            containsObject:@"--invitation"]) {
+        NSMutableArray *servers = [NSMutableArray new];
+        for (int n = 1; n <= 2; ++n)
+            [servers addObject:@{
+                @"id" : FixtureServerKey(n),
+                @"name" : n == 1 ? @"First server" : @"Second server",
+                @"endpoint" : n == 1
+                    ? @"first.example:443"
+                    : @"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx"
+                      @"yzabcd.onion:443",
+                @"available" : @YES,
+                @"reason" : NSNull.null,
+                @"access_reason" : n == 1 ? NSNull.null
+                                          : @"No invitations left"
+            }];
+        if ([NSProcessInfo.processInfo.arguments
+                containsObject:@"--invite-one"])
+            [servers removeLastObject];
+        if ([NSProcessInfo.processInfo.arguments
+                containsObject:@"--invite-zero"])
+            [servers removeAllObjects];
+        fixture[@"personal_invitation"] = [@{
+            @"servers" : servers,
+            @"with_access" : @NO,
+            @"busy" : @NO,
+            @"pending" : @NO,
+            @"error" : NSNull.null,
+            @"invitation" : NSNull.null
+        } mutableCopy];
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--unavailable-last"]) fixture[@"creation"][@"last_server"] = FixtureServerKey(3);
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--offline"]) {
         NSMutableDictionary *server = fixture[@"creation"][@"servers"][0];
@@ -250,7 +332,10 @@ void im_ios_participant_close(uint64_t token) { valid = NO; }
         forControlEvents:UIControlEventTouchUpInside];
     open.frame = CGRectMake(40, 160, 200, 60);
     [chat.view addSubview:open];
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--creation"]) {
+    if ([NSProcessInfo.processInfo.arguments
+            containsObject:@"--creation"] ||
+        [NSProcessInfo.processInfo.arguments
+            containsObject:@"--invitation"]) {
         UIButton *inspect = [UIButton buttonWithType:UIButtonTypeSystem];
         [inspect setTitle:@"Inspect clipboard" forState:UIControlStateNormal];
         [inspect addTarget:self action:@selector(inspectClipboard:) forControlEvents:UIControlEventTouchUpInside];

@@ -8,6 +8,7 @@ pub mod onboard;
 pub mod search;
 pub mod session;
 pub mod state;
+pub mod sync_status;
 pub mod text;
 pub mod time;
 mod tor;

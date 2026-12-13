@@ -1232,8 +1232,13 @@ mod tests {
             device("Phone", true, false),
         ];
         let mut failed = snapshot(devices.clone());
-        failed.history =
-            Some(HistoryView { from: "Laptop".into(), failed: true });
+        failed.history = Some(HistoryView {
+            from: "Laptop".into(),
+            failed: true,
+            gateway: 0,
+            waiting_chats: Vec::new(),
+            phase: im_core::client::HistoryPhase::Failed,
+        });
         let (_sheet, bridge, cx) = setup(cx, snapshot(devices));
         show(&bridge, cx);
         assert!(cx.debug_bounds("older-messages").is_none());

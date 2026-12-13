@@ -32,6 +32,14 @@ pause shows progress before the fresh server answer. onion connections show
 Tor bootstrap progress. an unavailable server does not mark chats on other
 working servers as offline. the normal online indicator stays beside Chats.
 
+all clients separate connection state from initial history transfer. the
+main screen shows how many servers are connected and whether older messages
+are waiting or arriving. Status lists each server and known blocking chats.
+verified parts are counted without an estimated percentage; completion
+appears only after the final part is checked in this session. the terminal
+opens details with `/status` and retries failed history with `/history`;
+the GUI opens Status from the connection and history strip.
+
 each version of 0.1.x opens the data of each earlier 0.1.x version: the
 server database and the profiles have a schema version with steps, a newer
 one is refused unchanged, and `samples/` keeps data of each release that

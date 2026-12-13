@@ -10,7 +10,7 @@ use ratatui::{
     layout::{Constraint, Layout, Position, Rect},
     style::Modifier,
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
     Frame,
 };
 
@@ -327,10 +327,23 @@ pub(super) fn draw_main(
             None
         }
     });
+    let connection = im_app::sync_status::summary(state);
+    let mut sync = vec![format!("{connection} · /status")];
+    if let Some(history) = im_app::sync_status::history_line(state) {
+        sync.push(history);
+    }
+    let sync_height: usize = sync
+        .iter()
+        .map(|line| {
+            cell_width(line)
+                .max(1)
+                .div_ceil(usize::from(area.width).max(1))
+        })
+        .sum();
     let confirm = confirm_lines(state, area.width);
     let chunks = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(sync_height.min(4) as u16),
         Constraint::Length(u16::from(warning.is_some())),
         Constraint::Min(1),
         Constraint::Length(confirm.len() as u16),
@@ -344,7 +357,9 @@ pub(super) fn draw_main(
         chunks[0],
     );
     frame.render_widget(
-        Paragraph::new("─".repeat(area.width as usize)).style(style.dim()),
+        Paragraph::new(sync.join("\n"))
+            .wrap(Wrap { trim: false })
+            .style(style.dim()),
         chunks[1],
     );
     if let Some(text) = warning {

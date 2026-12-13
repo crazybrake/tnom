@@ -457,3 +457,86 @@ mod phone_connection_tests {
             .connecting());
     }
 }
+
+#[cfg(test)]
+mod sync_visibility_tests {
+    use crate::model::fixtures::{gateway, state};
+    use im_app::sync_status::{history_line, server_lines, summary};
+    use im_core::client::{HistoryPhase, HistoryView, Problem};
+
+    #[test]
+    fn partial_availability_does_not_hide_history_waiting() {
+        let mut state = state(Vec::new());
+        state.online = Some(true);
+        let mut down = gateway(2, "Second");
+        down.endpoint = "second.test:443".into();
+        down.problem = Some(Problem::Unavailable);
+        state.snapshot.gateways = vec![gateway(1, "First"), down];
+        state.snapshot.history = Some(HistoryView {
+            from: "Laptop".into(),
+            failed: false,
+            gateway: 2,
+            waiting_chats: Vec::new(),
+            phase: HistoryPhase::Receiving { parts: 3 },
+        });
+        assert_eq!(summary(&state), "1 of 2 servers connected");
+        let lines = server_lines(&state);
+        assert!(lines[0].1.contains("Connected"));
+        assert!(lines[1].1.contains("Retrying automatically"));
+        let history = history_line(&state).unwrap();
+        assert!(history.contains("Second"));
+        assert!(history.contains("3 parts received"));
+        state.snapshot.history.as_mut().unwrap().phase =
+            HistoryPhase::Complete;
+        assert_eq!(history_line(&state).unwrap(), "History received");
+    }
+
+    #[test]
+    fn foreground_refresh_never_claims_server_confirmation() {
+        let mut state = state(Vec::new());
+        state.online = Some(true);
+        state.snapshot.gateways = vec![gateway(1, "First")];
+        state.connection_pending = true;
+        assert!(summary(&state).contains("Checking"));
+        assert!(!server_lines(&state)[0].1.contains("Connected"));
+    }
+    #[test]
+    fn known_history_blockers_name_the_chat_and_peer() {
+        use crate::model::fixtures::chat;
+        use im_core::client::{TransferState, TransferView};
+        let mut room = chat("room", "Research");
+        room.gateway = "First".into();
+        let mut state = state(vec![room]);
+        state.online = Some(true);
+        state.snapshot.gateways = vec![gateway(1, "First")];
+        state.snapshot.transfers = vec![TransferView {
+            chat: "room".into(),
+            state: TransferState::OldPeer("Ann".into()),
+        }];
+        state.snapshot.history = Some(HistoryView {
+            from: "Laptop".into(),
+            failed: false,
+            gateway: 1,
+            phase: HistoryPhase::WaitingChats(1),
+            waiting_chats: vec!["room".into()],
+        });
+        let details = im_app::sync_status::history_details(&state);
+        assert_eq!(details.len(), 1);
+        assert!(details[0].contains("Research on First"));
+        assert!(details[0].contains("Ann"));
+        state.snapshot.history.as_mut().unwrap().waiting_chats.clear();
+        assert!(im_app::sync_status::history_details(&state).is_empty());
+    }
+
+    #[test]
+    fn an_uncontacted_server_is_not_reported_as_connected() {
+        let mut state = state(Vec::new());
+        state.online = Some(true);
+        let good = gateway(1, "First");
+        let mut unknown = gateway(2, "New server");
+        unknown.confirmed = false;
+        state.snapshot.gateways = vec![good, unknown];
+        assert_eq!(summary(&state), "1 of 2 servers connected");
+        assert!(server_lines(&state)[1].1.contains("No connection"));
+    }
+}

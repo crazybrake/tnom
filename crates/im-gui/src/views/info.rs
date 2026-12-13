@@ -702,18 +702,20 @@ impl Render for InfoPanel {
 
 /// The lines of the Status sheet, as the terminal client shows them.
 pub fn status_lines(state: &AppState) -> Vec<(String, String)> {
-    let online = match state.online {
-        Some(true) => "online",
-        Some(false) => "offline",
-        None => "connecting",
-    };
     let mut lines = vec![
         ("Profile".to_owned(), state.path.display().to_string()),
         ("Identity".to_owned(), clean_text(&state.snapshot.own_label)),
         ("Servers".to_owned(), state.snapshot.gateways.len().to_string()),
-        ("State".to_owned(), online.to_owned()),
+        ("State".to_owned(), im_app::sync_status::summary(state)),
         ("Version".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
     ];
+    lines.extend(im_app::sync_status::server_lines(state));
+    if let Some(history) = im_app::sync_status::history_line(state) {
+        lines.push(("History".into(), history));
+    }
+    for detail in im_app::sync_status::history_details(state) {
+        lines.push(("Waiting".into(), detail));
+    }
     lines.extend(gateway_lines(&state.snapshot));
     lines
 }
@@ -765,12 +767,11 @@ pub fn delete_here_sheet(
 pub fn status_sheet(
     bridge: &Entity<Bridge>,
     view: ViewId,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let state = &bridge.read(cx).session.state;
-    if crate::mobile::is_phone(cx)
-        || !matches!(state.view_in(view).panel, Panel::Status)
-    {
+    if !matches!(state.view_in(view).panel, Panel::Status) {
         return None;
     }
     let muted = cx.theme().muted_foreground;
@@ -781,19 +782,48 @@ pub fn status_sheet(
         },
     );
     let (mut card, close) = super::sheet_with_close("Status", close, cx);
+    card = card.debug_selector(|| "sync-status-sheet".into());
     for (name, value) in status_lines(state) {
+        if crate::mobile::is_phone(cx)
+            && matches!(name.as_str(), "Profile" | "Identity" | "Version")
+        {
+            continue;
+        }
         card = card.child(
             div()
                 .flex()
-                .gap_3()
-                .child(div().w(px(72.)).text_color(muted).child(name))
-                .child(div().flex_1().min_w_0().truncate().child(value)),
+                .flex_col()
+                .min_w_0()
+                .gap_1()
+                .child(div().text_color(muted).child(name))
+                .child(div().min_w_0().whitespace_normal().child(value)),
+        );
+    }
+    if state.snapshot.history.as_ref().is_some_and(|h| h.failed) {
+        let retry = bridge.clone();
+        card = card.child(
+            form_button("retry-history", cx)
+                .label("Get older messages")
+                .on_click(move |_, _, cx| {
+                    perform_in(&retry, view, Action::AskHistory, cx)
+                }),
         );
     }
     if let Some(close) = close {
         card = card.child(buttons(cx).child(close.primary()));
     }
-    Some(layer(card, cx).into_any_element())
+    let height = (window.viewport_size().height - px(48.)).max(px(40.));
+    let scroll = div()
+        .id("sync-status-scroll")
+        .debug_selector(|| "sync-status-scroll".into())
+        .max_h(height)
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(card);
+    Some(
+        layer(div().w_full().max_w(px(440.)).min_w_0().child(scroll), cx)
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]
@@ -813,7 +843,7 @@ mod tests {
             ["Profile", "Identity", "Servers", "State", "Version"]
         );
         assert_eq!(lines[0].1, "/p");
-        assert_eq!(lines[3].1, "online");
+        assert_eq!(lines[3].1, "No servers");
         assert_eq!(lines[4].1, env!("CARGO_PKG_VERSION"));
     }
 

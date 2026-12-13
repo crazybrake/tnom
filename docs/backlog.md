@@ -1138,15 +1138,26 @@ part 3 follow-up about a chat in `Waiting(OldPeer)` holding back all
 history.
 
 check whether saved notes can arrive independently of unfinished ordinary
-chat transfers, and show why a transfer waits. this needs a transfer
-design; no change is approved here. investigate the
-[reported lack of history progress](../BUGS.md#linked-history-arrives-without-a-clear-progress-indication)
-separately: saved-first order alone does not prove a transfer starts or
-finishes on live devices. the owner later confirmed that history arrived,
-but its progress was not clear. include a mixed-server scenario: one server
-is reachable and another is not. keep connection state per server separate
-from history completion, and do not mark a whole profile ready merely
-because one server is connected.
+chat transfers. this needs a transfer design; no scheduling change is
+approved here. saved-first order alone does not prove a transfer starts or
+finishes on live devices.
+
+connection/history visibility is implemented in the
+[all-client visibility stage](superpowers/plans/2026-12-13-sync-visibility.md).
+the owner confirmed that history eventually arrived; the earlier delay was
+not diagnosed. automated checks cover per-server state and history waiting.
+a live mixed-server check is still needed: one server reachable and another
+unavailable. keep completed work while retrying unavailable work, and do
+not mark a whole profile ready because one server connected.
+
+## acknowledge a history request when no entries can move
+
+code inspection during visibility work, 2026-12-13: `upload_history` drops
+an ask when no chat has a movable entry, without notifying the receiver. an
+explicit request can therefore wait for a response that will not come. use
+a completion indication that does not spend a chat token merely to report
+an empty history. this needs a transfer design; the current visibility
+change adds no wire event or network operation.
 
 ## chat-list tabs or folders
 

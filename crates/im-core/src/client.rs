@@ -35,7 +35,7 @@ pub use gateway::{
 };
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
-pub use history_move::HistoryView;
+pub use history_move::{HistoryPhase, HistoryView};
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use tor::{
     bridges as vault_bridges, check_bridges,
@@ -482,6 +482,8 @@ pub struct ChatView {
 /// One server of the profile, as the screens show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GatewayView {
+    /// A reply was received in a completed sync in this open session.
+    pub confirmed: bool,
     pub key: ServerKey,
     /// Why local removal is blocked; None means it is currently unused.
     pub remove_problem: Option<&'static str>,
@@ -713,6 +715,10 @@ pub struct Client {
     mailboxes: Mailboxes,
     /// The problem of each gateway that was down in the last sync.
     status: BTreeMap<GatewayId, Problem>,
+    /// A verified final history part received during this open session.
+    history_received: bool,
+    /// An explicit history request in this session awaits its response.
+    history_request_pending: bool,
     /// The gateways that refused the smallest batch of tokens. They
     /// get no more `Issue` in this process.
     dry: BTreeSet<GatewayId>,
@@ -860,6 +866,8 @@ impl Client {
             vault,
             mailboxes,
             status: BTreeMap::new(),
+            history_received: false,
+            history_request_pending: false,
             dry: BTreeSet::new(),
             keyed: BTreeSet::new(),
             balances: BTreeMap::new(),
@@ -2209,6 +2217,9 @@ impl Client {
             .gateways
             .iter()
             .map(|gateway| GatewayView {
+                confirmed: self
+                    .mailboxes
+                    .confirmed(gateway.id, &gateway.connection),
                 key: ServerKey(gateway.connection.pin.0),
                 remove_problem: state.gateway_remove_problem(gateway.id),
                 alias: aliases
@@ -2250,7 +2261,7 @@ impl Client {
     pub fn snapshot(&self) -> Result<Snapshot> {
         let state = self.state()?;
         // While the older messages come, the moved line names the device.
-        let coming = history_move::view(&state)
+        let coming = history_move::view(&state, false, false)
             .filter(|history| !history.failed)
             .map(|history| history.from);
         let mut chats = Vec::new();
@@ -2470,7 +2481,11 @@ impl Client {
             removal_lost: devices::removal_lost(&state),
             returns: transfer::return_views(&state),
             transfers: transfer::views(&state),
-            history: history_move::view(&state),
+            history: history_move::view(
+                &state,
+                self.history_received,
+                self.history_request_pending,
+            ),
             own_label: "no name".to_owned(),
             server: state.first_gateway()?.connection.endpoint.clone(),
             gateways: self.gateway_views(&state)?,

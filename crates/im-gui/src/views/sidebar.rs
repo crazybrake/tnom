@@ -1045,6 +1045,7 @@ impl Render for Sidebar {
                 cx,
             ))
             .child(header)
+            .child(super::sync_status::strip(&self.bridge, self.view, cx))
             .when(!phone || self.search_open, |list| {
                 let row = div()
                     .debug_selector(|| "chat-list-search".into())

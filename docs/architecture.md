@@ -165,6 +165,26 @@ pass with per-server snapshot health. a normal sync of an online server
 does not show reconnection. the indication adds no network call, timer,
 thread, stored field, or retry schedule change.
 
+all clients use `im-app::sync_status` for per-server and history text.
+mailboxes keep an in-memory map of gateways that answered a finished pass.
+confirmation is bound to the endpoint and pinned key and is dropped on
+local removal, so a reused gateway slot cannot inherit it.
+`GatewayView::confirmed` distinguishes an unused gateway from a healthy
+one; another gateway answering is not confirmation for it. foreground
+refresh still takes precedence over this last confirmation. `HistoryView`
+exposes a computed phase, the self-group gateway, known blocked local
+chats, and authenticated part counts. pending chat arrivals or outgoing
+chat transfers can hold history back. the primary can name the blocked chat
+and an old peer or read-only reason from `TransferView`. connection failure
+is shown separately and does not erase verified work.
+`Client::history_received` is in memory only: a verified final part sets
+it, and an explicit history request clears it. the in-memory
+`history_request_pending` keeps an explicit request visible until its
+verified result. queued primary requests stay visible before log creation.
+reopening a profile cannot infer completion from an absent incoming
+transfer. no wire or stored field, network call, timer, or scheduling rule
+changes for this indication.
+
 `im-app` (`crates/im-app/src/worker.rs`) runs the core on one worker thread
 for each open profile:
 

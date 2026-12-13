@@ -1933,6 +1933,7 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             gateways: vec![GatewayView {
+                confirmed: true,
                 key: im_core::client::ServerKey([0; 32]),
                 alias: None,
                 remove_problem: None,

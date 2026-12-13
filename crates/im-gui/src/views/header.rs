@@ -233,7 +233,7 @@ impl Shell {
                     })),
             )
             .when(has_menu, |bar| bar.child(more));
-        match connection {
+        let bar = match connection {
             Some(line) => div()
                 .id("phone-service-header")
                 .debug_selector(|| "chat-header".into())
@@ -245,6 +245,21 @@ impl Shell {
                 .child(bar)
                 .child(line),
             None => bar,
+        };
+        if crate::mobile::is_phone(cx) {
+            div()
+                .id("chat-sync-header")
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(bar)
+                .child(super::sync_status::strip(
+                    self.bridge(),
+                    self.view,
+                    cx,
+                ))
+        } else {
+            bar
         }
     }
 }

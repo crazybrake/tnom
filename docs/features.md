@@ -608,6 +608,22 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- connection and history visibility on all clients:
+  `im-core/src/client/history_move.rs` exposes `HistoryPhase`, its gateway,
+  known blocking chats, and verified part counts;
+  `im-app/src/sync_status.rs` supplies common text. GUI
+  `views/sync_status.rs` shows the summary and opens Status; terminal
+  `view/frame.rs` keeps history visible and `view/panels.rs` lists each
+  server. confirmed completion is session-local. tests:
+  `history_progress_distinguishes_waiting_and_completion` and the
+  history-move evidence suite,
+  `queued_history_stays_visible_when_log_creation_is_unavailable`,
+  `one_gateway_down_leaves_the_others_working`,
+  `a_peer_with_an_old_client_keeps_the_chat_waiting`, GUI
+  `sync_visibility_tests`, `phone_sync_details_open_and_escape_closes`,
+  `desktop_sync_details_scroll_inside_a_short_window`, and terminal
+  `history_progress_is_visible_without_opening_settings`.
+
 - the shared
   [first-start and password screens](../crates/im-gui/src/views/onboarding.rs)
   embed the existing app icon instead of a separate text mark.

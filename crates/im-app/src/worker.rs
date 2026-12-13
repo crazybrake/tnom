@@ -3162,6 +3162,7 @@ mod tests {
     fn a_dropped_balance_is_read_again() {
         use im_core::client::GatewayView;
         let gateway = |registered, balance| GatewayView {
+            confirmed: true,
             key: im_core::client::ServerKey([0; 32]),
             alias: None,
             remove_problem: None,

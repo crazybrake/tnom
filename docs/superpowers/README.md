@@ -46,6 +46,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| Connection and history visibility, all clients | owner approval, 2026-12-13 | [plan](plans/2026-12-13-sync-visibility.md) | implemented 2026-12-13; workspace 2304 passed/16 ignored before review fixes; history 22 passed and GUI 519 passed/1 ignored after fixes; iOS build checked; live mixed-server check pending |
 | Native Invite someone and saved-chat actions | [approved design](specs/2026-12-13-ios-invite-someone-design.md) | [plan](plans/2026-12-13-ios-invite-someone.md) | implementation in progress on 2026-12-13; saved-chat policy fixed, GUI 511 passed/1 ignored and Clippy clean; native invitation work next; inline execution in the same worktree |
 | iOS connection status | [approved design](specs/2026-12-13-ios-connection-status-design.md) | [plan](plans/2026-12-13-ios-connection-status.md) | implemented on `feat/ios-connection-status`; workspace 2285 passed/16 ignored before review; late-health review fix passed 426 scoped checks; Clippy clean; online placement restored after owner feedback, GUI 507 passed/1 ignored; simulator build and login icon checked; owner phone check pending |
 | Publication preparation for 0.1 | owner-approved sanitized full history and MIT | [plan](plans/2026-12-12-publication-prep.md) | source cleanup reviewed on `chore/release-0.1-prep`; master-only full-history sanitization and owner GPG signing in progress; original history retained; binary notices and acceptance open; no publication |

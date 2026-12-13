@@ -302,6 +302,10 @@ fn an_expired_transfer_shows_the_failed_line() -> Result<()> {
     phone.sync()?;
     let _ = phone.sync();
     assert_eq!(first_line(&phone, &p_chat)?.as_deref(), Some(FAILED));
+    assert_eq!(
+        phone.snapshot()?.history.unwrap().phase,
+        im_core::client::HistoryPhase::Failed
+    );
     Ok(())
 }
 
@@ -417,5 +421,64 @@ fn a_moving_history_keeps_both_devices_polled() -> Result<()> {
     Client::set_parts_per_pass(32);
     assert!(waiting);
     assert!(phone.watch_plan()?.polled, "the download waits");
+    Ok(())
+}
+
+#[test]
+fn history_progress_distinguishes_waiting_and_completion() -> Result<()> {
+    use im_core::client::HistoryPhase;
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            Client::set_parts_per_pass(32);
+        }
+    }
+    let _reset = Reset;
+    Client::set_parts_per_pass(0);
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, p_chat) = moved(&fixture, 30)?;
+    let pending = phone.snapshot()?.history.expect("pending history");
+    assert_eq!(pending.phase, HistoryPhase::Receiving { parts: 0 });
+    phone.forget_history_in()?;
+    assert_eq!(
+        phone.snapshot()?.history.unwrap().phase,
+        HistoryPhase::WaitingSource
+    );
+    assert_eq!(pending.gateway, phone.snapshot()?.gateways[0].id);
+    Client::set_parts_per_pass(1000);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(chat_texts(&phone, &p_chat)?, numbered(30));
+    let done = phone.snapshot()?.history.expect("confirmed completion");
+    assert_eq!(done.phase, HistoryPhase::Complete);
+    assert!(!done.failed);
+    drop(phone);
+    assert!(fixture.reopen("a2")?.snapshot()?.history.is_none());
+    Ok(())
+}
+
+#[test]
+fn queued_history_stays_visible_when_log_creation_is_unavailable(
+) -> Result<()> {
+    use im_core::client::HistoryPhase;
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob, _, _) = moved(&fixture, 30)?;
+    phone.ask_history()?;
+    assert_eq!(
+        phone.snapshot()?.history.unwrap().phase,
+        HistoryPhase::WaitingSource
+    );
+    fixture.shared.fault(common::Fault::CreateLogUnavailable);
+    let _ = alice.sync();
+    assert_eq!(alice.history_outs()?, 0);
+    assert_eq!(
+        alice.snapshot()?.history.unwrap().phase,
+        HistoryPhase::Queued
+    );
+    fixture.shared.fault(common::Fault::None);
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(
+        phone.snapshot()?.history.unwrap().phase,
+        HistoryPhase::Complete
+    );
     Ok(())
 }

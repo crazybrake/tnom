@@ -53,6 +53,7 @@ mod tests {
     use super::*;
     fn server(id: GatewayId) -> GatewayView {
         GatewayView {
+            confirmed: true,
             key: im_core::client::ServerKey([id as u8; 32]),
             alias: None,
             remove_problem: None,

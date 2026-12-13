@@ -20,7 +20,10 @@ runs only while the worker attempts a sync; reduced motion keeps the text
 without animation. onion attempts show `Connecting to Tor… N%` during
 bootstrap. the normal online indicator stays in its original position
 beside Chats and before the new-chat button. only connection progress uses
-the extra line.
+the extra connection line. a separate shared status strip shows the
+connected-server count and initial history state. tap it for each server,
+known blocked chats, and a failed-history retry. this same information is
+available in the macOS and terminal clients.
 
 a failed attempt shows `Server unavailable` with `Retrying automatically`
 on a second line until the next attempt. the list says

@@ -73,6 +73,7 @@ impl Root {
         ]
         .into_iter()
         .map(|(id, name, can_create)| im_core::client::GatewayView {
+            confirmed: true,
             key: im_core::client::ServerKey([id as u8; 32]),
             alias: None,
             remove_problem: None,

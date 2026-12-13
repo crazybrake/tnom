@@ -96,6 +96,12 @@ connection again; the last online state is not a new confirmation. an onion
 connection also shows progress while Tor starts. when connected, the online
 mark stays beside Chats.
 
+on every client, connection state and the move of older messages are shown
+separately. you can see which servers work, which are unavailable, and
+whether history is waiting or arriving. open Status for each server and
+known chat delays. the app shows completion only after it checks the final
+part during the current open session. there is no estimated percentage.
+
 the Mac app has a chat list, a message view, search, and controls for
 invitations and groups. you can open a chat in its own window and use the
 app with the keyboard. the terminal app offers the same core chat features

@@ -235,6 +235,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   chat, in memory only.
 - [`search.rs`](../crates/im-app/src/search.rs): case-insensitive search
   hits.
+- [`sync_status.rs`](../crates/im-app/src/sync_status.rs): shared
+  per-server connection and initial-history status text for all clients.
 - [`text.rs`](../crates/im-app/src/text.rs): safe terminal text and the
   shared lines of the screens.
 - [`time.rs`](../crates/im-app/src/time.rs): local date and time of a
@@ -289,6 +291,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   in-memory baselines and generic alert decisions for unread incoming IDs.
 - [`platform/`](../crates/im-gui/src/platform/): the Keychain with Touch ID
   (`macos.rs`, `fake.rs`).
+- [`views/sync_status.rs`](../crates/im-gui/src/views/sync_status.rs): the
+  connection/history strip and the button that opens Status.
 - [phone theme](../crates/im-gui/src/views/phone_theme.rs): applies the
   coordinated phone palettes and saves System, Light, or Dark choices.
 - [`model/unlock.rs`](../crates/im-gui/src/model/unlock.rs): the first

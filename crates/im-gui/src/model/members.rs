@@ -803,6 +803,7 @@ mod tests {
         balance: Option<(u32, u64)>,
     ) -> im_core::client::GatewayView {
         im_core::client::GatewayView {
+            confirmed: true,
             key: im_core::client::ServerKey([0; 32]),
             alias: None,
             remove_problem: None,

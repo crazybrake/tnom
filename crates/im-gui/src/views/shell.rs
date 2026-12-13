@@ -1360,7 +1360,9 @@ impl Render for Shell {
         }
         screen =
             screen.child(self.toast.clone()).child(self.verify.clone());
-        if let Some(status) = status_sheet(&self.bridge, self.view, cx) {
+        if let Some(status) =
+            status_sheet(&self.bridge, self.view, window, cx)
+        {
             screen = screen.child(status);
         }
         if let Some(ask) = delete_here_sheet(&self.bridge, self.view, cx) {
@@ -4927,5 +4929,50 @@ mod tests {
             list.search.read(cx).focus_handle(cx).is_focused(window)
         });
         assert!(!field_focused, "the focus leaves the field");
+    }
+    #[gpui::test]
+    fn phone_sync_details_open_and_escape_closes(cx: &mut TestAppContext) {
+        use im_app::state::Panel;
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        let details = cx.debug_bounds("sync-status-details").unwrap();
+        cx.simulate_click(details.center(), Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| {
+            matches!(b.session.state.view().panel, Panel::Status)
+        }));
+        let scroll = cx.debug_bounds("sync-status-scroll").unwrap();
+        assert!(scroll.size.width > px(200.), "{scroll:?}");
+        assert!(scroll.bottom() <= px(700.), "{scroll:?}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| {
+            matches!(b.session.state.view().panel, Panel::None)
+        }));
+    }
+    #[gpui::test]
+    fn desktop_sync_details_scroll_inside_a_short_window(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.gateways = (1..=10)
+                .map(|id| crate::model::fixtures::gateway(id, "Server"))
+                .collect();
+            b.session.perform(Action::Status);
+        });
+        let (_screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(700.), px(350.)));
+        cx.run_until_parked();
+        let scroll = cx.debug_bounds("sync-status-scroll").unwrap();
+        assert!(scroll.top() >= px(0.), "{scroll:?}");
+        assert!(scroll.bottom() <= px(350.), "{scroll:?}");
     }
 }

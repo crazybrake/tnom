@@ -18,6 +18,7 @@ mod search;
 mod shell;
 mod shell_keys;
 mod sidebar;
+mod sync_status;
 mod theme;
 mod toast;
 mod tor;

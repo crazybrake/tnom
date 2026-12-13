@@ -11,11 +11,16 @@ report followed a question about Saved messages synchronization; whether
 ordinary history and saved notes fail in the same way is not confirmed.
 source and destination devices and the transfer status still need checking.
 
-cause: not investigated. initial history should transfer automatically
-after chat transfer. check whether the primary starts uploading, whether
-its server supports transfer logs, and whether the new device waits, fails,
-or fails to display progress. do not infer successful history transfer
-merely from the presence of chats.
+cause: not confirmed on the affected devices. initial history should
+transfer automatically after chat transfer. check whether the primary
+starts uploading, whether its server supports transfer logs, and whether
+the new device waits, fails, or fails to display progress. do not infer
+successful history transfer merely from the presence of chats.
+
+code check: saved notes already come first in the history upload list.
+automatic history upload waits for all chat transfers to finish; a chat in
+`Waiting(OldPeer)` can hold it back (an existing backlog finding). check
+this gate on the affected devices before changing transfer order.
 
 focused synthetic checks on 2026-12-13 passed:
 `a_new_device_gets_the_saved_messages` and

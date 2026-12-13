@@ -1126,16 +1126,23 @@ about the screen that makes a contact code or an invitation with access:
 
 ## prioritize saved notes during initial history transfer
 
-owner question, 2026-12-13: consider transferring old Saved messages before
-the bulk history of ordinary chats when linking a new device. a person
-expects access to personal notes soon after linking.
+owner request, 2026-12-13: personal notes should arrive before the bulk
+history of ordinary chats when linking a new device. keep live message
+delivery responsive while history moves.
 
-keep live message delivery responsive while history moves. this is a
-priority proposal, not an approved transfer design. first distinguish it
-from the
-[reported failure of initial history](../BUGS.md#a-linked-device-receives-chats-but-not-older-messages);
-changing transfer order alone does not explain a transfer that never
-starts. decide scheduling and progress presentation before implementation.
+code check: `history_move::chat_list` already places saved notes first, and
+`next_part` follows that order. however, `due_devices` waits for all chat
+transfers to finish before starting automatic history upload. the receiver
+also waits for offered chats before downloading history. see the stage 3c
+part 3 follow-up about a chat in `Waiting(OldPeer)` holding back all
+history.
+
+check whether saved notes can arrive independently of unfinished ordinary
+chat transfers, and show why a transfer waits. this needs a transfer
+design; no change is approved here. investigate the
+[reported failure of initial history](../BUGS.md#a-linked-device-receives-chats-but-not-older-messages)
+separately: saved-first order alone does not prove a transfer starts or
+finishes on live devices.
 
 ## chat-list tabs or folders
 

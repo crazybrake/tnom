@@ -3,6 +3,24 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## same-name devices cannot be distinguished on iOS
+
+owner report on 2026-12-13: several linked devices can have the same name.
+the iOS device list does not give enough information to distinguish them,
+so a person can choose the wrong device for removal.
+
+cause: not investigated. check the displayed metadata and the available
+registration data before choosing a storage change.
+
+proposed fix: show at least the device registration date in the list and in
+the removal confirmation. the displayed details must let the person
+distinguish devices even when names match. keep removal bound to the stable
+device identity. do not substitute a last-seen time or invent a
+registration date for older records with no known date.
+
+this report records the defect; no device-list or storage change is part of
+the current invitation task.
+
 ## iOS device linking hides the QR code after biometrics
 
 owner report on 2026-12-13: after the biometric authorization request in

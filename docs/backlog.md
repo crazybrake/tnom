@@ -1508,20 +1508,6 @@ not in them yet:
   merges through pull requests and make the jobs of `ci.yml` required; the
   rule of AGENTS.md that the owner merges and pushes changes with it.
 
-## a new client takes 2.3 s on Linux and 0.3 s on a Mac
-
-found on 2026-12-13 with the setup times of
-`stalled_fetch_probe_recovers_and_keeps_the_writes`
-([`shared_profile.rs`](../crates/im-evidence/tests/shared_profile.rs)),
-debug build of the tests: each `Client::initialize_with_voucher` (a new
-vault and a voucher redeemed at a local server) takes about 2.3 s on a
-Linux machine with 16 cores and about 0.3 s on an Apple silicon Mac; a
-`redeem` at a second server about 1.9 s against 0.1 s. Argon2 and SQLCipher
-are built with optimization in the tests on both systems. measure a release
-build on Linux: if the difference stays, a person on Linux waits seconds at
-each start and each redeem. find the slow step (Argon2, the key derivation
-of SQLCipher, the TLS handshake, or the server side).
-
 ## CPU and memory samples of the load tool on Linux
 
 found on 2026-12-12 by the first CI run on Linux: `read_pid` of

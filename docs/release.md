@@ -14,15 +14,17 @@ to them. it is not a second list of tasks.
 the iOS integration `72c2d10` was checked on 2026-12-11 with the full
 workspace: 2255 passed, 16 ignored. it changes shared server selection and
 Tor paths used by scenarios 3, 5, 11, and 15. iOS builds and native tests
-do not change the terminal or macOS live marks, or the release scope.
+do not change the terminal or macOS live marks. the iOS client is in the
+scope since 2026-12-13; the scenarios do not have iOS marks yet.
 
 ## scope
 
 the owner decided on 2026-11-21:
 
 - users: the owner and a few friends, on the server of the owner.
-- clients: the terminal client `tnom` and the macOS client `tnom-gui`. the
-  iOS client waits for a later release.
+- clients: the terminal client `tnom`, the macOS client `tnom-gui`, and the
+  iOS client (2026-12-13). the iOS client is not published in the App
+  Store.
 - stages: gateways E, devices 3b, devices 3c, async I/O part 1 (the server
   on tokio, `watch`), the residuals of device removal, and the load tests
   are in 0.1. the load tests of 0.1 are 100 real clients with crashes and
@@ -56,8 +58,8 @@ the owner decided on 2026-11-21:
   no second own device is a lost profile.
 
 out of 0.1: a backup of a profile, "remove this device and sign out"
-([backlog](backlog.md)), iOS, servers of other operators as a main path,
-public users.
+([backlog](backlog.md)), the iOS client in the App Store, servers of other
+operators as a main path, public users.
 
 ## how a scenario is ready
 

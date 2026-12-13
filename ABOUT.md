@@ -11,8 +11,9 @@ common account identifier to find you in another.
 
 tnom is still in development. its source code is public, but there is no
 release to install, and it is not ready for everyday use that you depend
-on. there is a Mac app and a terminal app for macOS and Linux. an iPhone
-app is in development; it is not part of the first release.
+on. there is a Mac app, a terminal app for macOS and Linux, and an iPhone
+app. the iPhone app is part of the first release, but it is not in the App
+Store.
 
 ## your conversations, on your terms
 
@@ -100,13 +101,13 @@ the new messages in them.
 
 ## reaching a server through Tor
 
-a server can have an onion address. the Mac app and the terminal app then
-reach it through Tor, which is built into tnom: the server does not see
-your network address, and your network provider does not see which server
-you use. if Tor is blocked where you are, choose a bridge (Snowflake,
-obfs4, or WebTunnel) in the Tor settings. the address decides the path: a
-server with an onion address is reached only through Tor, any other server
-only directly. one profile can use both kinds.
+a server can have an onion address. the Mac app, the terminal app, and the
+iPhone app then reach it through Tor, which is built into tnom: the server
+does not see your network address, and your network provider does not see
+which server you use. if Tor is blocked where you are, choose a bridge
+(Snowflake, obfs4, or WebTunnel) in the Tor settings. the address decides
+the path: a server with an onion address is reached only through Tor, any
+other server only directly. one profile can use both kinds.
 
 ## what to keep in mind
 
@@ -136,6 +137,7 @@ from someone who can; there is no release to install yet.
 ## links and references
 
 - [setup and usage](README.md#usage)
+- [each command and option](docs/usage.md)
 - [current development status](README.md#current-status)
 - [planned work and known limitations](docs/backlog.md)
 - [detailed security limits](docs/threat-model.md)

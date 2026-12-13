@@ -608,6 +608,14 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- view-bound personal invitation output: `im-app/src/action.rs`, `view.rs`,
+  `worker.rs`, and `state/personal_invitation.rs` bind requests and results
+  to a view, form token, and pinned server. app view tests
+  `personal_invitation_*`, `dismissed_personal_invitation_*`, and
+  `locking_discards_personal_invitation_output_and_ownership` check late
+  output and retry. worker tests `personal_invitation_*` check both kinds
+  on the chosen service and reject removed servers or missing budget.
+
 - message wrapping: shared GUI `views/feed.rs` wraps time/status metadata
   onto its own row when it would narrow the text. short messages keep the
   time inline, and incoming text stays aligned below the sender. tests:

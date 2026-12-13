@@ -185,6 +185,14 @@ reopening a profile cannot infer completion from an absent incoming
 transfer. no wire or stored field, network call, timer, or scheduling rule
 changes for this indication.
 
+personal invitation jobs carry a view ID, form token, and pinned server
+key. the worker resolves that key again before using the existing core
+operation. a private pending owner keeps a dismissed request busy until its
+own response arrives, without clearing another operation's busy flag. late
+results adopt successful state without auto-selecting a chat, but only the
+matching visible form can show the code or safe error. lock drops the form
+and its output. this path leaves legacy desktop commands intact.
+
 `im-app` (`crates/im-app/src/worker.rs`) runs the core on one worker thread
 for each open profile:
 

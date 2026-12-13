@@ -1,3 +1,5 @@
+mod personal_invitation;
+
 use crate::action::Action;
 use crate::commands::{self, help_lines, Parsed, Place, SecretKind};
 pub use crate::search::{find, Hit};
@@ -213,6 +215,7 @@ pub struct AppState {
     pub delete_here: Option<ChatId>,
     action_pending: bool,
     invitation_output: Option<InvitationOutput>,
+    personal_invitation_pending: Option<(ViewId, u64)>,
     /// The texts that wait for the worker to send them. Each shows at
     /// once at the end of its chat, also after a new snapshot, until its
     /// `Sent` or `SendFailed` comes.
@@ -306,6 +309,7 @@ impl AppState {
             delete_here: None,
             action_pending: false,
             invitation_output: None,
+            personal_invitation_pending: None,
             waiting_sends: Vec::new(),
             waiting_next: 0,
             send_previews: BTreeMap::new(),
@@ -1427,6 +1431,21 @@ impl AppState {
                     self.fail(notes.join(" "));
                 }
             }
+            Event::PersonalInvitationReady(
+                view,
+                request,
+                code,
+                snapshot,
+            ) => {
+                self.finish_personal_invitation(
+                    view,
+                    request,
+                    Ok((code, snapshot)),
+                );
+            }
+            Event::PersonalInvitationFailed(view, request, error) => {
+                self.finish_personal_invitation(view, request, Err(error));
+            }
             Event::Invitation(text, snapshot) => {
                 self.adopt(snapshot);
                 if let Some(mut output) = self.invitation_output.take() {
@@ -2091,6 +2110,22 @@ impl AppState {
                     self.select(id);
                 }
                 self.cur_mut().panel = Panel::None;
+            }
+            Action::CreatePersonalInvitation {
+                request,
+                server,
+                new,
+                with_access,
+            } => {
+                return self.create_personal_invitation(
+                    request,
+                    server,
+                    new,
+                    with_access,
+                )
+            }
+            Action::DismissPersonalInvitation(request) => {
+                self.dismiss_personal_invitation(request);
             }
             Action::ContactOn(id, new) => {
                 return self.create_direct_on(id, new, false);

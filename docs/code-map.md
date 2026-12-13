@@ -227,6 +227,8 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`watcher.rs`](../crates/im-app/src/watcher.rs): the watchers of a
   profile: a thread for each server with `watch-v1` that waits on `watch`
   and wakes the worker.
+- [`state/personal_invitation.rs`](../crates/im-app/src/state/personal_invitation.rs):
+  personal invitation request ownership, dismissal, and scoped output.
 - [`view.rs`](../crates/im-app/src/view.rs): the state of one window: open
   chat, search, panel.
 - [`onboard.rs`](../crates/im-app/src/onboard.rs): first start from a link

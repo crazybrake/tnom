@@ -17,6 +17,13 @@ pub enum Action {
     Unselect,
     /// A code for a new direct chat, with its name and note.
     Contact(NewDirect),
+    CreatePersonalInvitation {
+        request: u64,
+        server: im_core::client::ServerKey,
+        new: NewDirect,
+        with_access: bool,
+    },
+    DismissPersonalInvitation(u64),
     ContactOn(im_core::client::GatewayId, NewDirect),
     /// A contact code that also holds a right to register on the
     /// selected server (a personal invitation).

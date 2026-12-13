@@ -85,26 +85,26 @@ or `Event::PersonalInvitationFailed(ViewId, u64, &'static str)`. view-local
 and safe inline error. keep an in-flight operation tracked after dismissal
 until its response releases busy state.
 
-- [ ] add `personal_invitation_result_stays_with_its_view_and_token`,
+- [x] add `personal_invitation_result_stays_with_its_view_and_token`,
       `dismissed_personal_invitation_cannot_open_a_new_form`, and
       `personal_invitation_retry_preserves_request_ownership` in app
       view/state tests. assert only the matching visible result can show
       output and stale completion cannot release a different pending
       action.
-- [ ] add worker coverage
+- [x] add worker coverage
       `personal_invitation_uses_the_selected_pinned_server` and
       `personal_invitation_rechecks_removed_server_and_budget`. verify
       decoded code identity and the actual selected service path for both
       invitation kinds.
-- [ ] run new tests by name and observe their failures.
-- [ ] implement typed dispatch and result application. resolve a key to its
+- [x] run new tests by name and observe their failures.
+- [x] implement typed dispatch and result application. resolve a key to its
       current gateway on the exclusive worker before calling existing
       `create_contact_on` or `create_invitation_on`; return fixed error
       text on failure.
-- [ ] adopt completed snapshots even when presentation was dismissed,
+- [x] adopt completed snapshots even when presentation was dismissed,
       without selecting a chat or presenting stale output. clear retained
       output at dismissal/lock. keep desktop commands unchanged.
-- [ ] run the affected worker unit tests and app state/views/commands
+- [x] run the affected worker unit tests and app state/views/commands
       integration files. update architecture and feature map, then commit.
 
 ### Task 3: render native Invite someone and test the full flow

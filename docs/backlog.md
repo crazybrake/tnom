@@ -1124,6 +1124,15 @@ about the screen that makes a contact code or an invitation with access:
    that deletes what was made (a spent invitation cannot come back; say so
    before an invitation with access is made).
 
+## chat-list tabs or folders
+
+owner request, 2026-12-13: organize chats in the user interface with tabs
+or folders. provide views by server, by chat kind (groups and direct
+chats), a custom selection made by the user, and All for all chats.
+
+whether these are tabs, folders, or another presentation remains open. this
+is a backlog idea; no implementation is requested yet.
+
 ## the chat list in a narrow window
 
 wishes of the owner, 2026-11-19, for `tnom-gui`:

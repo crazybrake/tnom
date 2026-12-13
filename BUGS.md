@@ -3,6 +3,21 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS device linking hides the QR code after biometrics
+
+owner report on 2026-12-13: after the biometric authorization request in
+Link device, the app shows the same screen. the resulting QR code is below
+the visible area and requires scrolling. a person cannot tell that the step
+succeeded or where to continue.
+
+cause: not investigated.
+
+proposed fix: after successful authorization, make the next linking step
+and its QR code visible without requiring a scroll. clearly separate the
+password or biometric authorization step from the ready-to-scan result.
+show pending, cancelled, and failed authorization states explicitly. this
+report records the defect; implementation is not requested yet.
+
 ## Invite someone on iOS does not match native chat Info
 
 what a person sees: the owner reports on 2026-12-13 that Invite someone

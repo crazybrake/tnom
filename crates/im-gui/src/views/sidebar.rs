@@ -869,7 +869,7 @@ impl Render for Sidebar {
         let t = theme::text_tokens(cx);
         let state = &self.bridge.read(cx).session.state;
         let progress = phone
-            .then(|| crate::model::header::tor_connection(state, None))
+            .then(|| crate::model::header::phone_connection(state, None))
             .flatten();
         let (mut dot, online) = match state.online {
             Some(true) => (theme.success, "online"),
@@ -881,42 +881,61 @@ impl Render for Sidebar {
         };
         let busy = progress.as_ref().is_some_and(|hint| hint.connecting());
         if let Some(hint) = &progress {
-            dot = if hint.connecting() {
-                theme.warning
-            } else {
-                theme.danger
-            };
+            dot = if hint.warns() { theme.danger } else { theme.warning };
         }
         let indicator = div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_1()
-            .when(progress.is_some(), |el| {
-                el.debug_selector(|| "app-connection-progress".into())
-            })
             .when(busy && !cx.reduce_motion(), |el| {
                 el.child(
-                    gpui_component::spinner::Spinner::new()
-                        .with_size(gpui_component::Size::Small)
-                        .color(dot),
+                    div()
+                        .debug_selector(|| "app-connection-spinner".into())
+                        .child(
+                            gpui_component::spinner::Spinner::new()
+                                .with_size(gpui_component::Size::Small)
+                                .color(dot),
+                        ),
                 )
             })
             .when(!busy || cx.reduce_motion(), |el| {
                 el.child(div().size(px(8.)).rounded_full().bg(dot))
             })
             .child(
-                progress
-                    .as_ref()
-                    .map(|hint| hint.short_text())
-                    .unwrap_or(online),
+                div()
+                    .min_w_0()
+                    .when(!phone, |text| text.truncate())
+                    .child(
+                        progress
+                            .as_ref()
+                            .map(|hint| hint.short_text())
+                            .unwrap_or_else(|| online.into()),
+                    ),
+            );
+        let has_detail =
+            progress.as_ref().is_some_and(|hint| hint.detail().is_some());
+        let indicator = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(progress.is_some(), |el| {
+                el.debug_selector(|| "app-connection-progress".into())
+            })
+            .child(indicator)
+            .when_some(
+                progress.as_ref().and_then(|hint| hint.detail()),
+                |line, detail| line.child(div().child(detail)),
             );
         let status = div()
             .id("status")
             .flex()
             .items_center()
             .gap_1()
+            .min_w_0()
             .debug_selector(|| "connection-indicator".into())
             .text_size(t.text_small)
+            .when(phone, |status| status.line_height(t.text_small * 1.35))
             .text_color(theme::muted_text(cx))
             .child(indicator)
             .when(!phone, |status| {
@@ -924,28 +943,44 @@ impl Render for Sidebar {
                     |_, _, _, cx| cx.emit(HeaderPressed::Status),
                 ))
             });
+        let title = div()
+            .id("list-title")
+            .debug_selector(|| "chat-list-title".into())
+            .when(!phone, |title| title.flex_1())
+            .text_size(t.text_title)
+            .when(phone, |title| title.line_height(t.text_title * 1.35))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child("Chats")
+            .when(phone, |title| {
+                title.on_click(cx.listener(|this, _, _, cx| {
+                    this.reveal_search(cx);
+                }))
+            });
+        let heading = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .when(phone, |heading| heading.flex_col())
+            .when(!phone, |heading| heading.items_center().gap_1())
+            .child(title)
+            .child(status);
+        let height = if phone && has_detail {
+            t.header_height
+                .max((t.text_title + t.text_small * 2.) * 1.35 + px(8.))
+        } else {
+            t.header_height
+        };
         let header = div()
-            .h(t.header_height)
+            .debug_selector(|| "chat-list-header".into())
+            .min_h(height)
+            .when(!phone, |header| header.h(height))
+            .when(phone, |header| header.py(t.space[0]))
             .flex_none()
             .px(t.space[2])
             .flex()
             .items_center()
             .gap(t.space[1])
-            .child(
-                div()
-                    .id("list-title")
-                    .debug_selector(|| "chat-list-title".into())
-                    .flex_1()
-                    .text_size(t.text_title)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Chats")
-                    .when(crate::mobile::is_phone(cx), |title| {
-                        title.on_click(cx.listener(|this, _, _, cx| {
-                            this.reveal_search(cx);
-                        }))
-                    }),
-            )
-            .child(status)
+            .child(heading)
             .child(
                 div()
                     .relative()

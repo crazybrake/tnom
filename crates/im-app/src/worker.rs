@@ -139,7 +139,7 @@ impl Start {
 
 pub enum Command {
     /// Retain the vault, but pause network work outside iOS runtime.
-    NetworkActive(bool),
+    NetworkActive(bool, u64),
     Unlock {
         path: PathBuf,
         password: Zeroizing<String>,
@@ -226,6 +226,10 @@ pub enum Event {
     Appearance(Appearance),
     AppearanceSaved(Result<Appearance, &'static str>),
     Update(Snapshot, bool),
+    /// A sync attempt started or ended on the worker.
+    Connecting(bool),
+    /// The worker crossed the foreground generation boundary.
+    NetworkResumed(u64),
     Invitation(Zeroizing<String>, Snapshot),
     /// The code of a device link; it is also in the snapshot.
     LinkCode(crate::view::ViewId, Zeroizing<String>, Snapshot),
@@ -1038,7 +1042,7 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::Unlock { .. }
         | Command::Setup(_)
         | Command::Lock
-        | Command::NetworkActive(_) => {
+        | Command::NetworkActive(..) => {
             return Err(anyhow!("already open"));
         }
     };
@@ -1321,11 +1325,18 @@ fn run(
                     }
                 }
             }
-            Ok(Command::NetworkActive(active)) => {
+            Ok(Command::NetworkActive(active, generation)) => {
                 network_active = active;
                 if !active {
                     watchers.stop();
+                    let _ = events.send(Event::Connecting(false));
                 } else {
+                    if events
+                        .send(Event::NetworkResumed(generation))
+                        .is_err()
+                    {
+                        return;
+                    }
                     last_sync = Instant::now() - HEARTBEAT;
                     asked = true;
                 }
@@ -1494,7 +1505,13 @@ fn run(
             asked = false;
             if let Some(client) = client.as_mut() {
                 let started = Instant::now();
+                if events.send(Event::Connecting(true)).is_err() {
+                    return;
+                }
                 let result = client.sync();
+                if events.send(Event::Connecting(false)).is_err() {
+                    return;
+                }
                 if cancellation.is_cancelled() {
                     continue;
                 }
@@ -1970,7 +1987,7 @@ mod tests {
     fn lock_after_a_network_pause_restores_sync_on_password_unlock() {
         let served = Served::new();
         let (commands, events) = served.alice();
-        commands.send(Command::NetworkActive(false)).unwrap();
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
         commands.send(Command::Lock).unwrap();
         let limit = Duration::from_secs(4);
         while !matches!(events.recv_timeout(limit).unwrap(), Event::Locked)
@@ -2001,7 +2018,7 @@ mod tests {
     fn paused_worker_keeps_the_vault_and_fetches_after_resume() {
         let served = Served::new();
         let (commands, events) = served.alice();
-        commands.send(Command::NetworkActive(false)).unwrap();
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
         commands.send(Command::SetCodeWarning(false)).unwrap();
         let limit = Duration::from_secs(4);
         while !matches!(
@@ -2030,7 +2047,7 @@ mod tests {
                 Err(error) => panic!("worker stopped: {error}"),
             }
         }
-        commands.send(Command::NetworkActive(true)).unwrap();
+        commands.send(Command::NetworkActive(true, 0)).unwrap();
         let deadline = Instant::now() + limit;
         loop {
             if let Event::Update(snapshot, _) = events
@@ -2049,6 +2066,81 @@ mod tests {
                 }) {
                     break;
                 }
+            }
+        }
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn connection_attempt_events_cover_failure_and_recovery() {
+        let mut served = Served::new();
+        let (commands, events) = served.alice();
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
+        commands.send(Command::SetCodeWarning(false)).unwrap();
+        let limit = Duration::from_secs(10);
+        while !matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::Changed(..)
+        ) {}
+        // The service cannot answer until the test releases its guard.
+        let guard = served.service.lock().unwrap();
+        commands.send(Command::NetworkActive(true, 0)).unwrap();
+        assert!(matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::NetworkResumed(0)
+        ));
+        assert!(matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::Connecting(true)
+        ));
+        assert!(!events
+            .try_iter()
+            .any(|event| { matches!(event, Event::Connecting(false)) }));
+        drop(guard);
+        let mut finished = false;
+        loop {
+            match events.recv_timeout(limit).unwrap() {
+                Event::Connecting(false) => finished = true,
+                Event::Update(_, true) => {
+                    assert!(finished);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
+        commands.send(Command::SetCodeWarning(true)).unwrap();
+        while !matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::Changed(..)
+        ) {}
+        served.halt();
+        commands.send(Command::NetworkActive(true, 0)).unwrap();
+        let mut attempting = false;
+        loop {
+            match events.recv_timeout(limit).unwrap() {
+                Event::Connecting(true) => attempting = true,
+                Event::Connecting(false) => {
+                    assert!(attempting);
+                    attempting = false;
+                }
+                Event::Update(_, false) => {
+                    assert!(!attempting);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        served.start();
+        let mut retried = false;
+        loop {
+            match events.recv_timeout(limit).unwrap() {
+                Event::Connecting(true) => retried = true,
+                Event::Update(_, true) => {
+                    assert!(retried);
+                    break;
+                }
+                _ => {}
             }
         }
         commands.send(Command::Quit).unwrap();

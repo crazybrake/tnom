@@ -114,6 +114,7 @@ pub fn state(chats: Vec<ChatView>) -> AppState {
         transfers: Vec::new(),
         history: None,
     }));
+    state.connection_pending = false;
     state
 }
 

@@ -608,6 +608,26 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- iOS service connection progress: the
+  [header model](../crates/im-gui/src/model/header.rs) combines worker
+  attempt events, pending foreground refresh, and the last health of each
+  server. [session](../crates/im-app/src/session.rs) marks a newly opened
+  or resumed profile as awaiting fresh health.
+  [chat header](../crates/im-gui/src/views/header.rs) and
+  [chat list](../crates/im-gui/src/views/sidebar.rs) show first connection,
+  reconnection, Tor bootstrap, and automatic retry waits. healthy chats
+  remain independent of another server's failure. tests:
+  `connection_attempt_events_cover_failure_and_recovery`,
+  `connection_attempts_clear_on_pause_lock_and_worker_loss`,
+  `resume_marks_old_online_state_unconfirmed_before_worker_reply`,
+  `resume_does_not_confirm_health_from_before_the_pause`,
+  `late_pre_pause_health_cannot_confirm_the_resumed_connection`,
+  `phone_connection_tracks_attempt_wait_retry_and_recovery`,
+  `phone_connection_does_not_reuse_online_after_a_pause`,
+  `phone_connection_keeps_healthy_servers_independent`,
+  `phone_connection_shows_tor_only_during_an_affected_attempt`, and
+  `phone_service_connection_fits_narrow_headers_and_recovers`.
+
 - [iOS simulator launcher](../apps/ios/run.sh) uses the built bundle ID and
   replaces an older running process. local signing overrides cannot make it
   launch a different installed copy. regression:

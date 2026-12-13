@@ -172,6 +172,10 @@ pub struct AppState {
     saved_appearance: Appearance,
     pending_appearance: VecDeque<AppearanceChange>,
     pub online: Option<bool>,
+    /// A real sync attempt runs on the worker.
+    pub connecting: bool,
+    /// Old health is unconfirmed until the foreground refresh finishes.
+    pub connection_pending: bool,
     /// The state of Tor; off while no server needs it.
     pub tor: TorStatus,
     /// The Tor bridges of the profile, as the worker last told.
@@ -274,6 +278,8 @@ impl AppState {
             self_log_shown: false,
             removal_shown: None,
             online: None,
+            connecting: false,
+            connection_pending: false,
             tor: TorStatus::Off,
             bridges: Bridges::Off,
             path,
@@ -1376,6 +1382,7 @@ impl AppState {
                 self.refresh_appearance();
             }
             Event::Ready(snapshot) => {
+                self.connection_pending = true;
                 self.phase = Phase::Open;
                 // a return of before the open shows no notice
                 self.returns_seen = snapshot
@@ -1396,6 +1403,7 @@ impl AppState {
                 }
             }
             Event::Update(snapshot, online) => {
+                self.connection_pending = false;
                 let removed = snapshot.removed && !self.snapshot.removed;
                 let seen = self.returns_seen;
                 let mut notes = self.profile_notes(&snapshot);
@@ -1743,7 +1751,13 @@ impl AppState {
                 );
                 self.generation = generation;
             }
-            Event::Stopped => self.phase = Phase::Stopped,
+            Event::Connecting(active) => self.connecting = active,
+            Event::NetworkResumed(_) => {}
+            Event::Stopped => {
+                self.connecting = false;
+                self.connection_pending = false;
+                self.phase = Phase::Stopped;
+            }
             Event::Tor(status) => self.tor = status,
             Event::Bridges(bridges) => self.bridges = bridges,
         }

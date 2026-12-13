@@ -85,6 +85,12 @@ the rest of the group sees. a group can have up to 300 members.
 
 ## using tnom on your devices
 
+on iOS, the chat list and the open chat show when the app connects or
+reconnects to a server. if a server does not answer, the app tells you that
+it will try again automatically. after a pause, the app checks the
+connection again; the last online state is not a new confirmation. an onion
+connection also shows progress while Tor starts.
+
 the Mac app has a chat list, a message view, search, and controls for
 invitations and groups. you can open a chat in its own window and use the
 app with the keyboard. the terminal app offers the same core chat features

@@ -571,8 +571,9 @@ pub extern "C" fn im_ios_network(active: bool) {
     update(|cx| {
         let Some(shared) = cx.try_global::<Shared>() else { return };
         let bridge = shared.bridge.clone();
-        bridge.update(cx, |bridge, _| {
+        bridge.update(cx, |bridge, cx| {
             bridge.session.set_network_active(active);
+            cx.notify();
         });
     });
 }

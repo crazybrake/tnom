@@ -8,6 +8,22 @@ is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
+the chat list and open chat header show `Connecting…` on first open and
+`Reconnecting…` after a network pause or a failed attempt. the label
+appears as soon as the profile opens or network work resumes. a spinner
+runs only while the worker attempts a sync; reduced motion keeps the text
+without animation. onion attempts show `Connecting to Tor… N%` during
+bootstrap.
+
+a failed attempt shows `Server unavailable` with `Retrying automatically`
+on a second line until the next attempt. the list says
+`Some servers unavailable` if another server still works. each chat uses
+its own server. a successful refresh restores the usual header. routine
+online sync does not flash a connection label. the app cannot tell that an
+outage is permanent. these labels describe the recovery pass, not
+individual socket dials. a server halted for a security check is not
+described as retrying.
+
 the shared views cover profile/server onboarding, device linking, chats,
 groups, invitations, verification, search, names, admission, roles,
 deletion, history, drafts, and receipts. permission checks and encrypted

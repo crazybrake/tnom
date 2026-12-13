@@ -13,6 +13,11 @@ app is trying to reach a server or waiting to try again.
 - show the indication in the chat list and the open chat header. the chat
   header uses the server of that chat.
 
+on resume, show `Reconnecting…` immediately, before the worker starts its
+attempt; do not reuse the last online confirmation. during a real attempt,
+an affected onion server shows `Connecting to Tor… N%`. this clarification
+was added by the owner during implementation.
+
 ## approaches
 
 the owner selected explicit attempt and retry states over keeping `offline`

@@ -150,6 +150,21 @@ no network revocation, thread, timer, or own-device sync record.
 
 ## the worker and the screens
 
+the worker sends `Event::Connecting(true)` before each `Client::sync` and
+`Event::Connecting(false)` after it, including cancelled or failed passes.
+`AppState::connecting` records this in-memory attempt boundary. a new open
+or foreground resume also sets `connection_pending` until a new
+`Event::Update` arrives, so iOS does not reuse the old online confirmation
+while Tor reconnects. `Command::NetworkActive` carries an in-memory
+foreground generation. the worker sends `Event::NetworkResumed` for that
+generation after finishing older work and before its new pass. until the
+matching acknowledgment arrives, late health updates cannot confirm the
+connection and old attempt-start events are ignored. session pause clears
+progress immediately; lock and stop clear it too. iOS combines the active
+pass with per-server snapshot health. a normal sync of an online server
+does not show reconnection. the indication adds no network call, timer,
+thread, stored field, or retry schedule change.
+
 `im-app` (`crates/im-app/src/worker.rs`) runs the core on one worker thread
 for each open profile:
 

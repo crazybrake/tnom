@@ -3,7 +3,7 @@ use super::shell::Shell;
 use super::theme::{self, Icon, PHONE_CONTROL_SIZE};
 use super::windows::TRAFFIC_LIGHTS;
 use crate::model::chat_menu::phone_chat_actions;
-use crate::model::header::{header_lines, tor_connection, Subtitle};
+use crate::model::header::{header_lines, phone_connection, Subtitle};
 use crate::model::layout::Layout;
 use gpui::{
     div, prelude::FluentBuilder, px, Context, Div, InteractiveElement,
@@ -52,6 +52,7 @@ impl Shell {
         let keyboard_focus = crate::mobile::focus_visible(window, cx);
         let mut bar = div()
             .id("header")
+            .debug_selector(|| "chat-header-bar".into())
             .track_focus(&self.header_focus)
             .key_context("ChatHeader")
             .h(t.header_height)
@@ -109,36 +110,51 @@ impl Shell {
                 .truncate()
                 .text_size(t.text_title)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
+                .debug_selector(|| "chat-header-title".into())
                 .child(title.clone()),
         );
         let progress = crate::mobile::is_phone(cx)
-            .then(|| tor_connection(state, Some(chat)))
+            .then(|| phone_connection(state, Some(chat)))
             .flatten();
-        if let Some(progress) = progress {
-            let color = if progress.connecting() { muted } else { warn };
-            text = text.child(
-                div()
-                    .debug_selector(|| "chat-connection-progress".into())
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(t.text_small)
-                    .text_color(color)
-                    .when(
-                        progress.connecting() && !cx.reduce_motion(),
-                        |line| {
-                            line.child(
-                                Spinner::new()
-                                    .with_size(Size::Small)
-                                    .color(color),
-                            )
-                        },
-                    )
-                    .child(
-                        div().min_w_0().truncate().child(progress.text()),
-                    ),
-            );
-        } else if subtitle != Subtitle::None {
+        let connection = progress.as_ref().map(|progress| {
+            let color = if progress.warns() { warn } else { muted };
+            let primary = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .when(
+                    progress.connecting() && !cx.reduce_motion(),
+                    |line| {
+                        line.child(
+                            div()
+                                .debug_selector(|| {
+                                    "chat-connection-spinner".into()
+                                })
+                                .child(
+                                    Spinner::new()
+                                        .with_size(Size::Small)
+                                        .color(color),
+                                ),
+                        )
+                    },
+                )
+                .child(div().min_w_0().child(progress.short_text()));
+            div()
+                .debug_selector(|| "chat-connection-progress".into())
+                .min_w_0()
+                .px(t.space[2])
+                .pb(t.space[0])
+                .flex()
+                .flex_col()
+                .text_size(t.text_small)
+                .line_height(t.text_small * 1.35)
+                .text_color(color)
+                .child(primary)
+                .when_some(progress.detail(), |line, detail| {
+                    line.child(div().child(detail))
+                })
+        });
+        if progress.is_none() && subtitle != Subtitle::None {
             let color = if subtitle.warns() { warn } else { muted };
             text = text.child(
                 div()
@@ -196,7 +212,9 @@ impl Shell {
         if more_focused {
             more = more.selected(true);
         }
-        bar.child(who)
+        let bar = bar
+            .when(progress.is_some(), |bar| bar.border_b_0())
+            .child(who)
             .child(
                 Button::new("find")
                     .focus_ring(keyboard_focus)
@@ -214,6 +232,19 @@ impl Shell {
                         }
                     })),
             )
-            .when(has_menu, |bar| bar.child(more))
+            .when(has_menu, |bar| bar.child(more));
+        match connection {
+            Some(line) => div()
+                .id("phone-service-header")
+                .debug_selector(|| "chat-header".into())
+                .flex_none()
+                .flex()
+                .flex_col()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(bar)
+                .child(line),
+            None => bar,
+        }
     }
 }

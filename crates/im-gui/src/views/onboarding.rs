@@ -4,7 +4,7 @@ use super::root::Root;
 use super::theme;
 use crate::model::unlock::{strength, Screen, UnlockFlow};
 use gpui::{
-    div, px, AnyElement, App, AppContext, Context, Entity, Hsla,
+    div, img, px, AnyElement, App, AppContext, Context, Entity, Hsla,
     InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window,
 };
@@ -14,7 +14,15 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Sizable, Size};
 use im_app::onboard;
 use im_core::client::Snapshot;
+use std::sync::{Arc, LazyLock};
 use zeroize::Zeroizing;
+
+static APP_ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
+    Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        include_bytes!("../../assets/app-icon.png").to_vec(),
+    ))
+});
 
 /// The text fields of the screens. Each holds a secret, so the root
 /// clears it after each submit.
@@ -152,21 +160,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let t = theme::text_tokens(cx);
     let theme = cx.theme();
     let (danger, muted) = (theme.danger, theme.muted_foreground);
-    let (accent, background) = (theme.primary, theme.background);
-    let on_accent = theme.primary_foreground;
+    let background = theme.background;
     // the card shrinks with the window: 400 pt at most, with an outer
     // margin, so that a 360 pt window still shows the whole field.
-    let mark = div()
-        .size(px(56.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(accent)
-        .text_color(on_accent)
-        .text_size(px(22.))
-        .font_weight(gpui::FontWeight::BOLD)
-        .child(im_core::brand::DISPLAY_NAME);
+    let mark = img(APP_ICON.clone()).size(px(56.));
     let mut column = div()
         .w_full()
         .max_w(px(400.))

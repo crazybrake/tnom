@@ -574,6 +574,8 @@ account enrollment, distribution, and App Store submission are separate.
 ## native boundary and backend
 
 the iOS Home Screen shows Trust No One with the [Matrix icon][app-icon].
+the shared first-start and password screens embed this app icon instead of
+the old text in a circle.
 
 `apps/ios/rust` is a standalone Cargo package that depends on the shared
 workspace crates. desktop builds do not prepare or compile this package.

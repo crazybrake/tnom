@@ -608,6 +608,10 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- the shared
+  [first-start and password screens](../crates/im-gui/src/views/onboarding.rs)
+  embed the existing app icon instead of a separate text mark.
+
 - iOS service connection progress: the
   [header model](../crates/im-gui/src/model/header.rs) combines worker
   attempt events, pending foreground refresh, and the last health of each

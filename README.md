@@ -23,6 +23,8 @@ independent trusted channel before marking a peer verified.
 
 ## current status
 
+the first-start and password screens show the app icon.
+
 the iOS chat list and chat header show the first connection, reconnection,
 and automatic retry waits. opening a profile or returning from a network
 pause shows progress before the fresh server answer. onion connections show

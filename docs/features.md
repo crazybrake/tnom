@@ -608,6 +608,12 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- message wrapping: shared GUI `views/feed.rs` wraps time/status metadata
+  onto its own row when it would narrow the text. short messages keep the
+  time inline, and incoming text stays aligned below the sender. tests:
+  `a_fitting_word_does_not_wrap_to_make_room_for_the_time` and
+  `a_sender_name_keeps_short_message_text_at_the_left`.
+
 - connection and history visibility on all clients:
   `im-core/src/client/history_move.rs` exposes `HistoryPhase`, its gateway,
   known blocking chats, and verified part counts;

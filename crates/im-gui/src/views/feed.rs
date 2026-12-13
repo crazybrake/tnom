@@ -1130,18 +1130,28 @@ fn bubble(
         }
         _ => bubble.text.clone().into_any_element(),
     };
-    let mut text = div().flex_1().min_w_0().child(displayed);
+    let mut text = div()
+        .debug_selector(|| format!("bubble-text-{}", bubble.id))
+        .flex_1()
+        .min_w_0()
+        .child(displayed);
     if bubble.deleted {
         text = text.italic().opacity(0.7);
     }
     let at_cursor = marks.cursor.as_ref() == Some(&bubble.id);
-    let mut details = div().flex_none().flex().items_end().gap_2().child(
-        div()
-            .flex_none()
-            .text_size(t.text_small)
-            .opacity(0.7)
-            .child(bubble.time.clone()),
-    );
+    let mut details = div()
+        .debug_selector(|| format!("bubble-details-{}", bubble.id))
+        .flex_none()
+        .flex()
+        .items_end()
+        .gap_2()
+        .child(
+            div()
+                .flex_none()
+                .text_size(t.text_small)
+                .opacity(0.7)
+                .child(bubble.time.clone()),
+        );
     if bubble.status == Status::Failed {
         details = details.child(
             div()
@@ -1180,10 +1190,11 @@ fn bubble(
             div()
                 .flex()
                 .items_end()
-                .gap_2()
+                .flex_wrap()
+                .gap_x_2()
                 .min_w_0()
-                .child(text)
-                .child(details),
+                .child(text.flex_none().max_w_full())
+                .child(details.ml_auto()),
         )
     };
     if at_cursor
@@ -2248,5 +2259,67 @@ mod tests {
         // one sender in a row: nearly no gap; another sender: a small one.
         assert!(two.top() - one.bottom() <= px(2.), "{one:?} {two:?}");
         assert!(three.top() - two.bottom() <= px(8.), "{two:?} {three:?}");
+    }
+    #[gpui::test]
+    fn a_fitting_word_does_not_wrap_to_make_room_for_the_time(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::TextSizes {
+                body: px(22.),
+                footnote: px(17.),
+                subheadline: px(19.),
+                headline: px(22.),
+                accessibility: false,
+            });
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (_feed, cx) = feed_with(
+            cx,
+            &dir,
+            vec![
+                message("short", "Hi", true),
+                message("word", "синхронизируется", true),
+                message("paragraph", "или\nсинхронизируется", true),
+            ],
+        );
+        cx.simulate_resize(gpui::size(px(390.), px(640.)));
+        cx.run_until_parked();
+        let short = cx.debug_bounds("bubble-text-short").unwrap();
+        let word = cx.debug_bounds("bubble-text-word").unwrap();
+        assert_eq!(
+            word.size.height, short.size.height,
+            "a word that fits must keep one line: word={word:?}, short={short:?}, bubble={:?}, time={:?}",
+            cx.debug_bounds("bubble-word"),
+            cx.debug_bounds("bubble-details-word")
+        );
+        let paragraph = cx.debug_bounds("bubble-text-paragraph").unwrap();
+        assert_eq!(paragraph.size.height, short.size.height * 2.);
+        let short_time = cx.debug_bounds("bubble-details-short").unwrap();
+        assert_eq!(short_time.bottom(), short.bottom());
+        let time = cx.debug_bounds("bubble-details-word").unwrap();
+        assert!(
+            time.top() >= word.bottom() || time.left() >= word.right(),
+            "the time must not overlap the text"
+        );
+    }
+    #[gpui::test]
+    fn a_sender_name_keeps_short_message_text_at_the_left(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut incoming = message("incoming", "Hi", false);
+        incoming.sender = Some("A sufficiently long sender name".into());
+        let (_feed, cx) = feed_with(cx, &dir, vec![incoming]);
+        let text = cx.debug_bounds("bubble-text-incoming").unwrap();
+        let body = cx.debug_bounds("bubble-incoming").unwrap();
+        assert!(
+            text.left() - body.left() < px(20.),
+            "text must align under its sender: {text:?} {body:?}"
+        );
     }
 }

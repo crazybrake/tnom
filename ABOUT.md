@@ -87,7 +87,8 @@ the rest of the group sees. a group can have up to 300 members.
 
 the welcome and password screens use the same icon as the app. your Saved
 messages keeps its name and its place; you can edit and delete individual
-notes.
+notes. message text keeps the full width of its bubble. the time moves
+below it when needed, so it does not force words to break early.
 
 on iOS, the chat list and the open chat show when the app connects or
 reconnects to a server. if a server does not answer, the app tells you that

@@ -25,6 +25,8 @@ independent trusted channel before marking a peer verified.
 
 the first-start and password screens show the app icon. Saved messages has
 no chat-delete or rename action; notes can still be edited or deleted.
+message text uses the full bubble width; the time moves to the next row
+when it would otherwise force an early text wrap.
 
 the iOS chat list and chat header show the first connection, reconnection,
 and automatic retry waits. opening a profile or returning from a network

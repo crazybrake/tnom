@@ -8,6 +8,10 @@ is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
+message text uses the full bubble width. time and delivery metadata wrap
+onto the next row when needed, rather than narrowing every line of text.
+short messages keep their time inline. the same rule applies on macOS.
+
 Saved messages does not offer Delete chat or Rename, and its row cannot
 swipe to a delete button. individual notes keep their existing edit and
 delete actions. the saved identity flag controls this, so another chat with

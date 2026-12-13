@@ -26,3 +26,6 @@ __pycache__/
 *.p8
 *.p12
 *.mobileprovision
+
+# The password of a tnomd in Docker (docs/tor-server.md).
+/deploy/tor/tnomd-password

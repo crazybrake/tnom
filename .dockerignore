@@ -6,3 +6,12 @@ target
 *.swp
 *.swo
 .DS_Store
+TODO.md
+cont.txt
+vouchers.txt
+v.txt
+images
+gwt
+.claude
+.remember
+deploy/tor/tnomd-password

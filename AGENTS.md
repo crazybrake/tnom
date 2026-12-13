@@ -164,7 +164,7 @@ do not read whole directories. read only the lines that the task needs.
 | tree of a large group out of its welcome | [`tree_object.rs`](crates/im-core/src/client/tree_object.rs) |
 | VOPRF tokens | [`crates/im-token/src/lib.rs`](crates/im-token/src/lib.rs) |
 | TCP and pinned TLS | [`tls.rs`](crates/im-net/src/tls.rs), [`connector.rs`](crates/im-net/src/connector.rs), [`mailbox.rs`](crates/im-net/src/mailbox.rs) |
-| Tor: onion path, Arti, bridges | [`onion.rs`](crates/im-net/src/onion.rs), [`crates/im-tor/`](crates/im-tor/src/lib.rs), [`client/tor.rs`](crates/im-core/src/client/tor.rs), [`im-app tor.rs`](crates/im-app/src/tor.rs), [`deploy/tor/`](deploy/tor/compose.yaml) |
+| Tor: onion path, Arti, bridges | [`onion.rs`](crates/im-net/src/onion.rs), [`crates/im-tor/`](crates/im-tor/src/lib.rs), [`client/tor.rs`](crates/im-core/src/client/tor.rs), [`im-app tor.rs`](crates/im-app/src/tor.rs), [`deploy/tor/`](deploy/tor/compose.yaml), [server setup](docs/tor-server.md) |
 | log service | [`crates/im-server/src/lib.rs`](crates/im-server/src/lib.rs) |
 | server executable | [`crates/im-server/src/main.rs`](crates/im-server/src/main.rs) |
 | server access, statistics | [`access.rs`](crates/im-server/src/access.rs), [`stats.rs`](crates/im-server/src/stats.rs) |

@@ -1,9 +1,12 @@
 # tnomd as a Tor onion service. tnomd is only on an internal network
 # with no way out; the tor container publishes it as NAME.onion:443.
-# See docs/server-service.md, section "Tor onion service".
+# See docs/tor-server.md.
 services:
   tnomd:
     image: tnomd:local
+    build:
+      context: ../..
+      dockerfile: deploy/tnomd/Dockerfile
     command:
       - tnomd
       - -p

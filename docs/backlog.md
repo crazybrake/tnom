@@ -28,7 +28,26 @@ the SQLCipher log is off, so the failure is now silent. open points:
 - decide if a low limit must stop the client, or only warn.
 - state the result in the threat model (i2).
 
-## gateways and invitation onboarding
+## a profile lock held by a child process of a parallel test
+
+found on 2026-12-13 in CI on macOS (PR #5):
+`actual_mls_groups_reload_and_decrypt_after_reopen`
+([`foundation.rs`](../crates/im-core/tests/foundation.rs)) failed with "The
+profile is open in another client" at `Vault::open`, right after the same
+test closed the profile. the change of the branch does not touch the lock;
+a rerun of the job is the check.
+
+probable cause, not proven: `profile.lock` is an `flock` on an open file.
+the crash tests of the same file start a child process (`crash_scenario`)
+in parallel. a child made by fork holds a copy of each open descriptor
+until its exec, and the `flock` of the profile stays with that copy for the
+time. the same race is open in a client that starts a process while it
+opens a profile again.
+
+fix: find if the lock outlives the `Vault`, for example with a loop of open
+and close while another thread starts processes. if so, give the lock a
+short retry, or run the crash tests in their own test file.
+
 
 the [gateway design][gateways] records the owner discussion of 2026-11-13:
 full access by invitation, independent gateways in one client, a

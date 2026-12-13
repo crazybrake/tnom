@@ -1140,9 +1140,13 @@ history.
 check whether saved notes can arrive independently of unfinished ordinary
 chat transfers, and show why a transfer waits. this needs a transfer
 design; no change is approved here. investigate the
-[reported failure of initial history](../BUGS.md#a-linked-device-receives-chats-but-not-older-messages)
+[reported lack of history progress](../BUGS.md#linked-history-arrives-without-a-clear-progress-indication)
 separately: saved-first order alone does not prove a transfer starts or
-finishes on live devices.
+finishes on live devices. the owner later confirmed that history arrived,
+but its progress was not clear. include a mixed-server scenario: one server
+is reachable and another is not. keep connection state per server separate
+from history completion, and do not mark a whole profile ready merely
+because one server is connected.
 
 ## chat-list tabs or folders
 

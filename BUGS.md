@@ -3,33 +3,37 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
-## a linked device receives chats but not older messages
+## linked history arrives without a clear progress indication
 
-owner report on 2026-12-13: after linking a device, the chats appear, but
-the old message history from the original device does not arrive. the
-report followed a question about Saved messages synchronization; whether
-ordinary history and saved notes fail in the same way is not confirmed.
-source and destination devices and the transfer status still need checking.
+owner report on 2026-12-13: after linking a device, the chats appeared, but
+the old history did not arrive for a while. the owner later confirmed that
+it arrived. a message from a device whose synchronization was not yet
+complete appeared at the end. no cause or duration of the delay was
+established, and source and destination devices were not identified.
 
-cause: not confirmed on the affected devices. initial history should
-transfer automatically after chat transfer. check whether the primary
-starts uploading, whether its server supports transfer logs, and whether
-the new device waits, fails, or fails to display progress. do not infer
-successful history transfer merely from the presence of chats.
+the remaining defect is visibility: the person cannot tell whether history
+is waiting, transferring, complete, or stuck. eventual delivery does not
+close this interface defect or prove the cause of the earlier delay.
 
-code check: saved notes already come first in the history upload list.
-automatic history upload waits for all chat transfers to finish; a chat in
-`Waiting(OldPeer)` can hold it back (an existing backlog finding). check
-this gate on the affected devices before changing transfer order.
+code check: saved notes already lead the history upload list. automatic
+upload waits for all chat transfers to finish, and download waits for
+pending chat arrivals. unfinished chat transfers can therefore hold back
+history. transfer data uses the self-group gateway. ordinary chat sync
+continues past network errors of other chats, but connection waits can add
+delay. this code inspection does not reproduce the live-device case.
 
 focused synthetic checks on 2026-12-13 passed:
 `a_new_device_gets_the_saved_messages` and
 `notes_of_two_devices_show_on_both` in the saved-message evidence suite.
-these checks do not reproduce or close the reported live-device failure.
+they do not verify interface visibility or the mixed-server case.
 
-proposed fix: restore automatic transfer where it fails and show waiting,
-progress, and failure states clearly. keep existing data and distinguish
-initial history from delivery of new messages.
+proposed fix: show initial-history state separately from connection state
+and new-message delivery. name the source device and, when known, the
+server or unfinished chat that blocks progress. show partial availability
+per server, preserve completed work, and retry unavailable work. verify
+that an unavailable server does not prevent independent chats or saved
+notes from making progress. decide how to remove shared transfer gates
+before changing them; no transfer change is approved by this report.
 
 ## same-name devices cannot be distinguished on iOS
 

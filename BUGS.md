@@ -3,6 +3,94 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS live review of 2026-12-16
+
+owner report: the items below come from the owner's iOS review. the app
+build and exact reproduction steps were not supplied with this list. item
+numbers retain the order of the original 39-item report. causes are not
+investigated; proposed fixes below are targets, not verified solutions.
+related requests are in the
+[iOS review backlog](docs/backlog.md#ios-review-of-2026-12-16).
+
+### item 1: a scroll indicator stays visible
+
+what a person sees: a permanent scroll indicator is visible. proposed fix:
+use the expected iOS indicator behavior. identify the screen and whether
+the indicator stays visible when scrolling stops.
+
+### item 3: long names do not display correctly
+
+what a person sees: the owner reports a problem with long names. proposed
+fix: establish the affected screens and expected truncation or wrapping;
+keep actions reachable. the precise failure needs an example.
+
+### item 6: the multiline composer jumps
+
+what a person sees: the input field jumps with multiline messages. proposed
+fix: stabilize its height and position as lines are added or removed,
+including while the keyboard is visible.
+
+### item 8: message timestamps need smaller text
+
+what a person sees: the timestamp is not small enough relative to the
+message text. proposed fix: make timestamp text smaller than message text
+while keeping it readable with the system text-size setting.
+
+### item 11: connect and reconnect indicators jump
+
+what a person sees: the connect/reconnect indication jumps. proposed fix:
+reproduce the transitions and stabilize the presentation. check layout
+movement separately from actual connection-state changes; the report does
+not establish which one causes the jump.
+
+### item 14: the invitation code floats at the bottom
+
+what a person sees: an invite code is left floating at the bottom of the
+window. proposed fix: identify the affected invitation flow and place the
+result in a coherent result screen with its actions.
+
+### item 18: the screen shakes at the end of text
+
+what a person sees: the screen shakes at the end of the text. proposed fix:
+obtain the screen and reproduction steps and stabilize scrolling and
+layout. do not assume this has the same cause as item 6.
+
+### item 20: the keyboard hides search results and buttons
+
+what a person sees: search results and buttons are hidden behind the
+keyboard. proposed fix: respect the visible area above the keyboard and
+keep results and actions reachable.
+
+### item 21: the composer remains open during in-chat search
+
+what a person sees: the message composer remains open in chat search.
+proposed fix: hide the composer while searching and retain its draft when
+returning to the chat.
+
+### item 30: leading and trailing spaces need trimming
+
+what a person sees: leading and trailing spaces are retained where the
+owner expects trimming. proposed fix: identify the affected fields and trim
+at the appropriate submission boundary. whether this includes message
+bodies or only names and codes needs clarification; preserve intentional
+formatting until that scope is decided.
+
+### item 34: group menus show actions unavailable to a non-owner
+
+what a person sees: a person who does not own the group sees unavailable
+menu items and text such as "You cannot...". proposed fix: omit the actions
+that the person's role cannot perform instead of listing them with that
+explanation. permission checks must still apply when an action is
+requested.
+
+### item 36: Saved messages offers Delete for all
+
+what a person sees: Saved messages says "Delete for all", although there
+are no other participants. proposed fix: use wording that describes the
+effect on the person's saved messages and own devices. verify the actual
+delete semantics before choosing the label. identify Saved messages by its
+system identity, not its displayed name.
+
 ## Settings shows unidentified duplicate chat-transfer statuses
 
 owner report on 2026-12-13: Settings shows a long unexplained list of chat

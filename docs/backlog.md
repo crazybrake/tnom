@@ -130,50 +130,6 @@ design.
 
 [gateways]: superpowers/specs/2026-11-13-gateways-design.md
 
-## anonymous tokens for server access
-
-### problem
-
-a client needs the enrollment secret of the server to create a log. the
-secret is one for all clients, so an operator must give it to each person
-through a trusted channel. a leaked secret lets anyone create logs until
-the operator rotates it, and then each client needs the new secret.
-
-a personal code for each person, given at the first registration, would fix
-this, but the client would show it at each new log. then the server can
-link all chats of one person, which breaks the separate identity of each
-chat ([ADR 0004](adr/0004-identity-and-log-for-each-chat.md)).
-
-### idea
-
-use anonymous one-time tokens with blind signatures, in the style of
-Privacy Pass:
-
-1. a person registers once: by an invitation of the operator, or openly
-   with a limit for each address or a proof of work.
-2. the client gets a batch of tokens that it blinds before the server signs
-   them.
-3. each new log uses one token. the server checks its own signature and
-   that the token is not used, but it cannot link the token to the
-   registration.
-
-### results
-
-- access for each person, which the operator can stop for new tokens.
-- no shared secret to give out or to rotate.
-- a leaked token costs one log.
-- the server still cannot link the chats of one person.
-
-### open points
-
-- which blind signature scheme (for example RSA blind signatures, RFC 9474,
-  or a VOPRF, RFC 9497) and which Rust crate.
-- how many tokens in a batch, how a client gets more, and how the server
-  stores used tokens.
-- how an operator invites a person, and how an open server limits
-  registrations.
-- how the change replaces `/enroll` and `tnomd --rotate-enrollment`.
-
 ## reply to a message
 
 the owner asked on 2026-11-09 for a reply: a message that names an earlier
@@ -1191,13 +1147,13 @@ remove them, with their code, tests, and documents.
 
 candidates to check first: the enrollment flags and values (`tnomd --setup`
 output of the enrollment secret, `--show-enrollment`,
-`--rotate-enrollment`, `TNOM_DEBUG_ENROLLMENT`), since a profile starts by
-a voucher or an invitation now (stage E); the old code forms that only give
-"older version" (`imv1:`); and each flag that only a test or a debug path
-uses. for each flag: who uses it (a person, a script, a test, the service
-guide), and whether a removal changes the data or the protocol. the result
-goes into README.md and the matching documents, as each flag has its
-default and an example there.
+`--rotate-enrollment`, `TNOM_DEBUG_ENROLLMENT`, and `/enroll` of the
+clients), since a profile starts by a voucher or an invitation now (stage
+E); the old code forms that only give "older version" (`imv1:`); and each
+flag that only a test or a debug path uses. for each flag: who uses it (a
+person, a script, a test, the service guide), and whether a removal changes
+the data or the protocol. the result goes into README.md and the matching
+documents, as each flag has its default and an example there.
 
 ## a paid source of vouchers (Lightning or Cashu)
 
@@ -1963,6 +1919,26 @@ open points:
 - the menu of a message gives two actions: "Delete for me" and "Delete for
   all" (the second only where it is allowed).
 
+## messages that disappear
+
+found on 2026-12-16: a chat has no timer for its messages. a text stays in
+the history of each device until a person deletes it, and on the server
+until its storage limit removes it.
+
+idea: a member with the right sets a time for a chat (for example 1 hour, 1
+day, 1 week). each new text carries its end inside the encrypted content,
+so the server does not see it. each device erases the text at its end, also
+in the history that moves to a new own device and in the search.
+
+open points: the server keeps the ciphertext until its storage limit; an
+end in the clear metadata lets it erase the text on time, but shows the
+setting of the chat to the server; who may set the time (a right of the
+group, as for the title); the clock of each device, and a text that arrives
+after its end; the drafts, the saved messages, and the copies in the
+history move of stage 3c; how the chat shows the time and its changes; the
+limit for the user documents: a changed client or a screenshot keeps the
+text, as for a deletion.
+
 ## edit the message list in the GUI
 
 request of 2026-12-10 (also item 5 of "messages and keys in the GUI", and
@@ -2039,6 +2015,51 @@ open points: the support of hybrid suites in openmls; the size of key
 packages and welcomes (the limits `MAX_ANSWER` and `MAX_ENVELOPE`, see
 "load test findings"); a change of the suite of an existing group (a new
 group, or a move).
+
+## padding of chat messages
+
+found on 2026-12-16: no group config of `im-core` sets `padding_size`
+(`MlsGroupCreateConfig::builder` and `MlsGroupJoinConfig::builder` in
+`crates/im-core/src/chat_crypto/mod.rs`), so openmls adds no padding. the
+size of a ciphertext follows the size of its text. the server, also an
+onion server, sees which record is a short reply, which is a long text, and
+which is a service record (a read marker, a name, a verified mark), and can
+guess the kind of each record by its size.
+
+idea: set `padding_size` (for example 256 bytes) in each create config and
+each join config. the padding is a choice of the sender, so the protocol
+and the other clients do not change.
+
+open points: the size of the step against the cost in storage and traffic;
+existing groups keep their stored config, so they need a change of it (for
+example `MlsGroup::set_configuration`) at load; the limit `MAX_ENVELOPE`;
+the welcomes, the commits, and the self records, which also show their
+sizes; a test that two texts of different size give one ciphertext size.
+
+## a key update on a timer
+
+found on 2026-12-16: a member device makes a commit that changes its own
+leaf key (`force_self_update`) only for a change of the leaf parameters
+(`crates/im-core/src/chat_crypto/group.rs`,
+`crates/im-core/src/chat_crypto/mod.rs`) and for `rekey_leaf`. there is no
+update on a timer. MLS gives post-compromise security only through such
+updates: an attacker that copied the leaf secrets of a device once can read
+the new messages of the chat until that device makes its next commit with a
+new leaf key, which can be months later. a removal of the device stops it,
+but a device that the person does not know as stolen stays in the chat.
+
+idea: each device makes an update commit in each chat where it is active,
+after a time (for example 7 days) or after a number of messages since its
+last own leaf change. a commit of the device for another reason that
+changes its leaf resets the timer.
+
+open points: the period and the number of messages; the cost in commits for
+large groups (300 members) and for many chats of one person; the rights:
+may a reader that cannot send update its leaf, and how do the rules of the
+group check such a commit; races with other commits and with proposals that
+wait (a rekey is refused while proposals wait); offline devices, which
+update at their next sync; the threat model (s3, a lost or stolen own
+device) and the protocol text.
 
 ## device events in each chat
 

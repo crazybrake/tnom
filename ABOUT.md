@@ -7,7 +7,9 @@ number, a public username, or an account with a central service.
 the idea is simple: your friends, your work group, and a community you
 belong to do not need a shared view of your life. tnom gives each chat a
 separate identity, so joining one conversation does not give its members a
-common account identifier to find you in another.
+common account identifier to find you in another. this separation is from
+the other members, not from the operator of your server: the server can
+tell which of its chats are yours.
 
 tnom is still in development. its source code is public, but there is no
 release to install, and it is not ready for everyday use that you depend
@@ -141,9 +143,11 @@ privacy also depends on how you use tnom:
   yet: if you lose all your devices or forget the password, the profile and
   its chats are gone. a second linked device is the only copy.
 - remember that a server can see traffic times and which chats a connection
-  accesses. a server that you reach directly also sees your network
-  address; use a server with an onion address to hide it. Tor hides where
-  you connect from, not what you do on the server.
+  accesses, so its operator can link all your chats on that server, even
+  through Tor. choose an operator that you trust with this. a server that
+  you reach directly also sees your network address; use a server with an
+  onion address to hide it. Tor hides where you connect from, not what you
+  do on the server.
 - a server can delay or stop delivery. its storage is limited, so it is not
   a permanent backup of your conversations.
 - deleting a message cannot erase a screenshot or a copy someone has

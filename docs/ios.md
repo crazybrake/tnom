@@ -15,7 +15,9 @@ short messages keep their time inline. the same rule applies on macOS.
 Saved messages does not offer Delete chat or Rename, and its row cannot
 swipe to a delete button. individual notes keep their existing edit and
 delete actions. the saved identity flag controls this, so another chat with
-the same name keeps its normal actions.
+the same name keeps its normal actions. a saved note uses Delete in its
+native menu and confirmation; the confirmation describes removal on your
+own devices. the underlying synchronized delete is unchanged.
 
 the chat list and open chat header use one compact `Connecting…` label for
 first connection, retry waits, repeated attempts, and Tor startup. there is
@@ -232,11 +234,14 @@ these local controls are absent from group participant pages. deletion uses
 a native confirmation with the existing leave/history semantics. source
 tokens bind the selected direct chat and are consumed at entry.
 
-group headers and Info actions also use UIKit. Group name keeps the phone
-owner gate; My name changes the name seen by all members; the existing
-local name control remains for other roles. Members opens a native list and
-pushes the existing participant profile. Back returns to that list, then to
-group Info. member departure returns to the nearest group page.
+group headers and Info actions also use UIKit. non-owners see the shared
+group name as read-only information, without a forbidden edit action or
+permission explanation. other actions follow the current role rights. Group
+name keeps the phone owner gate; My name changes the name seen by all
+members; the existing local name control remains for other roles. Members
+opens a native list and pushes the existing participant profile. Back
+returns to that list, then to group Info. member departure returns to the
+nearest group page.
 
 group invitation pages use the existing one-time and reusable-link actions.
 links default to 50 uses and 7 days, with limits of 1 to 1000 uses and 1 to

@@ -15,7 +15,7 @@ that the current work touches. an item that nobody reads is lost.
 owner requests from a 39-item iOS review. original item numbers are kept
 for traceability. this is a record of future work, not an implementation
 plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
-14, 18, 20, 21, 30, 34, and 36) are recorded in the
+14, 18, 20, 21, and 30) are recorded in the
 [live review bug list](../BUGS.md#ios-live-review-of-2026-12-16).
 
 - item 2: move Settings to native iOS controls. include the existing

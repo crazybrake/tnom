@@ -18,7 +18,7 @@ size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,
         }
     }
     BOOL participant = probeKind == 3 || chosen.tag == 4;
-    BOOL chat = !participant && (probeKind != 0 || chosen.tag == 3);
+    BOOL chat = !participant && ((probeKind == 1 || probeKind == 2) || chosen.tag == 3);
     const char *sample = participant
         ? "{\"name\":\"Amy\",\"title\":\"Amy\","
           "\"reasons\":{\"10\":\"No invitations left\"}}"
@@ -27,7 +27,7 @@ size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,
     CGRect rect = chosen ? chosen.frame : CGRectMake(20, 20, 180, 64);
     *target = (ImMessageTarget){rect.origin.x, rect.origin.y,
         rect.size.width, rect.size.height, probeToken, probeDelete};
-    target->kind = participant ? 3 : chat ? (probeKind ?: 1) : 0;
+    target->kind = participant ? 3 : probeKind == 4 ? 4 : chat ? (probeKind ?: 1) : 0;
     target->chatActions = chat ? (1 << 1) | (1 << 4) | (1 << 7) : 0;
     if (participant) target->chatActions = (1 << 1) | (1 << 4)
         | (1 << 8) | (1 << 10) | (1 << 11);

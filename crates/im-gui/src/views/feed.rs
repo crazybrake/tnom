@@ -17,7 +17,9 @@ use crate::model::members::{
     access_block, ask_block, chat_balance, chat_registered, member_header,
     member_menu, row as member_row, MemberAction,
 };
-use crate::model::menu::{message_actions, MessageAction};
+use crate::model::menu::{
+    delete_message_copy, message_actions, MessageAction,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     anchored, canvas, deferred, div, point, px, relative, Animation,
@@ -410,7 +412,7 @@ impl Feed {
             can_delete,
             chat_actions: 0,
             disabled_actions: 0,
-            kind: 0,
+            kind: if chat.saved { 4 } else { 0 },
             leave_blocked: false,
         })
     }
@@ -495,6 +497,14 @@ impl Feed {
             self.menu = None;
             return;
         }
+        let saved = crate::mobile::is_phone(cx)
+            && self
+                .bridge
+                .read(cx)
+                .session
+                .state
+                .active_chat_of(self.view)
+                .is_some_and(|chat| chat.saved);
         let feed = cx.weak_entity();
         let entries = self
             .menu_actions(cx)
@@ -502,7 +512,7 @@ impl Feed {
             .map(|action| {
                 let feed = feed.clone();
                 MenuEntry::Item(
-                    action.label(),
+                    action.label_for(saved),
                     Rc::new(move |_, cx| {
                         let _ = feed.update(cx, |feed, cx| {
                             feed.choose(action, cx)
@@ -850,12 +860,18 @@ impl Feed {
     ) -> Option<AnyElement> {
         self.confirm.as_ref()?;
         let muted = cx.theme().muted_foreground;
-        let card = sheet("Delete for all?", cx)
+        let saved = crate::mobile::is_phone(cx)
+            && self
+                .bridge
+                .read(cx)
+                .session
+                .state
+                .active_chat_of(self.view)
+                .is_some_and(|chat| chat.saved);
+        let (title, explanation, label) = delete_message_copy(saved);
+        let card = sheet(title, cx)
             .debug_selector(|| "message-delete-sheet".into())
-            .child(div().text_sm().text_color(muted).child(
-                "The message is deleted on each device in the chat. \
-                 This cannot be undone.",
-            ))
+            .child(div().text_sm().text_color(muted).child(explanation))
             .child(
                 buttons(cx)
                     .child(
@@ -868,7 +884,7 @@ impl Feed {
                     .child(
                         super::form_button("delete", cx)
                             .danger()
-                            .label("Delete for all")
+                            .label(label)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.confirm_delete(true, cx)
                             })),
@@ -1851,6 +1867,36 @@ mod tests {
                 ["DeleteMessage m1"]
             );
         });
+    }
+
+    #[gpui::test]
+    fn native_saved_message_menu_uses_saved_identity_not_display_name(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "Note", true)]);
+        let bridge = feed.read_with(cx, |feed, _| feed.bridge.clone());
+        for (saved, expected) in [(true, 4), (false, 0)] {
+            bridge.update(cx, |b, cx| {
+                let chat = &mut b.session.state.snapshot.chats[0];
+                chat.saved = saved;
+                chat.label = "Saved messages".into();
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let at = cx.debug_bounds("bubble-m1").unwrap().center();
+            cx.update(|window, cx| {
+                feed.update(cx, |feed, cx| {
+                    let selected =
+                        feed.native_prepare(at, window, cx).unwrap();
+                    assert_eq!(selected.kind, expected);
+                    assert!(selected.can_delete);
+                    assert!(feed.native_action(selected.token, 0, cx));
+                })
+            });
+        }
     }
 
     #[gpui::test]

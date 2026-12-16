@@ -192,9 +192,12 @@ iOS Invite someone uses a full-screen native page with a separate server
 list, explicit invitation kinds, inline retry, and QR/Copy/Share.
 
 the first-start and password screens show the app icon. Saved messages has
-no chat-delete or rename action; notes can still be edited or deleted.
-message text uses the full bubble width; the time moves to the next row
-when it would otherwise force an early text wrap.
+no chat-delete or rename action; notes can still be edited or deleted. on
+iOS, a note uses Delete, and confirmation explains removal on your own
+devices. group Info shows the shared name as plain information to
+non-owners and omits actions their role cannot perform. message text uses
+the full bubble width; the time moves to the next row when it would
+otherwise force an early text wrap.
 
 the iOS headers show `Connecting…` while connection is pending, including
 Tor startup and automatic retries. the label stays in the existing header

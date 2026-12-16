@@ -841,11 +841,14 @@ change. the state is of 2026-11-21. the file of each module is in the
   operations. no group appearance item is offered. lists use 25-row pages;
   member IDs and numbered-row snapshot generations prevent retargeting.
   cached member ordering avoids a sort on each host poll. all writes
-  recheck readiness, permissions, and pending operations. tests:
-  `group_info_` in Root and its group subject, existing GUI group tests,
-  and `testGroup` cases in the native participant fixture. opt-in app-state
-  output binding drops a dismissed or misrouted late invitation code;
-  unbound terminal/desktop code behavior remains. tests:
+  recheck readiness, permissions, and pending operations. non-owners see
+  the group title as metadata, with no forbidden edit row or reason.
+  regression:
+  `group_info_non_owner_has_read_only_title_without_permission_reason`.
+  tests: `group_info_` in Root and its group subject, existing GUI group
+  tests, and `testGroup` cases in the native participant fixture. opt-in
+  app-state output binding drops a dismissed or misrouted late invitation
+  code; unbound terminal/desktop code behavior remains. tests:
   `bound_invitation_output_` in
   [app state tests](../crates/im-app/tests/state.rs). cancelled native Back
   swipes keep the invitation code until the transition completes.
@@ -2083,7 +2086,13 @@ protocol, stored state, or live acceptance marks.
   another own device, a moved history), is first in each list, and has no
   peer, no Info, and no "unverified" mark. GUI menus and phone swipes
   exclude chat rename and deletion for the saved flag; message actions are
-  unchanged. regressions: `saved_chat_menus_exclude_unsupported_actions`,
+  unchanged. iOS labels the saved-note delete as Delete and explains the
+  own-device scope. native menu kind 4 represents a saved note without
+  changing the ABI layout. regressions:
+  `native_saved_message_menu_uses_saved_identity_not_display_name`,
+  `saved_message_delete_copy_refers_to_own_devices`,
+  `testSavedMessagesUsesDeleteWithoutForAllAndKeepsMessagePreview`,
+  `saved_chat_menus_exclude_unsupported_actions`,
   `an_ordinary_chat_named_saved_messages_keeps_its_actions`,
   `phone_saved_row_cannot_reveal_delete`, and
   `phone_saved_chat_has_no_chat_action_menu`. a profile with no self group

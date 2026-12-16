@@ -54,6 +54,25 @@ extern uint32_t probeDisabled;
     XCTAssertNil([owner contextMenuInteraction:owner.interaction
         configurationForMenuAtLocation:CGPointZero]);
 }
+- (void)testSavedMessagesUsesDeleteWithoutForAllAndKeepsMessagePreview {
+    probeValid = YES;
+    probeKind = 4;
+    probeDisabled = 0;
+    probeDelete = YES;
+    ImMessageMenu *owner = [[ImMessageMenu alloc] initWithView:self.host window:NULL];
+    XCTAssertNotNil([owner contextMenuInteraction:owner.interaction
+        configurationForMenuAtLocation:CGPointMake(40, 40)]);
+    UIMenu *menu = [owner menuForToken:probeToken];
+    XCTAssertEqual(menu.children.count, 2u);
+    if (menu.children.count == 2) {
+        XCTAssertEqualObjects(((UIAction *)menu.children[0]).title, @"Copy");
+        XCTAssertEqualObjects(((UIAction *)menu.children[1]).title, @"Delete");
+    }
+    UITargetedPreview *preview = [owner previewForToken:probeToken];
+    XCTAssertEqual(preview.view.bounds.size.width, 180);
+    [owner dismiss];
+    probeKind = 0;
+}
 - (void)testParticipantActionsShareNativeMenuAndDisabledReason {
     probeValid = YES;
     probeKind = 3;

@@ -52,8 +52,9 @@ invitation, and onion servers through Tor with bridges.
 
 all clients show per-server connection and initial history-transfer status.
 the iOS client shows Connecting in its header, with details on tap. Invite
-someone uses a full-screen native page with an explicit server choice. see
-the
+someone uses a full-screen native page with an explicit server choice. iOS
+group Info omits forbidden role actions, and saved notes use Delete with an
+explanation of the effect on your own devices. see the
 [usage reference](docs/usage.md#connection-and-history-status).
 
 ### known limitations

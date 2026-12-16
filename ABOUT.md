@@ -90,8 +90,10 @@ the rest of the group sees. a group can have up to 300 members.
 
 the welcome and password screens use the same icon as the app. your Saved
 messages keeps its name and its place; you can edit and delete individual
-notes. message text keeps the full width of its bubble. the time moves
-below it when needed, so it does not force words to break early.
+notes. on iOS, deleting a saved note says Delete and explains that it
+removes the note on your own devices. message text keeps the full width of
+its bubble. the time moves below it when needed, so it does not force words
+to break early.
 
 on iOS, Connecting appears in the header while a connection is pending,
 also when the app tries again or starts Tor. tap it for each server and the

@@ -9,11 +9,30 @@ pub enum MessageAction {
 }
 
 impl MessageAction {
+    pub fn label_for(self, saved: bool) -> &'static str {
+        if self == Self::DeleteForAll && saved {
+            "Delete"
+        } else {
+            self.label()
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Copy => "Copy",
             Self::DeleteForAll => "Delete for all",
         }
+    }
+}
+
+/// User wording for the unchanged delete operation.
+pub fn delete_message_copy(
+    saved: bool,
+) -> (&'static str, &'static str, &'static str) {
+    if saved {
+        ("Delete message?", "The message is deleted from Saved messages on your devices. This cannot be undone.", "Delete")
+    } else {
+        ("Delete for all?", "The message is deleted on each device in the chat. This cannot be undone.", "Delete for all")
     }
 }
 
@@ -50,6 +69,21 @@ mod tests {
                 _ => None,
             });
         found.expect("no bubble")
+    }
+
+    #[test]
+    fn saved_message_delete_copy_refers_to_own_devices() {
+        assert_eq!(MessageAction::DeleteForAll.label_for(true), "Delete");
+        assert_eq!(MessageAction::Copy.label_for(true), "Copy");
+        let (title, body, label) = delete_message_copy(true);
+        assert_eq!((title, label), ("Delete message?", "Delete"));
+        assert!(body.contains("your devices"));
+        assert!(!body.contains("for all"));
+        assert_eq!(
+            MessageAction::DeleteForAll.label_for(false),
+            "Delete for all"
+        );
+        assert_eq!(delete_message_copy(false).0, "Delete for all?");
     }
 
     #[test]

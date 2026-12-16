@@ -68,22 +68,6 @@ at the appropriate submission boundary. whether this includes message
 bodies or only names and codes needs clarification; preserve intentional
 formatting until that scope is decided.
 
-### item 34: group menus show actions unavailable to a non-owner
-
-what a person sees: a person who does not own the group sees unavailable
-menu items and text such as "You cannot...". proposed fix: omit the actions
-that the person's role cannot perform instead of listing them with that
-explanation. permission checks must still apply when an action is
-requested.
-
-### item 36: Saved messages offers Delete for all
-
-what a person sees: Saved messages says "Delete for all", although there
-are no other participants. proposed fix: use wording that describes the
-effect on the person's saved messages and own devices. verify the actual
-delete semantics before choosing the label. identify Saved messages by its
-system identity, not its displayed name.
-
 ## Settings shows unidentified duplicate chat-transfer statuses
 
 owner report on 2026-12-13: Settings shows a long unexplained list of chat

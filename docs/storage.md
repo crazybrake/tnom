@@ -646,6 +646,15 @@ the owner requires no plaintext sensitive data on disk. application file
 tests cover only application-managed outputs. protected OS swap, dumps,
 hibernation, terminal recording, backups, and volume access also matter.
 
+SQLCipher locks its memory with mlock (`cipher_memory_security`). on Linux
+the lock stops at the limit `ulimit -l` (often 8 MB). past it, the memory
+is not locked and can go to swap; SQLCipher still clears it on release.
+SQLCipher writes no log of this: its log is off (build flag
+`SQLCIPHER_OMIT_DEFAULT_LOGGING` in `.cargo/config.toml`, and
+`PRAGMA cipher_log = off` after each key), because its lines on stderr go
+over the screen of the terminal client. a warning in the client is open
+work in the backlog.
+
 the observed macOS host has FileVault and encrypted swap. verify the Linux
 guest and test environment separately. do not claim arbitrary deployments
 satisfy the complete requirement based on those observations.

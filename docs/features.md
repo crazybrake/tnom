@@ -12,6 +12,11 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 - one encrypted SQLCipher vault per profile: `im-core/src/vault.rs`.
   `profile.lock` lets one client at a time open a profile.
+- SQLCipher keeps its memory locked (`cipher_memory_security`) and writes
+  no log of its own: the build flag `SQLCIPHER_OMIT_DEFAULT_LOGGING` in
+  `.cargo/config.toml` and `quiet_sqlcipher_log` in `vault.rs`. without
+  them, each failed mlock gives a line on stderr over the terminal client.
+  test: `sqlcipher_writes_nothing_to_stderr` (`vault.rs`).
 - the history of each chat is out of the state record (stage 3c, part 1):
   `client/history.rs` (`Messages`, `load`, `store`, `forget`). each chat
   keeps its entries in chunks of 256 under `history/<chat id>/<n>`; a save
@@ -2211,9 +2216,10 @@ protocol, stored state, or live acceptance marks.
   `the_console_shows_what_the_server_does`.
 - server: each endpoint is `HOST:PORT` (`has_port`); test:
   `a_public_endpoint_with_no_port_is_refused`.
-- server: `check_onion` in `im-server/src/main.rs`, `deploy/tor/`. tests:
-  `server_process.rs` (`an_onion_public_endpoint_is_accepted`,
-  `a_short_onion_name_is_refused`,
+- server: `check_onion` in `im-server/src/main.rs`; the setup on Ubuntu,
+  macOS, and in Docker in [tor-server.md](tor-server.md) (`deploy/tor/`,
+  `deploy/tnomd/Dockerfile`). tests: `server_process.rs`
+  (`an_onion_public_endpoint_is_accepted`, `a_short_onion_name_is_refused`,
   `an_onion_server_with_a_direct_objects_endpoint_is_refused`).
 
 ## open work

@@ -16,7 +16,7 @@ last stages: removal fixes and server statistics, the load tests (report in
 [load.md](../load.md)), the security residuals of device removal, and the
 fixes from the load tests are merged to `master`. the iOS branches
 `feat/ios-swipe-mask` and `feat/ios-message-menu` are merged too
-(`33e1a33`); iOS stays out of 0.1.
+(`33e1a33`). the iOS client is in 0.1 (2026-12-13), not in the App Store.
 
 Tor (onion servers and bridges) is merged to `master` (2026-12-11).
 
@@ -153,7 +153,7 @@ the iOS client is in `master` (its work branch `feat/ios-client` is
 merged), with its [design](specs/2026-11-14-ios-client-design.md) and
 [implementation plan](plans/2026-11-14-ios-client.md). new iOS work goes on
 short branches, as `feat/ios-message-menu`; the live checks of the owner
-are open. iOS remains outside release 0.1.
+are open. the iOS client is in release 0.1, not in the App Store.
 
 ## links and references
 

@@ -5,11 +5,12 @@
 1. coding style see docs/rules/code.md
 1. documentation: each change that adds or changes a feature or a component
    updates the documentation in the same change: README.md (current status,
-   usage), docs/features.md, and each matching document under docs/
-   (protocol, storage, threat model, standards). each program parameter (a
-   flag of `tnom`, `tnom-gui`, `tnomd`, or a server setting) has its
-   default and an example in README.md and in the matching document under
-   docs/.
+   and the examples of usage when the main path changes), docs/usage.md
+   (the reference), docs/features.md, and each matching document under
+   docs/ (protocol, storage, threat model, standards). each program
+   parameter (a flag of `tnom`, `tnom-gui`, `tnomd`, or a server setting)
+   has its default and an example in docs/usage.md and in the matching
+   document under docs/.
 1. user documents: [ABOUT.md](ABOUT.md) tells a person what tnom does and
    what it does not do yet. a change that changes what a person can do,
    see, or must keep in mind (a feature, a limit, a platform, a release
@@ -163,7 +164,7 @@ do not read whole directories. read only the lines that the task needs.
 | tree of a large group out of its welcome | [`tree_object.rs`](crates/im-core/src/client/tree_object.rs) |
 | VOPRF tokens | [`crates/im-token/src/lib.rs`](crates/im-token/src/lib.rs) |
 | TCP and pinned TLS | [`tls.rs`](crates/im-net/src/tls.rs), [`connector.rs`](crates/im-net/src/connector.rs), [`mailbox.rs`](crates/im-net/src/mailbox.rs) |
-| Tor: onion path, Arti, bridges | [`onion.rs`](crates/im-net/src/onion.rs), [`crates/im-tor/`](crates/im-tor/src/lib.rs), [`client/tor.rs`](crates/im-core/src/client/tor.rs), [`im-app tor.rs`](crates/im-app/src/tor.rs), [`deploy/tor/`](deploy/tor/compose.yaml) |
+| Tor: onion path, Arti, bridges | [`onion.rs`](crates/im-net/src/onion.rs), [`crates/im-tor/`](crates/im-tor/src/lib.rs), [`client/tor.rs`](crates/im-core/src/client/tor.rs), [`im-app tor.rs`](crates/im-app/src/tor.rs), [`deploy/tor/`](deploy/tor/compose.yaml), [server setup](docs/tor-server.md) |
 | log service | [`crates/im-server/src/lib.rs`](crates/im-server/src/lib.rs) |
 | server executable | [`crates/im-server/src/main.rs`](crates/im-server/src/main.rs) |
 | server access, statistics | [`access.rs`](crates/im-server/src/access.rs), [`stats.rs`](crates/im-server/src/stats.rs) |
@@ -192,9 +193,10 @@ do not read whole directories. read only the lines that the task needs.
 1. commit messages: one line summary, after empty line: short description,
    then bullet list with *why*, not only *what* was changed. line length <=
    75
-1. README.md is for people: status, build, and usage. update it with each
-   significant change; put task rules and file maps in this file and in
-   `docs/`, not in README.md.
+1. README.md is for people: a short status, principles, build, and examples
+   of the main usage. the full reference of the programs is in
+   docs/usage.md. update them with each significant change; put task rules
+   and file maps in this file and in `docs/`, not in README.md.
 1. the owner merges to `master` and pushes. do not merge, push, or rewrite
    history unless the owner asks.
 1. do not commit `TODO.md`, `cont.txt`, `images/`, or `vouchers.txt`: they
@@ -205,6 +207,7 @@ do not read whole directories. read only the lines that the task needs.
 - [architecture: how the system runs](docs/architecture.md)
 - [model: chats, people, devices](docs/model.md)
 - [code map](docs/code-map.md)
+- [usage: commands, options, settings](docs/usage.md)
 - [testing](TESTING.md)
 - [plans and designs](docs/superpowers/README.md)
 - [feature map](docs/features.md)

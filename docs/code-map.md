@@ -190,7 +190,8 @@ iOS). `im-app` uses `im-server` only in its tests.
 ## im-server
 
 - [`main.rs`](../crates/im-server/src/main.rs): the `tnomd` executable and
-  its options ([README](../README.md#usage) gives each option).
+  its options ([usage](usage.md#options-of-the-programs) gives each
+  option).
 - [`lib.rs`](../crates/im-server/src/lib.rs): `QueueService`, logs,
   requests, and the server features.
 - [`net.rs`](../crates/im-server/src/net.rs): the async connection layer of

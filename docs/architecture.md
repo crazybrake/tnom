@@ -150,6 +150,56 @@ no network revocation, thread, timer, or own-device sync record.
 
 ## the worker and the screens
 
+the worker sends `Event::Connecting(true)` before each `Client::sync` and
+`Event::Connecting(false)` after it, including cancelled or failed passes.
+`AppState::connecting` records this in-memory attempt boundary. a new open
+or foreground resume also sets `connection_pending` until a new
+`Event::Update` arrives, so iOS does not reuse the old online confirmation
+while Tor reconnects. `Command::NetworkActive` carries an in-memory
+foreground generation. the worker sends `Event::NetworkResumed` for that
+generation after finishing older work and before its new pass. until the
+matching acknowledgment arrives, late health updates cannot confirm the
+connection and old attempt-start events are ignored. session pause clears
+progress immediately; lock and stop clear it too. iOS combines the active
+pass with per-server snapshot health. a normal sync of an online server
+does not show reconnection. the indication adds no network call, timer,
+thread, stored field, or retry schedule change.
+
+all clients use `im-app::sync_status` for per-server and history text.
+mailboxes keep an in-memory map of gateways that answered a finished pass.
+confirmation is bound to the endpoint and pinned key and is dropped on
+local removal, so a reused gateway slot cannot inherit it.
+`GatewayView::confirmed` distinguishes an unused gateway from a healthy
+one; another gateway answering is not confirmation for it. foreground
+refresh still takes precedence over this last confirmation. `HistoryView`
+exposes a computed phase, the self-group gateway, known blocked local
+chats, and authenticated part counts. pending chat arrivals or outgoing
+chat transfers can hold history back. the primary can name the blocked chat
+and an old peer or read-only reason from `TransferView`. connection failure
+is shown separately and does not erase verified work.
+`Client::history_received` is in memory only: a verified final part sets
+it, and an explicit history request clears it. the in-memory
+`history_request_pending` keeps an explicit request visible until its
+verified result. queued primary requests stay visible before log creation.
+reopening a profile cannot infer completion from an absent incoming
+transfer. no wire or stored field, network call, timer, or scheduling rule
+changes for this indication.
+
+personal invitation jobs carry a view ID, form token, and pinned server
+key. the worker resolves that key again before using the existing core
+operation. a private pending owner keeps a dismissed request busy until its
+own response arrives, without clearing another operation's busy flag. late
+results adopt successful state without auto-selecting a chat, but only the
+matching visible form can show the code or safe error. lock drops the form
+and its output. this path leaves legacy desktop commands intact.
+
+iOS personal invitations reuse the native participant ABI and navigation
+coordinator. the form can open with no active chat; native fields stay on
+the page while worker snapshots change. a consumed source token opens one
+view-bound session. a failed handoff clears only that source. all creation
+work stays on the worker; native views only submit values and show scoped
+results. no timer or stored state is added by the new page.
+
 `im-app` (`crates/im-app/src/worker.rs`) runs the core on one worker thread
 for each open profile:
 

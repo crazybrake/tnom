@@ -316,6 +316,16 @@ impl Sidebar {
         event: &gpui::ScrollEvent,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self
+            .rows
+            .iter()
+            .find(|row| row.id == chat)
+            .is_none_or(|row| row.saved)
+        {
+            self.swipe = None;
+            self.swiping = None;
+            return false;
+        }
         let delta = event.delta.pixel_delta(px(1.));
         if event.touch_phase == gpui::TouchPhase::Started {
             let base = self
@@ -790,7 +800,7 @@ impl Sidebar {
                     this.request_menu(menu_id.clone(), event.position, cx)
                 }),
             );
-        if !phone {
+        if !phone || row.saved {
             return content.into_any_element();
         }
         let chat = row.id.clone();
@@ -869,7 +879,7 @@ impl Render for Sidebar {
         let t = theme::text_tokens(cx);
         let state = &self.bridge.read(cx).session.state;
         let progress = phone
-            .then(|| crate::model::header::tor_connection(state, None))
+            .then(|| crate::model::header::phone_connection(state, None))
             .flatten();
         let (mut dot, online) = match state.online {
             Some(true) => (theme.success, "online"),
@@ -881,42 +891,61 @@ impl Render for Sidebar {
         };
         let busy = progress.as_ref().is_some_and(|hint| hint.connecting());
         if let Some(hint) = &progress {
-            dot = if hint.connecting() {
-                theme.warning
-            } else {
-                theme.danger
-            };
+            dot = if hint.warns() { theme.danger } else { theme.warning };
         }
         let indicator = div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_1()
-            .when(progress.is_some(), |el| {
-                el.debug_selector(|| "app-connection-progress".into())
-            })
             .when(busy && !cx.reduce_motion(), |el| {
                 el.child(
-                    gpui_component::spinner::Spinner::new()
-                        .with_size(gpui_component::Size::Small)
-                        .color(dot),
+                    div()
+                        .debug_selector(|| "app-connection-spinner".into())
+                        .child(
+                            gpui_component::spinner::Spinner::new()
+                                .with_size(gpui_component::Size::Small)
+                                .color(dot),
+                        ),
                 )
             })
             .when(!busy || cx.reduce_motion(), |el| {
                 el.child(div().size(px(8.)).rounded_full().bg(dot))
             })
             .child(
-                progress
-                    .as_ref()
-                    .map(|hint| hint.short_text())
-                    .unwrap_or(online),
+                div()
+                    .min_w_0()
+                    .when(!phone, |text| text.truncate())
+                    .child(
+                        progress
+                            .as_ref()
+                            .map(|hint| hint.short_text())
+                            .unwrap_or_else(|| online.into()),
+                    ),
+            );
+        let has_detail =
+            progress.as_ref().is_some_and(|hint| hint.detail().is_some());
+        let indicator = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(progress.is_some(), |el| {
+                el.debug_selector(|| "app-connection-progress".into())
+            })
+            .child(indicator)
+            .when_some(
+                progress.as_ref().and_then(|hint| hint.detail()),
+                |line, detail| line.child(div().child(detail)),
             );
         let status = div()
             .id("status")
             .flex()
             .items_center()
             .gap_1()
+            .min_w_0()
             .debug_selector(|| "connection-indicator".into())
             .text_size(t.text_small)
+            .when(phone, |status| status.line_height(t.text_small * 1.35))
             .text_color(theme::muted_text(cx))
             .child(indicator)
             .when(!phone, |status| {
@@ -924,28 +953,45 @@ impl Render for Sidebar {
                     |_, _, _, cx| cx.emit(HeaderPressed::Status),
                 ))
             });
+        let stacked = phone && progress.is_some();
+        let title = div()
+            .id("list-title")
+            .debug_selector(|| "chat-list-title".into())
+            .when(!stacked, |title| title.flex_1())
+            .text_size(t.text_title)
+            .when(phone, |title| title.line_height(t.text_title * 1.35))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child("Chats")
+            .when(phone, |title| {
+                title.on_click(cx.listener(|this, _, _, cx| {
+                    this.reveal_search(cx);
+                }))
+            });
+        let heading = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .when(stacked, |heading| heading.flex_col())
+            .when(!stacked, |heading| heading.items_center().gap_1())
+            .child(title)
+            .child(status);
+        let height = if phone && has_detail {
+            t.header_height
+                .max((t.text_title + t.text_small * 2.) * 1.35 + px(8.))
+        } else {
+            t.header_height
+        };
         let header = div()
-            .h(t.header_height)
+            .debug_selector(|| "chat-list-header".into())
+            .min_h(height)
+            .when(!phone, |header| header.h(height))
+            .when(phone, |header| header.py(t.space[0]))
             .flex_none()
             .px(t.space[2])
             .flex()
             .items_center()
             .gap(t.space[1])
-            .child(
-                div()
-                    .id("list-title")
-                    .debug_selector(|| "chat-list-title".into())
-                    .flex_1()
-                    .text_size(t.text_title)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Chats")
-                    .when(crate::mobile::is_phone(cx), |title| {
-                        title.on_click(cx.listener(|this, _, _, cx| {
-                            this.reveal_search(cx);
-                        }))
-                    }),
-            )
-            .child(status)
+            .child(heading)
             .child(
                 div()
                     .relative()
@@ -999,6 +1045,7 @@ impl Render for Sidebar {
                 cx,
             ))
             .child(header)
+            .child(super::sync_status::strip(&self.bridge, self.view, cx))
             .when(!phone || self.search_open, |list| {
                 let row = div()
                     .debug_selector(|| "chat-list-search".into())
@@ -1099,6 +1146,40 @@ impl Render for Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn phone_saved_row_cannot_reveal_delete(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            let mut saved = chat("s", "Saved messages");
+            saved.saved = true;
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![saved, chat("d", "Normal")]);
+            b.session.state.online = Some(true);
+            b
+        });
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            Sidebar::new(bridge, ViewId::MAIN, window, cx)
+        });
+        cx.simulate_resize(size(px(390.), px(700.)));
+        cx.run_until_parked();
+        sidebar.update(cx, |s, cx| {
+            let event = gpui::ScrollEvent {
+                delta: gpui::ScrollDelta::Pixels(point(px(-80.), px(0.))),
+                touch_phase: gpui::TouchPhase::Started,
+                ..Default::default()
+            };
+            assert!(!s.swipe_row("s".into(), &event, cx));
+            assert!(s.swiping.is_none());
+            assert!(s.swipe.is_none());
+            assert!(s.swipe_row("d".into(), &event, cx));
+        });
+    }
 
     #[gpui::test]
     fn vertical_scroll_drops_stale_horizontal_capture(

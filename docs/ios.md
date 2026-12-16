@@ -8,6 +8,36 @@ is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
+message text uses the full bubble width. time and delivery metadata wrap
+onto the next row when needed, rather than narrowing every line of text.
+short messages keep their time inline. the same rule applies on macOS.
+
+Saved messages does not offer Delete chat or Rename, and its row cannot
+swipe to a delete button. individual notes keep their existing edit and
+delete actions. the saved identity flag controls this, so another chat with
+the same name keeps its normal actions.
+
+the chat list and open chat header show `Connecting…` on first open and
+`Reconnecting…` after a network pause or a failed attempt. the label
+appears as soon as the profile opens or network work resumes. a spinner
+runs only while the worker attempts a sync; reduced motion keeps the text
+without animation. onion attempts show `Connecting to Tor… N%` during
+bootstrap. the normal online indicator stays in its original position
+beside Chats and before the new-chat button. only connection progress uses
+the extra connection line. a separate shared status strip shows the
+connected-server count and initial history state. tap it for each server,
+known blocked chats, and a failed-history retry. this same information is
+available in the macOS and terminal clients.
+
+a failed attempt shows `Server unavailable` with `Retrying automatically`
+on a second line until the next attempt. the list says
+`Some servers unavailable` if another server still works. each chat uses
+its own server. a successful refresh restores the usual header. routine
+online sync does not flash a connection label. the app cannot tell that an
+outage is permanent. these labels describe the recovery pass, not
+individual socket dials. a server halted for a security check is not
+described as retrying.
+
 the shared views cover profile/server onboarding, device linking, chats,
 groups, invitations, verification, search, names, admission, roles,
 deletion, history, drafts, and receipts. permission checks and encrypted
@@ -356,9 +386,27 @@ text. copy/share/QR retain the full code. leaving a pending creation page
 cancels automatic chat opening; the eventual group remains in the list.
 native pages close when the profile locks.
 
-**Invite someone** retains its centered form and operation-local server
-selector. the invitation label is shortened there too. the selected chat
-stays open if the person navigates while creation is pending. the list
+**Invite someone** opens a native full-screen inset-grouped page, with the
+same push/pop and swipe-back navigation as chat Info. Server comes first
+and opens a dedicated list with a checkmark. the selected name and full
+address remain above the keyboard, in portrait and landscape. a sole
+eligible server is selected visibly; several need an explicit choice. no
+eligible server leaves Create disabled with a reason.
+
+Private chat is the default kind. Server access also gives server access
+and uses one invitation; its eligibility reason is shown when blocked. the
+name is for the own chat list (up to 64 UTF-8 bytes); the optional
+recipient note is at most 32 UTF-8 bytes. field validation and the selected
+server control the same Create action for tap and Return. Tab and Shift-Tab
+move between the fields; Escape has native commands, with physical-keyboard
+acceptance still pending because of the simulator injection limitation.
+
+creation shows progress and blocks duplicate submission. an inline error
+keeps name, note, kind, and server for retry. the ready code opens the
+native QR/Copy/Share page; text is compact while each operation uses the
+full payload. Back or lock discards presentation of late results, and a
+successful job can update the chat list without opening a chat. desktop and
+unsupported-native phone fallback paths keep the shared form. the list
 springs back at its scroll limits. the Chats plus button waits for the
 result before another action can open. after unlocking, iOS restores the
 last open chat or returns to the chat list if the list was open.
@@ -558,6 +606,8 @@ account enrollment, distribution, and App Store submission are separate.
 ## native boundary and backend
 
 the iOS Home Screen shows Trust No One with the [Matrix icon][app-icon].
+the shared first-start and password screens embed this app icon instead of
+the old text in a circle.
 
 `apps/ios/rust` is a standalone Cargo package that depends on the shared
 workspace crates. desktop builds do not prepare or compile this package.

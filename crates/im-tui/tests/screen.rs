@@ -198,6 +198,7 @@ fn bottom_line_shows_offline_when_the_server_of_the_chat_is_down() {
     let (mut state, mut ui) = open(vec![on_old]);
     state.online = Some(true);
     state.snapshot.gateways = vec![GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -597,6 +598,7 @@ fn status_panel_lists_each_gateway_with_its_invitations() {
     );
     let mut shot = snapshot(vec![chat("a", "bob")]);
     shot.gateways = vec![im_core::client::GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -1361,6 +1363,7 @@ fn the_status_line_shows_tor_progress() {
 fn status_names_the_path_of_each_server() {
     use im_core::client::GatewayView;
     let gateway = |id, name: &str, endpoint: &str, problem| GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -1394,4 +1397,45 @@ fn status_names_the_path_of_each_server() {
     assert!(hidden.contains("waiting for Tor"), "{hidden}");
     let plain = text.lines().find(|l| l.contains("plain")).unwrap();
     assert!(!plain.contains("Tor"), "{plain}");
+}
+
+#[test]
+fn history_progress_is_visible_without_opening_settings() {
+    use im_core::client::{HistoryPhase, HistoryView};
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.snapshot.history = Some(HistoryView {
+        from: "Laptop".into(),
+        failed: false,
+        gateway: 0,
+        waiting_chats: Vec::new(),
+        phase: HistoryPhase::WaitingSource,
+    });
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("Waiting for history from Laptop"), "{text}");
+    state.snapshot.history.as_mut().unwrap().phase =
+        HistoryPhase::Complete;
+    let text = screen(40, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("History received"), "{text}");
+}
+
+#[test]
+fn long_sync_status_details_remain_reachable_by_scrolling() {
+    use im_app::state::Panel;
+    use im_core::client::{HistoryPhase, HistoryView};
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.snapshot.history = Some(HistoryView {
+        from: "A source device with a long name".into(),
+        failed: false,
+        gateway: 0,
+        waiting_chats: Vec::new(),
+        phase: HistoryPhase::Receiving { parts: 123 },
+    });
+    state.dispatch(im_app::action::Action::Status);
+    assert!(matches!(state.view().panel, Panel::Status));
+    let first = screen(40, 12, &state, &mut ui).join("\n");
+    assert!(first.contains("PgUp/PgDn"), "{first}");
+    ui.panel_scroll = 1000;
+    let last = screen(40, 12, &state, &mut ui).join("\n");
+    assert!(last.contains("Waiting for history server"), "{last}");
+    assert_ne!(first, last);
 }

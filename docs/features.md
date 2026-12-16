@@ -613,6 +613,70 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- native iOS Invite someone:
+  `im-gui/src/views/root/participant/invitation.rs` and
+  `apps/ios/native/InviteSomeone.m` provide a chat-independent form,
+  explicit pinned server choice, invitation kinds, validation, progress,
+  retained fields on retry, and existing QR/Copy/Share output. tests:
+  `native_invitation_*` in GUI participant/root modules and
+  `testInvitation*` in the native participant suite. hardware Escape keeps
+  the existing software-keyboard-session skip and needs a live check.
+
+- view-bound personal invitation output: `im-app/src/action.rs`, `view.rs`,
+  `worker.rs`, and `state/personal_invitation.rs` bind requests and results
+  to a view, form token, and pinned server. app view tests
+  `personal_invitation_*`, `dismissed_personal_invitation_*`, and
+  `locking_discards_personal_invitation_output_and_ownership` check late
+  output and retry. worker tests `personal_invitation_*` check both kinds
+  on the chosen service and reject removed servers or missing budget.
+
+- message wrapping: shared GUI `views/feed.rs` wraps time/status metadata
+  onto its own row when it would narrow the text. short messages keep the
+  time inline, and incoming text stays aligned below the sender. tests:
+  `a_fitting_word_does_not_wrap_to_make_room_for_the_time` and
+  `a_sender_name_keeps_short_message_text_at_the_left`.
+
+- connection and history visibility on all clients:
+  `im-core/src/client/history_move.rs` exposes `HistoryPhase`, its gateway,
+  known blocking chats, and verified part counts;
+  `im-app/src/sync_status.rs` supplies common text. GUI
+  `views/sync_status.rs` shows the summary and opens Status; terminal
+  `view/frame.rs` keeps history visible and `view/panels.rs` lists each
+  server. confirmed completion is session-local. tests:
+  `history_progress_distinguishes_waiting_and_completion` and the
+  history-move evidence suite,
+  `queued_history_stays_visible_when_log_creation_is_unavailable`,
+  `one_gateway_down_leaves_the_others_working`,
+  `a_peer_with_an_old_client_keeps_the_chat_waiting`, GUI
+  `sync_visibility_tests`, `phone_sync_details_open_and_escape_closes`,
+  `desktop_sync_details_scroll_inside_a_short_window`, and terminal
+  `history_progress_is_visible_without_opening_settings`.
+
+- the shared
+  [first-start and password screens](../crates/im-gui/src/views/onboarding.rs)
+  embed the existing app icon instead of a separate text mark.
+
+- iOS service connection progress: the
+  [header model](../crates/im-gui/src/model/header.rs) combines worker
+  attempt events, pending foreground refresh, and the last health of each
+  server. [session](../crates/im-app/src/session.rs) marks a newly opened
+  or resumed profile as awaiting fresh health.
+  [chat header](../crates/im-gui/src/views/header.rs) and
+  [chat list](../crates/im-gui/src/views/sidebar.rs) show first connection,
+  reconnection, Tor bootstrap, and automatic retry waits. healthy chats
+  remain independent of another server's failure. after recovery, online
+  returns to its original row beside Chats and before the new-chat button.
+  tests: `connection_attempt_events_cover_failure_and_recovery`,
+  `connection_attempts_clear_on_pause_lock_and_worker_loss`,
+  `resume_marks_old_online_state_unconfirmed_before_worker_reply`,
+  `resume_does_not_confirm_health_from_before_the_pause`,
+  `late_pre_pause_health_cannot_confirm_the_resumed_connection`,
+  `phone_connection_tracks_attempt_wait_retry_and_recovery`,
+  `phone_connection_does_not_reuse_online_after_a_pause`,
+  `phone_connection_keeps_healthy_servers_independent`,
+  `phone_connection_shows_tor_only_during_an_affected_attempt`, and
+  `phone_service_connection_fits_narrow_headers_and_recovers`.
+
 - [iOS simulator launcher](../apps/ios/run.sh) uses the built bundle ID and
   replaces an older running process. local signing overrides cannot make it
   launch a different installed copy. regression:
@@ -1091,11 +1155,13 @@ change. the state is of 2026-11-21. the file of each module is in the
 - iOS chat actions: [new_chat.rs][ios-views-new_chat-rs] opens the Chats
   actions panel in the center from the plus button and closes on a tap
   outside. it offers Create group and Invite someone when the profile has
-  access, then Paste the code and Settings. the creation and invitation
-  forms open as rounded centered sheets with the keyboard ready for their
-  required title or name. the group title and Create share a row in
-  landscape. a successful creation opens the new group directly unless a
-  chat was selected while waiting. the new group always appears in the
+  access, then Paste the code and Settings. supported iOS creation and
+  personal invitation forms use native navigation. Invite someone puts
+  Server first, with a separate checkmarked list and pinned identity above
+  the keyboard. it preserves fields on inline error and uses the shared
+  view/token-bound result; unsupported-native and desktop paths keep their
+  existing forms. a successful creation opens the new group directly unless
+  a chat was selected while waiting. the new group always appears in the
   list. the phone list uses the message feed's scroll bounce at its edges.
   Paste the code reads the clipboard in the action panel and imports a
   valid code. a group link opens a confirmation with an optional note. a
@@ -2008,7 +2074,12 @@ protocol, stored state, or live acceptance marks.
   `Client::saved_chat`, `send_note`, `delete_note`, self events `note` and
   `note_deleted`). the chat comes at its first use (an open, a note of
   another own device, a moved history), is first in each list, and has no
-  peer, no Info, and no "unverified" mark. a profile with no self group
+  peer, no Info, and no "unverified" mark. GUI menus and phone swipes
+  exclude chat rename and deletion for the saved flag; message actions are
+  unchanged. regressions: `saved_chat_menus_exclude_unsupported_actions`,
+  `an_ordinary_chat_named_saved_messages_keeps_its_actions`,
+  `phone_saved_row_cannot_reveal_delete`, and
+  `phone_saved_chat_has_no_chat_action_menu`. a profile with no self group
   makes it at the first open. the notes move with the history under the
   group ID of the self group. screens: `/saved` (`Action::OpenSaved`,
   `Event::Opened`), "Saved messages" in the New menu of `tnom-gui` and the

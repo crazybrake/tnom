@@ -10,6 +10,74 @@ of each stage or plan, and before each merge to `master`. at each read,
 remove the done items, and name to the owner each item that is a defect or
 that the current work touches. an item that nobody reads is lost.
 
+## iOS review of 2026-12-16
+
+owner requests from a 39-item iOS review. original item numbers are kept
+for traceability. this is a record of future work, not an implementation
+plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
+11, 14, 18, 20, 21, 30, 34, and 36) are recorded in the
+[live review bug list](../BUGS.md#ios-live-review-of-2026-12-16).
+
+- item 2: move Settings to native iOS controls. include the existing
+  [unidentified transfer rows](../BUGS.md#settings-shows-unidentified-duplicate-chat-transfer-statuses).
+  this continues the [native UI direction](#native-ui-for-the-ios-client).
+- item 4: use different colors for aliases and names so that a person can
+  distinguish them. decide the exact locations and accessible colors.
+- item 5: remove "note:". clarify whether the request concerns the label,
+  the note field, or another display before implementation.
+- item 7: replace the entry window with Close/Unlock. design the desired
+  entry and unlock presentation; the replacement was not specified.
+- item 9: "edit". retain this request as supplied; the object to edit and
+  the missing or incorrect behavior need clarification.
+- item 10: server for Saved messages. clarify the intended server choice
+  and behavior with several servers; no storage or routing decision yet.
+- item 12: allow the message editor to expand to the full screen.
+- item 13: help. define the desired help content and entry point.
+- item 15: close search by scrolling. clarify whether scrolling dismisses
+  the keyboard, the search interface, or both, and which gesture does it.
+- item 16: search in chats. clarify the missing capability and whether this
+  means one chat, all chats, or finding a chat in the list.
+- item 17: backup and restore. extend the existing
+  [profile backup and restore task](#a-backup-of-a-profile-and-its-restore)
+  with native iOS entry points and flows; retain its security constraints.
+- item 19: text formatting. define supported formatting and editing,
+  display, and cross-client behavior before choosing a stored format.
+- item 22: remove manual shortcut handling in favor of standard platform
+  behavior. identify the handlers and retain needed keyboard access.
+- item 23: message selection mode with actions such as delete and copy.
+  extend the existing
+  [message-list editing task](#edit-the-message-list-in-the-gui) and
+  [chat-menu entry point](#ios-chat-menu-opens-message-list-editing-and-chat-clearing).
+  define which actions apply to mixed selections and deletion scope.
+- item 24: use a native iOS text field for the search query. address the
+  keyboard occlusion and composer issues in bug items 20 and 21.
+- item 25: internationalization and localization. the owner wrote "i10n,
+  l18n"; record the intent as i18n/l10n and define languages later.
+- item 26: add image icons for chats.
+- item 27: add chat themes; coordinate with the
+  [existing theme task](#the-look-of-the-gui-as-a-theme).
+- item 28: add disappearing messages. define expiry, offline devices,
+  synchronization, and retained backups before implementation.
+- item 29: add temporary chats that self-destruct after a set time. define
+  what expires, who chooses the time, and effects on each device. keep this
+  separate from the lifetime of individual messages in item 28.
+- item 31: remove the "2 of 2 servers connected" text. coordinate this with
+  item 32 and the reported connection-indicator jumping in item 11.
+- item 32: connection status. review the current indication with the owner;
+  the exact replacement or missing information is not specified.
+- item 33: replace the menu opened by + with a suitable iOS menu;
+  investigate native presentation as the owner suggests.
+- item 35: place the chat menu by its trigger, as in WhatsApp, rather than
+  in the center of the screen. replace + with an ellipsis, possibly inside
+  a circle. settle placement together with item 33.
+- item 37: decide whether the "Message deleted" text is needed.
+- item 38: add fuzz testing. first choose targets, invariants, and a
+  bounded run method; the request did not specify a component.
+- item 39: study the Signal server and compare its ideas with tnom's
+  design. record useful and unsuitable choices with reasons and explicit
+  privacy and architecture tradeoffs. this is research, not an approved
+  change of architecture or a request to copy code.
+
 ## locked memory of SQLCipher past `ulimit -l`
 
 `cipher_memory_security` makes SQLCipher lock each of its allocations with
@@ -48,6 +116,7 @@ fix: find if the lock outlives the `Vault`, for example with a loop of open
 and close while another thread starts processes. if so, give the lock a
 short retry, or run the crash tests in their own test file.
 
+## gateways and invitation onboarding
 
 the [gateway design][gateways] records the owner discussion of 2026-11-13:
 full access by invitation, independent gateways in one client, a
@@ -1161,6 +1230,50 @@ about the screen that makes a contact code or an invitation with access:
    that deletes what was made (a spent invitation cannot come back; say so
    before an invitation with access is made).
 
+## prioritize saved notes during initial history transfer
+
+owner request, 2026-12-13: personal notes should arrive before the bulk
+history of ordinary chats when linking a new device. keep live message
+delivery responsive while history moves.
+
+code check: `history_move::chat_list` already places saved notes first, and
+`next_part` follows that order. however, `due_devices` waits for all chat
+transfers to finish before starting automatic history upload. the receiver
+also waits for offered chats before downloading history. see the stage 3c
+part 3 follow-up about a chat in `Waiting(OldPeer)` holding back all
+history.
+
+check whether saved notes can arrive independently of unfinished ordinary
+chat transfers. this needs a transfer design; no scheduling change is
+approved here. saved-first order alone does not prove a transfer starts or
+finishes on live devices.
+
+connection/history visibility is implemented in the
+[all-client visibility stage](superpowers/plans/2026-12-13-sync-visibility.md).
+the owner confirmed that history eventually arrived; the earlier delay was
+not diagnosed. automated checks cover per-server state and history waiting.
+a live mixed-server check is still needed: one server reachable and another
+unavailable. keep completed work while retrying unavailable work, and do
+not mark a whole profile ready because one server connected.
+
+## acknowledge a history request when no entries can move
+
+code inspection during visibility work, 2026-12-13: `upload_history` drops
+an ask when no chat has a movable entry, without notifying the receiver. an
+explicit request can therefore wait for a response that will not come. use
+a completion indication that does not spend a chat token merely to report
+an empty history. this needs a transfer design; the current visibility
+change adds no wire event or network operation.
+
+## chat-list tabs or folders
+
+owner request, 2026-12-13: organize chats in the user interface with tabs
+or folders. provide views by server, by chat kind (groups and direct
+chats), a custom selection made by the user, and All for all chats.
+
+whether these are tabs, folders, or another presentation remains open. this
+is a backlog idea; no implementation is requested yet.
+
 ## the chat list in a narrow window
 
 wishes of the owner, 2026-11-19, for `tnom-gui`:
@@ -2129,11 +2242,11 @@ found on 2026-12-10 while testing the UIKit participant screen. XCTest
 the software-keyboard simulator session. temporary event tracing showed no
 `UIPress` or custom command eligibility callback in the field; the field
 retained keyboard focus. Return and touch/swipe navigation pass. the
-hardware-Escape UI test skips software-keyboard sessions and remains a live
-check with a physical keyboard. UIKit Escape commands retain native editing
-shortcuts; do not treat a simulated Escape as verified hardware input until
-the responder receives it. the cause of the injection failure is not
-established.
+hardware-Escape UI tests (participant and personal invitation) skip
+software-keyboard sessions and remain a live check with a physical
+keyboard. UIKit Escape commands retain native editing shortcuts; do not
+treat a simulated Escape as verified hardware input until the responder
+receives it. the cause of the injection failure is not established.
 
 ## faint input text outside an iOS form
 

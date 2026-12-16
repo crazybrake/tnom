@@ -45,30 +45,135 @@ pub(super) struct HistoryOut {
     pub sent: bool,
 }
 
-/// The move of the history to this device, for the screens.
+/// Confirmed history work, independent of server connection health.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryView {
-    /// The name of the device that sends it.
-    pub from: String,
-    /// The move failed; "Get older messages" asks again.
-    pub failed: bool,
+pub enum HistoryPhase {
+    Queued,
+    /// A gate on unfinished chat transfers, not a network diagnosis.
+    WaitingChats(usize),
+    WaitingSource,
+    Receiving {
+        parts: u64,
+    },
+    Sending {
+        parts: u64,
+    },
+    Failed,
+    /// The last part verified during this open session.
+    Complete,
 }
 
-/// The view of the move of the history to this device, if one runs.
-pub(super) fn view(state: &State) -> Option<HistoryView> {
+/// History work for the screens; not a wire or stored format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryView {
+    pub from: String,
+    pub failed: bool,
+    pub gateway: GatewayId,
+    pub phase: HistoryPhase,
+    /// Known local chats that hold back this transfer.
+    pub waiting_chats: Vec<super::ChatId>,
+}
+
+pub(super) fn view(
+    state: &State,
+    completed: bool,
+    requested: bool,
+) -> Option<HistoryView> {
+    use HistoryPhase::*;
     let own = state.own.as_ref()?;
-    let incoming = own.history_in.as_ref()?;
-    let from = own
-        .devices
-        .as_ref()
-        .and_then(|list| {
-            list.devices.iter().find(|d| d.leaf == incoming.from)
-        })
-        .map_or_else(
+    let devices = own.devices.as_ref()?;
+    let primary = devices.primary == own.leaf;
+    let source = own.history_in.as_ref().map_or_else(
+        || devices.primary.clone(),
+        |incoming| incoming.from.clone(),
+    );
+    let phase = if let Some(incoming) = &own.history_in {
+        if incoming.failed {
+            Failed
+        } else if !own.arrivals.is_empty() {
+            WaitingChats(own.arrivals.len())
+        } else {
+            Receiving { parts: incoming.next.saturating_sub(1) }
+        }
+    } else if !primary {
+        if !own.arrivals.is_empty() {
+            WaitingChats(own.arrivals.len())
+        } else if requested
+            || own
+                .outbox
+                .iter()
+                .any(|event| matches!(event, SelfApp::HistoryAsk { .. }))
+            || state.chats.iter().any(|chat| {
+                chat.messages
+                    .first()
+                    .is_some_and(|entry| is_moved_line(entry))
+            })
+        {
+            WaitingSource
+        } else if completed {
+            Complete
+        } else {
+            return None;
+        }
+    } else if !own.history_out.is_empty() {
+        Sending {
+            parts: own
+                .history_out
+                .iter()
+                .map(|out| out.part.saturating_sub(1))
+                .sum(),
+        }
+    } else if !own.history_asks.is_empty() {
+        Queued
+    } else {
+        let waiting = own
+            .transfer
+            .iter()
+            .filter(|transfer| {
+                transfer.step != super::state::Step::Done
+                    && !own.history_done.contains(&transfer.device)
+            })
+            .count();
+        if waiting == 0 {
+            return None;
+        }
+        WaitingChats(waiting)
+    };
+    let from =
+        devices.devices.iter().find(|d| d.leaf == source).map_or_else(
             || "your other device".to_owned(),
             |d| d.name.clone(),
         );
-    Some(HistoryView { from, failed: incoming.failed })
+    let mut waiting_chats = Vec::new();
+    if matches!(phase, WaitingChats(_)) {
+        let gids: Vec<&[u8]> = if primary {
+            own.transfer
+                .iter()
+                .filter(|t| {
+                    t.step != super::state::Step::Done
+                        && !own.history_done.contains(&t.device)
+                })
+                .map(|t| t.gid.as_slice())
+                .collect()
+        } else {
+            own.arrivals.iter().map(|a| a.offer.gid.data()).collect()
+        };
+        for gid in gids {
+            if let Some(index) = chat_for(state, gid) {
+                let id = state.chats[index].id.clone();
+                if !waiting_chats.contains(&id) {
+                    waiting_chats.push(id);
+                }
+            }
+        }
+    }
+    Some(HistoryView {
+        from,
+        failed: phase == Failed,
+        gateway: own.gateway,
+        phase,
+        waiting_chats,
+    })
 }
 
 /// The history that this device takes from the primary. `cursor` is the
@@ -552,6 +657,8 @@ impl Client {
             Ok(finished)
         })?;
         if let Some((log, manage)) = done {
+            self.history_received = true;
+            self.history_request_pending = false;
             // The log goes with no wait; a failure leaves it to expire.
             let log = LogRef {
                 log,
@@ -726,6 +833,8 @@ impl Client {
             own.history_asked = true;
             state.save(conn)
         })?;
+        self.history_received = false;
+        self.history_request_pending = true;
         self.flush_self()
     }
 

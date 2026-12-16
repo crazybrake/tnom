@@ -186,6 +186,30 @@ whose chat is gone closes.
 | Cmd-comma | the Status sheet |
 | Cmd-W | close the window |
 
+## connection and history status
+
+iOS Invite someone uses a full-screen native page with a separate server
+list, explicit invitation kinds, inline retry, and QR/Copy/Share.
+
+the first-start and password screens show the app icon. Saved messages has
+no chat-delete or rename action; notes can still be edited or deleted.
+message text uses the full bubble width; the time moves to the next row
+when it would otherwise force an early text wrap.
+
+the iOS chat list and chat header show the first connection, reconnection,
+and automatic retry waits. opening a profile or returning from a network
+pause shows progress before the fresh server answer. onion connections show
+Tor bootstrap progress. an unavailable server does not mark chats on other
+working servers as offline. the normal online indicator stays beside Chats.
+
+all clients separate connection state from initial history transfer. the
+main screen shows how many servers are connected and whether older messages
+are waiting or arriving. Status lists each server and known blocking chats.
+verified parts are counted without an estimated percentage; completion
+appears only after the final part is checked in this session. the terminal
+opens details with `/status` and retries failed history with `/history`;
+the GUI opens Status from the connection and history strip.
+
 ## chats and groups
 
 when the other person leaves a direct chat, its history becomes read-only.
@@ -899,31 +923,36 @@ actions are available. Create group opens the keyboard. Return submits the
 title and opens the new group after creation if you are still in the chat
 list. if you open another chat while creation is pending, the new group
 appears in the list and your current chat stays open. the chat list springs
-back at its scroll limits. in landscape, the title and Create share a row
-above the keyboard. Invite someone and the rename forms open the keyboard
-for the name. **Rename** opens over the current screen and shows the new
-title locally once saved. in the `+` panel, choose **Paste the code** to
-use a code from the clipboard. a group link offers an optional note before
-joining. on iOS, invitation and device-link codes use the system font and
-can be copied or scanned as QR codes. tap outside an input sheet to dismiss
-it. the password screen has a switch for biometric unlock on future opens.
-open Info from the chat header or the **Info** action in the chat sheet.
-tap outside a member card or press Esc to close it. the phone group header
-shows the member count; your group name is in Info. the code-warning switch
-confirms its state with its check mark, without a success toast. use
-**Settings** there to choose chat colors and edit the chat name. the owner
-edits one shared group name; other members edit their local name and see
-the shared name as read-only. admin rights controls follow role
-permissions. **Invite** opens a centered sheet over the chat. tap outside
-to close it. phone keyboard dismissal covers taps in empty chat space as
-well as messages. targeted view tests pass, and the owner confirmed
-dismissal. on an external keyboard, Esc goes back one step. in the message
-field, Enter inserts a line break and Cmd-Enter sends. in text fields, use
-arrow keys to move the cursor and Shift to select. hold the software
-keyboard space bar and slide to move the cursor. drags that start in the
-message input or on a focused field's selection handles stay with text
-editing. password and ordinary text use separate native input objects
-across a mode change, so message input does not retain the password
+back at its scroll limits. the native navigation bar keeps Create above the
+keyboard. Invite someone opens a native page like chat Info. choose the
+server first; a sole eligible server is selected visibly, while several
+require a choice. Private chat is the default kind; Server access also
+gives access and uses one invitation. enter a name (up to 64 UTF-8 bytes)
+and an optional recipient note (up to 32 UTF-8 bytes). the fields stay on
+the page after a failed request. the ready code has QR, Copy, and Share
+controls. the rename forms open the keyboard for the name. **Rename** opens
+over the current screen and shows the new title locally once saved. in the
+`+` panel, choose **Paste the code** to use a code from the clipboard. a
+group link offers an optional note before joining. on iOS, invitation and
+device-link codes use the system font and can be copied or scanned as QR
+codes. tap outside an input sheet to dismiss it. the password screen has a
+switch for biometric unlock on future opens. open Info from the chat header
+or the **Info** action in the chat sheet. tap outside a member card or
+press Esc to close it. the phone group header shows the member count; your
+group name is in Info. the code-warning switch confirms its state with its
+check mark, without a success toast. use **Settings** there to choose chat
+colors and edit the chat name. the owner edits one shared group name; other
+members edit their local name and see the shared name as read-only. admin
+rights controls follow role permissions. **Invite** opens a centered sheet
+over the chat. tap outside to close it. phone keyboard dismissal covers
+taps in empty chat space as well as messages. targeted view tests pass, and
+the owner confirmed dismissal. on an external keyboard, Esc goes back one
+step. in the message field, Enter inserts a line break and Cmd-Enter sends.
+in text fields, use arrow keys to move the cursor and Shift to select. hold
+the software keyboard space bar and slide to move the cursor. drags that
+start in the message input or on a focused field's selection handles stay
+with text editing. password and ordinary text use separate native input
+objects across a mode change, so message input does not retain the password
 suggestion. native transition and Rust ownership checks pass. the owner
 confirmed password fallback without a crash. after password unlock, neither
 the group composer nor the new-group form showed a key icon or flickered

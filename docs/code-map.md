@@ -228,6 +228,8 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`watcher.rs`](../crates/im-app/src/watcher.rs): the watchers of a
   profile: a thread for each server with `watch-v1` that waits on `watch`
   and wakes the worker.
+- [`state/personal_invitation.rs`](../crates/im-app/src/state/personal_invitation.rs):
+  personal invitation request ownership, dismissal, and scoped output.
 - [`view.rs`](../crates/im-app/src/view.rs): the state of one window: open
   chat, search, panel.
 - [`onboard.rs`](../crates/im-app/src/onboard.rs): first start from a link
@@ -236,6 +238,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   chat, in memory only.
 - [`search.rs`](../crates/im-app/src/search.rs): case-insensitive search
   hits.
+- [`sync_status.rs`](../crates/im-app/src/sync_status.rs): shared
+  per-server connection and initial-history status text for all clients.
 - [`text.rs`](../crates/im-app/src/text.rs): safe terminal text and the
   shared lines of the screens.
 - [`time.rs`](../crates/im-app/src/time.rs): local date and time of a
@@ -290,6 +294,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   in-memory baselines and generic alert decisions for unread incoming IDs.
 - [`platform/`](../crates/im-gui/src/platform/): the Keychain with Touch ID
   (`macos.rs`, `fake.rs`).
+- [`views/sync_status.rs`](../crates/im-gui/src/views/sync_status.rs): the
+  connection/history strip and the button that opens Status.
 - [phone theme](../crates/im-gui/src/views/phone_theme.rs): applies the
   coordinated phone palettes and saves System, Light, or Dark choices.
 - [`model/unlock.rs`](../crates/im-gui/src/model/unlock.rs): the first
@@ -403,6 +409,11 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   access, local appearance, and delete commands.
 - [native creation subject](../crates/im-gui/src/views/root/participant/creation.rs):
   token/view-bound group creation, alias actions, and invitation output.
+- [native personal invitation](../crates/im-gui/src/views/root/participant/invitation.rs):
+  view/token-bound personal code output and pinned server validation.
+- [native Invite someone](../apps/ios/native/InviteSomeone.m) and
+  [interface](../apps/ios/native/InviteSomeone.h): full-screen invitation
+  form, server choice, retained fields, kind, and QR/Copy/Share navigation.
 - [native group creation](../apps/ios/native/GroupCreation.m) and
   [interface](../apps/ios/native/GroupCreation.h): UIKit creation, server
   choice, fixed server identity, keyboard-aware alias fields, and compact

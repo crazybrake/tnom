@@ -75,6 +75,12 @@ authenticity in that case.
   before the intended recipient.
 - control: a contact code with a join secret and expiry, a join box that
   closes after the first valid request, and independent peer verification.
+- control: personal invitation output is bound to the requesting view and
+  native form token. Back and lock discard its presentation. late worker
+  success may update chat data but cannot show a code in another form or
+  select a chat. the worker resolves the selected pinned server key again
+  before it creates a right. native text is compact; QR/Copy/Share use the
+  complete payload only after an explicit user action.
 - control: a profile that started from a code alone holds no secret of the
   server and makes no log; each action that makes a log is refused on the
   client, so a code gives no free log. a link code or a voucher is not

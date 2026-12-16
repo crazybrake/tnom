@@ -313,6 +313,12 @@ fn a_peer_with_an_old_client_keeps_the_chat_waiting() -> Result<()> {
             state: TransferState::OldPeer(label),
         }]
     );
+    let history = alice.snapshot()?.history.expect("history waits");
+    assert_eq!(
+        history.phase,
+        im_core::client::HistoryPhase::WaitingChats(1)
+    );
+    assert_eq!(history.waiting_chats, vec![a_chat]);
     // After the update, bob sends caps and the device joins.
     drop(bob);
     fixture.edit_state("b", |state| {

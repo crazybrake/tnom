@@ -3,6 +3,146 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS live review of 2026-12-16
+
+owner report: the items below come from the owner's iOS review. the app
+build and exact reproduction steps were not supplied with this list. item
+numbers retain the order of the original 39-item report. causes are not
+investigated; proposed fixes below are targets, not verified solutions.
+related requests are in the
+[iOS review backlog](docs/backlog.md#ios-review-of-2026-12-16).
+
+### item 1: a scroll indicator stays visible
+
+what a person sees: a permanent scroll indicator is visible. proposed fix:
+use the expected iOS indicator behavior. identify the screen and whether
+the indicator stays visible when scrolling stops.
+
+### item 3: long names do not display correctly
+
+what a person sees: the owner reports a problem with long names. proposed
+fix: establish the affected screens and expected truncation or wrapping;
+keep actions reachable. the precise failure needs an example.
+
+### item 6: the multiline composer jumps
+
+what a person sees: the input field jumps with multiline messages. proposed
+fix: stabilize its height and position as lines are added or removed,
+including while the keyboard is visible.
+
+### item 8: message timestamps need smaller text
+
+what a person sees: the timestamp is not small enough relative to the
+message text. proposed fix: make timestamp text smaller than message text
+while keeping it readable with the system text-size setting.
+
+### item 11: connect and reconnect indicators jump
+
+what a person sees: the connect/reconnect indication jumps. proposed fix:
+reproduce the transitions and stabilize the presentation. check layout
+movement separately from actual connection-state changes; the report does
+not establish which one causes the jump.
+
+### item 14: the invitation code floats at the bottom
+
+what a person sees: an invite code is left floating at the bottom of the
+window. proposed fix: identify the affected invitation flow and place the
+result in a coherent result screen with its actions.
+
+### item 18: the screen shakes at the end of text
+
+what a person sees: the screen shakes at the end of the text. proposed fix:
+obtain the screen and reproduction steps and stabilize scrolling and
+layout. do not assume this has the same cause as item 6.
+
+### item 20: the keyboard hides search results and buttons
+
+what a person sees: search results and buttons are hidden behind the
+keyboard. proposed fix: respect the visible area above the keyboard and
+keep results and actions reachable.
+
+### item 21: the composer remains open during in-chat search
+
+what a person sees: the message composer remains open in chat search.
+proposed fix: hide the composer while searching and retain its draft when
+returning to the chat.
+
+### item 30: leading and trailing spaces need trimming
+
+what a person sees: leading and trailing spaces are retained where the
+owner expects trimming. proposed fix: identify the affected fields and trim
+at the appropriate submission boundary. whether this includes message
+bodies or only names and codes needs clarification; preserve intentional
+formatting until that scope is decided.
+
+### item 34: group menus show actions unavailable to a non-owner
+
+what a person sees: a person who does not own the group sees unavailable
+menu items and text such as "You cannot...". proposed fix: omit the actions
+that the person's role cannot perform instead of listing them with that
+explanation. permission checks must still apply when an action is
+requested.
+
+### item 36: Saved messages offers Delete for all
+
+what a person sees: Saved messages says "Delete for all", although there
+are no other participants. proposed fix: use wording that describes the
+effect on the person's saved messages and own devices. verify the actual
+delete semantics before choosing the label. identify Saved messages by its
+system identity, not its displayed name.
+
+## Settings shows unidentified duplicate chat-transfer statuses
+
+owner report on 2026-12-13: Settings shows a long unexplained list of chat
+names with `joins soon`, with each visible name repeated twice. it does not
+say which own device is joining or what it waits for.
+
+code check: `transfer::views` emits one entry per unfinished chat/device
+transfer, but `TransferView` keeps only the chat ID and coarse state.
+`DevicesPanel` therefore prints indistinguishable rows for different target
+devices. `Soon` includes offered, linked, and committing steps; it does not
+guarantee completion soon. the screenshot alone does not prove duplicate
+jobs or establish why the actual transfers remain pending.
+
+proposed fix: show a titled device/chat transfer section, retain the target
+device identity in the view, and group or label each destination clearly.
+show the actual progress or known waiting reason instead of promising
+`joins soon`. distinguish devices with equal names and keep initial message
+history status separate from chat membership transfer.
+
+## same-name devices cannot be distinguished on iOS
+
+owner report on 2026-12-13: several linked devices can have the same name.
+the iOS device list does not give enough information to distinguish them,
+so a person can choose the wrong device for removal.
+
+cause: not investigated. check the displayed metadata and the available
+registration data before choosing a storage change.
+
+proposed fix: show at least the device registration date in the list and in
+the removal confirmation. the displayed details must let the person
+distinguish devices even when names match. keep removal bound to the stable
+device identity. do not substitute a last-seen time or invent a
+registration date for older records with no known date.
+
+this report records the defect; no device-list or storage change is part of
+the current invitation task.
+
+## iOS device linking hides the QR code after biometrics
+
+owner report on 2026-12-13: after the biometric authorization request in
+Link device, the app shows the same screen. the resulting QR code is below
+the visible area and requires scrolling. a person cannot tell that the step
+succeeded or where to continue.
+
+cause: not investigated.
+
+proposed fix: after successful authorization, make the next linking step
+and its QR code visible without requiring a scroll. clearly separate the
+password or biometric authorization step from the ready-to-scan result.
+show pending, cancelled, and failed authorization states explicitly. this
+report records the defect; implementation is not requested yet.
+
 ## rejoining a group with a fresh one-time code can silently fail on iOS
 
 owner report on 2026-12-12, during the macOS and iOS group check: a person

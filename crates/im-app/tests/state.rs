@@ -1612,6 +1612,7 @@ fn accept_with_no_invitation_left_fails_at_once() {
     let mut state = open(vec![asked.clone()]);
     let mut shot = snapshot(vec![asked]);
     shot.gateways = vec![GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -1725,6 +1726,7 @@ fn an_ask_in_a_group_needs_a_name() {
 
 fn enrolled_only() -> im_core::client::GatewayView {
     im_core::client::GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -2201,6 +2203,7 @@ fn an_edit_esc_or_a_chat_change_clears_the_join_confirm() {
 fn a_chat_is_offline_only_when_its_gateway_is_down() {
     use im_core::client::{GatewayView, Problem};
     let gateway = |id, name: &str, problem| GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -2400,6 +2403,7 @@ fn accept_in_the_delay_names_its_end() {
     let mut state = open(vec![asked.clone()]);
     let mut shot = snapshot(vec![asked]);
     shot.gateways = vec![GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -2433,6 +2437,7 @@ fn an_ask_for_a_gateway_with_a_registration_is_refused_at_once() {
     let mut state = open(vec![view.clone()]);
     let mut shot = snapshot(vec![view]);
     shot.gateways = vec![GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,

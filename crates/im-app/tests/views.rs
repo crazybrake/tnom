@@ -283,6 +283,7 @@ fn gateway(
     balance: Option<(u32, u64)>,
 ) -> im_core::client::GatewayView {
     im_core::client::GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -375,6 +376,7 @@ fn status_shows_the_invitation_balance() {
     use im_app::text::gateway_lines;
     use im_core::client::GatewayView;
     let gateway = |name: &str, registered, balance| GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([0; 32]),
         alias: None,
         remove_problem: None,
@@ -446,4 +448,149 @@ fn an_action_context_targets_another_chat_without_opening_it() {
     assert!(state.leave_pending("b"));
     assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
     assert!(state.add_action_view("missing".into()).is_none());
+}
+
+fn personal_action(request: u64) -> Action {
+    Action::CreatePersonalInvitation {
+        request,
+        server: im_core::client::ServerKey([0; 32]),
+        new: im_core::client::NewDirect {
+            name: "Friend".into(),
+            note: Some("Hello".into()),
+        },
+        with_access: false,
+    }
+}
+
+#[test]
+fn personal_invitation_result_stays_with_its_view_and_token() {
+    let mut state = open(vec![chat("a", "Alpha")]);
+    state.snapshot.gateways.push(gateway("server", true, Some((2, 0))));
+    let second = state.add_view(false);
+    let commands = state.dispatch_in(second, personal_action(41));
+    assert!(matches!(&commands[..],
+        [Command::CreatePersonalInvitation { view, request: 41, .. }]
+        if *view == second));
+    assert!(state.personal_invitation_pending());
+    assert!(!state.action_pending());
+    let mut result = state.snapshot.clone();
+    result.chats.push(chat("new", "Friend"));
+    state.apply(Event::PersonalInvitationReady(
+        second,
+        41,
+        "synthetic code".to_owned().into(),
+        result,
+    ));
+    let output =
+        state.view_in(second).personal_invitation.as_ref().unwrap();
+    assert_eq!(
+        output.code.as_deref().map(|s| s.as_str()),
+        Some("synthetic code")
+    );
+    assert!(!output.pending);
+    assert!(state.view().personal_invitation.is_none());
+    assert_eq!(active(&state, ViewId::MAIN).as_deref(), Some("a"));
+    assert!(active(&state, second).is_none());
+    assert!(!state.personal_invitation_pending());
+}
+
+#[test]
+fn dismissed_personal_invitation_cannot_open_a_new_form() {
+    let mut state = open(vec![]);
+    state.snapshot.gateways.push(gateway("server", true, Some((2, 0))));
+    assert_eq!(state.dispatch(personal_action(11)).len(), 1);
+    state.dispatch(Action::DismissPersonalInvitation(11));
+    assert!(state.personal_invitation_pending());
+    let mut result = state.snapshot.clone();
+    result.chats.push(chat("new", "Friend"));
+    state.apply(Event::PersonalInvitationReady(
+        ViewId::MAIN,
+        11,
+        "old code".to_owned().into(),
+        result,
+    ));
+    assert!(state.view().personal_invitation.is_none());
+    assert!(state.view().active.is_none());
+    assert_eq!(state.snapshot.chats.len(), 1);
+    assert_eq!(state.dispatch(personal_action(12)).len(), 1);
+    state.apply(Event::PersonalInvitationFailed(
+        ViewId::MAIN,
+        11,
+        "old failure",
+    ));
+    assert!(state.personal_invitation_pending());
+    assert_eq!(
+        state.view().personal_invitation.as_ref().unwrap().request,
+        12
+    );
+    state.apply(Event::PersonalInvitationReady(
+        ViewId::MAIN,
+        11,
+        "late code".to_owned().into(),
+        state.snapshot.clone(),
+    ));
+    assert!(state.personal_invitation_pending());
+    assert!(state
+        .view()
+        .personal_invitation
+        .as_ref()
+        .unwrap()
+        .code
+        .is_none());
+}
+
+#[test]
+fn personal_invitation_retry_preserves_request_ownership() {
+    let mut state = open(vec![chat("a", "Alpha")]);
+    state.snapshot.gateways.push(gateway("server", true, Some((2, 0))));
+    state.dispatch(personal_action(7));
+    assert!(state.dispatch(personal_action(7)).is_empty());
+    state.apply(Event::PersonalInvitationFailed(
+        ViewId::MAIN,
+        7,
+        "Could not connect",
+    ));
+    assert_eq!(
+        state.view().personal_invitation.as_ref().unwrap().error,
+        Some("Could not connect")
+    );
+    assert_eq!(state.dispatch(personal_action(7)).len(), 1);
+    assert!(state
+        .view()
+        .personal_invitation
+        .as_ref()
+        .unwrap()
+        .error
+        .is_none());
+    state.dispatch(Action::SetServerAlias(
+        im_core::client::ServerKey([0; 32]),
+        Some("Alias".into()),
+    ));
+    assert!(state.action_pending());
+    state.apply(Event::PersonalInvitationFailed(
+        ViewId::MAIN,
+        7,
+        "Could not connect",
+    ));
+    assert!(state.action_pending());
+    assert!(!state.personal_invitation_pending());
+}
+
+#[test]
+fn locking_discards_personal_invitation_output_and_ownership() {
+    let mut state = open(Vec::new());
+    state.snapshot.gateways.push(gateway("server", true, Some((2, 0))));
+    state.dispatch(personal_action(11));
+    let snapshot = state.snapshot.clone();
+    state.apply(Event::Locked);
+    assert!(!state.personal_invitation_pending());
+    assert!(state.view().personal_invitation.is_none());
+    state.apply(Event::PersonalInvitationReady(
+        ViewId::MAIN,
+        11,
+        "late synthetic code".to_owned().into(),
+        snapshot,
+    ));
+    assert!(state.view().personal_invitation.is_none());
+    assert!(!state.personal_invitation_pending());
 }

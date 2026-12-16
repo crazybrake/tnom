@@ -18,6 +18,7 @@ pub fn request(name: &str) -> im_core::client::RequestView {
 
 pub fn gateway(id: u32, name: &str) -> im_core::client::GatewayView {
     im_core::client::GatewayView {
+        confirmed: true,
         key: im_core::client::ServerKey([id as u8; 32]),
         alias: None,
         remove_problem: None,
@@ -114,6 +115,7 @@ pub fn state(chats: Vec<ChatView>) -> AppState {
         transfers: Vec::new(),
         history: None,
     }));
+    state.connection_pending = false;
     state
 }
 

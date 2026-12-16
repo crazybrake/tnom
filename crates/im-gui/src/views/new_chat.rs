@@ -68,6 +68,8 @@ pub struct NewChat {
     /// True while the "New group" sheet is open.
     pub(crate) naming: bool,
     pub(crate) native_creation: Option<u64>,
+    pub(crate) native_invitation: Option<u64>,
+    pub(crate) native_invitation_access: bool,
     pub(crate) title: Entity<InputState>,
     title_error: Option<&'static str>,
     server: Option<im_core::client::GatewayId>,
@@ -185,6 +187,8 @@ impl NewChat {
             note,
             naming: false,
             native_creation: None,
+            native_invitation: None,
+            native_invitation_access: false,
             chatting: false,
             chat_name,
             chat_note,
@@ -485,6 +489,22 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::is_phone(cx)
+            && crate::mobile::native_member_menus(cx)
+        {
+            self.phone_actions_open = false;
+            self.phone_actions_close = None;
+            self.menu_at = None;
+            self.popup = None;
+            self.chatting = false;
+            let token = crate::mobile::native_menu_token();
+            self.native_invitation = Some(token);
+            self.native_invitation_access = with_access;
+            crate::mobile::present_member_menu(token, cx);
+            cx.notify();
+            return;
+        }
+
         self.phone_actions_open = false;
         self.phone_actions_close = None;
         self.menu_at = None;
@@ -1933,6 +1953,7 @@ mod tests {
             own_label: String::new(),
             server: String::new(),
             gateways: vec![GatewayView {
+                confirmed: true,
                 key: im_core::client::ServerKey([0; 32]),
                 alias: None,
                 remove_problem: None,

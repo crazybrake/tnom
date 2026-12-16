@@ -1360,7 +1360,9 @@ impl Render for Shell {
         }
         screen =
             screen.child(self.toast.clone()).child(self.verify.clone());
-        if let Some(status) = status_sheet(&self.bridge, self.view, cx) {
+        if let Some(status) =
+            status_sheet(&self.bridge, self.view, window, cx)
+        {
             screen = screen.child(status);
         }
         if let Some(ask) = delete_here_sheet(&self.bridge, self.view, cx) {
@@ -1487,6 +1489,7 @@ mod tests {
             transfers: Vec::new(),
             history: None,
         }));
+        bridge.session.state.connection_pending = false;
         if select {
             bridge.session.perform(Action::SelectChat("a".into()));
         }
@@ -1522,6 +1525,118 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_saved_chat_has_no_chat_action_menu(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.chats[0].saved = true;
+        });
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-more").is_none());
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.open_chat_menu(
+                    "a".into(),
+                    gpui::point(px(10.), px(10.)),
+                    gpui::Anchor::TopLeft,
+                    window,
+                    cx,
+                );
+                assert!(s.phone_chat_actions_chat.is_none());
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn phone_service_connection_fits_narrow_headers_and_recovers(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |bridge, _| {
+            bridge.session.state.online = Some(false);
+            bridge.session.state.connecting = false;
+        });
+        let (shell, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(320.), px(700.)));
+        cx.run_until_parked();
+        let status = cx.debug_bounds("chat-connection-progress").unwrap();
+        let title = cx.debug_bounds("chat-header-title").unwrap();
+        let header = cx.debug_bounds("chat-header").unwrap();
+        assert!(title.bottom() <= status.top());
+        assert!(
+            status.bottom() <= header.bottom(),
+            "status={status:?} header={header:?} title={title:?}"
+        );
+        assert!(status.right() <= header.right());
+        assert!(cx.debug_bounds("chat-connection-spinner").is_none());
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.connecting = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-connection-spinner").is_none());
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(false);
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-connection-spinner").is_some());
+        shell.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("app-connection-spinner").is_some());
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.connecting = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let title = cx.debug_bounds("chat-list-title").unwrap();
+        let status = cx.debug_bounds("app-connection-progress").unwrap();
+        assert!(title.bottom() <= status.top());
+        assert!(status.left() >= px(0.));
+        assert!(status.right() <= px(320.));
+        assert!(cx.debug_bounds("app-connection-spinner").is_none());
+        cx.update(|_, cx| {
+            cx.set_global(crate::mobile::TextSizes {
+                body: px(34.),
+                footnote: px(30.),
+                subheadline: px(34.),
+                headline: px(34.),
+                accessibility: true,
+            });
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+        let status = cx.debug_bounds("app-connection-progress").unwrap();
+        let header = cx.debug_bounds("chat-list-header").unwrap();
+        let title = cx.debug_bounds("chat-list-title").unwrap();
+        assert!(title.bottom() <= status.top());
+        assert!(status.bottom() <= header.bottom());
+        assert!(status.right() <= px(320.));
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.online = Some(true);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("app-connection-progress").is_none());
+        let title = cx.debug_bounds("chat-list-title").unwrap();
+        let status = cx.debug_bounds("connection-indicator").unwrap();
+        let plus = cx.debug_bounds("new-chat").unwrap();
+        assert!((title.center().y - status.center().y).abs() < px(1.));
+        assert!(title.right() <= status.left());
+        assert!(status.right() <= plus.left());
+    }
+
+    #[gpui::test]
     fn phone_tor_connection_is_shown_in_chat_and_list_headers(
         cx: &mut TestAppContext,
     ) {
@@ -1538,6 +1653,7 @@ mod tests {
             state.snapshot.gateways = vec![gateway];
             state.snapshot.chats[0].gateway = "tor".into();
             state.tor = im_app::state::TorStatus::Connecting(37);
+            state.connecting = true;
         });
         let (shell, cx) = main_shell(bridge.clone(), cx);
         cx.simulate_resize(gpui::size(px(390.), px(900.)));
@@ -1548,6 +1664,8 @@ mod tests {
         assert!(cx.debug_bounds("app-connection-progress").is_some());
         bridge.update(cx, |bridge, cx| {
             bridge.session.state.tor = im_app::state::TorStatus::Ready;
+            bridge.session.state.connecting = false;
+            bridge.session.state.online = Some(true);
             cx.notify();
         });
         cx.run_until_parked();
@@ -4811,5 +4929,50 @@ mod tests {
             list.search.read(cx).focus_handle(cx).is_focused(window)
         });
         assert!(!field_focused, "the focus leaves the field");
+    }
+    #[gpui::test]
+    fn phone_sync_details_open_and_escape_closes(cx: &mut TestAppContext) {
+        use im_app::state::Panel;
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        let details = cx.debug_bounds("sync-status-details").unwrap();
+        cx.simulate_click(details.center(), Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| {
+            matches!(b.session.state.view().panel, Panel::Status)
+        }));
+        let scroll = cx.debug_bounds("sync-status-scroll").unwrap();
+        assert!(scroll.size.width > px(200.), "{scroll:?}");
+        assert!(scroll.bottom() <= px(700.), "{scroll:?}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| {
+            matches!(b.session.state.view().panel, Panel::None)
+        }));
+    }
+    #[gpui::test]
+    fn desktop_sync_details_scroll_inside_a_short_window(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |b, _| {
+            b.session.state.snapshot.gateways = (1..=10)
+                .map(|id| crate::model::fixtures::gateway(id, "Server"))
+                .collect();
+            b.session.perform(Action::Status);
+        });
+        let (_screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(700.), px(350.)));
+        cx.run_until_parked();
+        let scroll = cx.debug_bounds("sync-status-scroll").unwrap();
+        assert!(scroll.top() >= px(0.), "{scroll:?}");
+        assert!(scroll.bottom() <= px(350.), "{scroll:?}");
     }
 }

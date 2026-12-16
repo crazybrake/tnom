@@ -1,3 +1,5 @@
+mod personal_invitation;
+
 use crate::action::Action;
 use crate::commands::{self, help_lines, Parsed, Place, SecretKind};
 pub use crate::search::{find, Hit};
@@ -172,6 +174,10 @@ pub struct AppState {
     saved_appearance: Appearance,
     pending_appearance: VecDeque<AppearanceChange>,
     pub online: Option<bool>,
+    /// A real sync attempt runs on the worker.
+    pub connecting: bool,
+    /// Old health is unconfirmed until the foreground refresh finishes.
+    pub connection_pending: bool,
     /// The state of Tor; off while no server needs it.
     pub tor: TorStatus,
     /// The Tor bridges of the profile, as the worker last told.
@@ -209,6 +215,7 @@ pub struct AppState {
     pub delete_here: Option<ChatId>,
     action_pending: bool,
     invitation_output: Option<InvitationOutput>,
+    personal_invitation_pending: Option<(ViewId, u64)>,
     /// The texts that wait for the worker to send them. Each shows at
     /// once at the end of its chat, also after a new snapshot, until its
     /// `Sent` or `SendFailed` comes.
@@ -274,6 +281,8 @@ impl AppState {
             self_log_shown: false,
             removal_shown: None,
             online: None,
+            connecting: false,
+            connection_pending: false,
             tor: TorStatus::Off,
             bridges: Bridges::Off,
             path,
@@ -300,6 +309,7 @@ impl AppState {
             delete_here: None,
             action_pending: false,
             invitation_output: None,
+            personal_invitation_pending: None,
             waiting_sends: Vec::new(),
             waiting_next: 0,
             send_previews: BTreeMap::new(),
@@ -1376,6 +1386,7 @@ impl AppState {
                 self.refresh_appearance();
             }
             Event::Ready(snapshot) => {
+                self.connection_pending = true;
                 self.phase = Phase::Open;
                 // a return of before the open shows no notice
                 self.returns_seen = snapshot
@@ -1396,6 +1407,7 @@ impl AppState {
                 }
             }
             Event::Update(snapshot, online) => {
+                self.connection_pending = false;
                 let removed = snapshot.removed && !self.snapshot.removed;
                 let seen = self.returns_seen;
                 let mut notes = self.profile_notes(&snapshot);
@@ -1418,6 +1430,21 @@ impl AppState {
                 } else if !notes.is_empty() {
                     self.fail(notes.join(" "));
                 }
+            }
+            Event::PersonalInvitationReady(
+                view,
+                request,
+                code,
+                snapshot,
+            ) => {
+                self.finish_personal_invitation(
+                    view,
+                    request,
+                    Ok((code, snapshot)),
+                );
+            }
+            Event::PersonalInvitationFailed(view, request, error) => {
+                self.finish_personal_invitation(view, request, Err(error));
             }
             Event::Invitation(text, snapshot) => {
                 self.adopt(snapshot);
@@ -1743,7 +1770,13 @@ impl AppState {
                 );
                 self.generation = generation;
             }
-            Event::Stopped => self.phase = Phase::Stopped,
+            Event::Connecting(active) => self.connecting = active,
+            Event::NetworkResumed(_) => {}
+            Event::Stopped => {
+                self.connecting = false;
+                self.connection_pending = false;
+                self.phase = Phase::Stopped;
+            }
             Event::Tor(status) => self.tor = status,
             Event::Bridges(bridges) => self.bridges = bridges,
         }
@@ -2077,6 +2110,22 @@ impl AppState {
                     self.select(id);
                 }
                 self.cur_mut().panel = Panel::None;
+            }
+            Action::CreatePersonalInvitation {
+                request,
+                server,
+                new,
+                with_access,
+            } => {
+                return self.create_personal_invitation(
+                    request,
+                    server,
+                    new,
+                    with_access,
+                )
+            }
+            Action::DismissPersonalInvitation(request) => {
+                self.dismiss_personal_invitation(request);
             }
             Action::ContactOn(id, new) => {
                 return self.create_direct_on(id, new, false);

@@ -21,6 +21,9 @@ pub struct Session {
     worker_lost: bool,
     locking: bool,
     interface_active: bool,
+    network_active: bool,
+    network_generation: u64,
+    awaiting_resume: Option<u64>,
 }
 
 impl Session {
@@ -39,6 +42,9 @@ impl Session {
             worker_lost: false,
             locking: false,
             interface_active: true,
+            network_active: true,
+            network_generation: 0,
+            awaiting_resume: None,
         })
     }
 
@@ -100,7 +106,26 @@ impl Session {
                         }
                         continue;
                     }
+                    if let Event::NetworkResumed(generation) = &event {
+                        if self.awaiting_resume == Some(*generation) {
+                            self.awaiting_resume = None;
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    if (!self.network_active
+                        || self.awaiting_resume.is_some())
+                        && matches!(event, Event::Connecting(true))
+                    {
+                        continue;
+                    }
+                    let stale_health = self.awaiting_resume.is_some()
+                        && matches!(event, Event::Update(..));
+                    let pending = self.state.connection_pending;
                     self.state.apply(event);
+                    if stale_health {
+                        self.state.connection_pending = pending;
+                    }
                     changed = true;
                 }
                 Err(TryRecvError::Empty) => break,
@@ -137,6 +162,8 @@ impl Session {
         self.collect_writes();
         self.outbox.push_back(Command::Lock);
         self.locking = true;
+        self.awaiting_resume = None;
+        self.network_active = true;
         self.cancellation.cancel();
         self.state.apply(Event::Locked);
         self.flush();
@@ -153,13 +180,28 @@ impl Session {
         if self.locking || self.worker_lost {
             return;
         }
+        if active != self.network_active {
+            self.network_generation =
+                self.network_generation.wrapping_add(1);
+            if active && matches!(self.state.phase, Phase::Open) {
+                self.state.connection_pending = true;
+                self.awaiting_resume = Some(self.network_generation);
+            }
+        }
+        self.network_active = active;
         if active {
             self.cancellation.reset();
         } else {
+            self.awaiting_resume = None;
+            self.state.connecting = false;
+            self.state.connection_pending = false;
             self.cancellation.cancel();
         }
         self.collect_writes();
-        self.outbox.push_back(Command::NetworkActive(active));
+        self.outbox.push_back(Command::NetworkActive(
+            active,
+            self.network_generation,
+        ));
         self.flush();
     }
 
@@ -174,10 +216,11 @@ impl Session {
 
     fn lose_worker(&mut self) -> bool {
         self.locking = false;
+        self.awaiting_resume = None;
         if matches!(self.state.phase, Phase::Stopped) {
             return false;
         }
-        self.state.phase = Phase::Stopped;
+        self.state.apply(Event::Stopped);
         self.worker_lost = true;
         true
     }
@@ -219,6 +262,9 @@ mod tests {
             worker_lost: false,
             locking: false,
             interface_active: true,
+            network_active: true,
+            network_generation: 0,
+            awaiting_resume: None,
         };
         (session, incoming)
     }
@@ -240,6 +286,111 @@ mod tests {
     }
 
     #[test]
+    fn late_pre_pause_health_cannot_confirm_the_resumed_connection() {
+        let (sender, events) = mpsc::sync_channel(4);
+        let (mut session, _incoming) = with_channels(events);
+        session.state.phase = Phase::Open;
+        session.state.online = Some(true);
+        session.set_network_active(false);
+        session.set_network_active(true);
+        sender
+            .send(Event::Update(session.state.snapshot.clone(), true))
+            .unwrap();
+        session.tick();
+        assert!(session.state.connection_pending);
+        session.set_network_active(false);
+        session.set_network_active(true);
+        let generation = session.network_generation;
+        sender.send(Event::NetworkResumed(generation - 2)).unwrap();
+        sender
+            .send(Event::Update(session.state.snapshot.clone(), true))
+            .unwrap();
+        session.tick();
+        assert!(session.state.connection_pending);
+        sender.send(Event::NetworkResumed(generation)).unwrap();
+        sender.send(Event::Connecting(true)).unwrap();
+        session.tick();
+        assert!(session.state.connecting);
+        sender.send(Event::Connecting(false)).unwrap();
+        sender
+            .send(Event::Update(session.state.snapshot.clone(), true))
+            .unwrap();
+        session.tick();
+        assert!(!session.state.connection_pending);
+    }
+
+    #[test]
+    fn resume_does_not_confirm_health_from_before_the_pause() {
+        let (sender, events) = mpsc::sync_channel(4);
+        let (mut session, _incoming) = with_channels(events);
+        session.state.phase = Phase::Open;
+        session.set_network_active(false);
+        sender
+            .send(Event::Update(session.state.snapshot.clone(), true))
+            .unwrap();
+        session.set_network_active(true);
+        session.tick();
+        assert!(session.state.connection_pending);
+    }
+
+    #[test]
+    fn resume_marks_old_online_state_unconfirmed_before_worker_reply() {
+        let (sender, events) = mpsc::sync_channel(4);
+        let (mut session, _incoming) = with_channels(events);
+        session.state.phase = Phase::Open;
+        session.state.online = Some(true);
+        session.set_network_active(false);
+        session.set_network_active(true);
+        assert!(session.state.connection_pending);
+        assert!(!session.state.connecting);
+        sender
+            .send(Event::NetworkResumed(session.network_generation))
+            .unwrap();
+        sender.send(Event::Connecting(true)).unwrap();
+        session.tick();
+        assert!(session.state.connection_pending);
+        assert!(session.state.connecting);
+        let snapshot = session.state.snapshot.clone();
+        sender.send(Event::Update(snapshot, true)).unwrap();
+        session.tick();
+        assert!(!session.state.connection_pending);
+    }
+
+    #[test]
+    fn connection_attempts_clear_on_pause_lock_and_worker_loss() {
+        let (sender, events) = mpsc::sync_channel(4);
+        let (mut session, _incoming) = with_channels(events);
+        session.state.phase = Phase::Open;
+        session.state.apply(Event::Connecting(true));
+        assert!(session.state.connecting);
+        session.set_network_active(false);
+        assert!(!session.state.connecting);
+        sender.send(Event::Connecting(true)).unwrap();
+        session.tick();
+        assert!(!session.state.connecting);
+        session.set_network_active(true);
+        sender
+            .send(Event::NetworkResumed(session.network_generation))
+            .unwrap();
+        sender.send(Event::Connecting(true)).unwrap();
+        session.tick();
+        assert!(session.state.connecting);
+        sender.send(Event::Connecting(false)).unwrap();
+        session.tick();
+        assert!(!session.state.connecting);
+        session.state.apply(Event::Connecting(true));
+        drop(sender);
+        session.tick();
+        assert!(!session.state.connecting);
+
+        let (_sender, events) = mpsc::sync_channel(4);
+        let (mut session, _incoming) = with_channels(events);
+        session.state.apply(Event::Connecting(true));
+        session.lock();
+        assert!(!session.state.connecting);
+    }
+
+    #[test]
     fn network_pause_keeps_the_profile_open() {
         let (_sender, events) = mpsc::sync_channel(4);
         let (mut session, incoming) = with_channels(events);
@@ -250,12 +401,12 @@ mod tests {
         assert!(!session.is_locking());
         assert!(matches!(
             incoming.try_recv().unwrap(),
-            Command::NetworkActive(false)
+            Command::NetworkActive(false, 1)
         ));
         session.set_network_active(true);
         assert!(matches!(
             incoming.try_recv().unwrap(),
-            Command::NetworkActive(true)
+            Command::NetworkActive(true, 2)
         ));
         assert!(matches!(session.state.phase, Phase::Open));
     }

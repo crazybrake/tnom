@@ -19,6 +19,22 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     if (creation && [self.name containsString:@"Offline"]) self.app.launchArguments = @[@"--creation", @"--offline"];
     if (creation && [self.name containsString:@"Landscape"]) self.app.launchArguments = @[@"--creation", @"--landscape"];
     if (creation && [self.name containsString:@"UnavailableLast"]) self.app.launchArguments = @[@"--creation", @"--unavailable-last"];
+    BOOL invitation = [self.name containsString:@"testInvitation"];
+    if (invitation) {
+        NSMutableArray *arguments =
+            [NSMutableArray arrayWithObject:@"--invitation"];
+        if ([self.name containsString:@"Failure"])
+            [arguments addObject:@"--invite-fails"];
+        if ([self.name containsString:@"OneServer"])
+            [arguments addObject:@"--invite-one"];
+        if ([self.name containsString:@"ZeroServer"])
+            [arguments addObject:@"--invite-zero"];
+        if ([self.name containsString:@"Pending"])
+            [arguments addObject:@"--invite-slow"];
+        if ([self.name containsString:@"Landscape"])
+            [arguments addObject:@"--landscape"];
+        self.app.launchArguments = arguments;
+    }
     BOOL direct = [self.name containsString:@"testDirect"];
     if (direct) {
         self.app.launchArguments = [self.name containsString:@"Pending"]
@@ -31,7 +47,11 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     }
     [self.app launch];
     [self.app.buttons[@"Open Amy"] tap];
-    NSString *title = creation ? @"Create group" : (direct || group ? @"Info" : @"Participant");
+    NSString *title =
+        invitation
+            ? @"Invite someone"
+            : (creation ? @"Create group"
+                        : (direct || group ? @"Info" : @"Participant"));
     XCTAssertTrue([self.app.navigationBars[title]
         waitForExistenceWithTimeout:5]);
 }
@@ -41,6 +61,193 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     image.name = name;
     image.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:image];
+}
+- (void)chooseInvitationServer:(unsigned char)number {
+    [self.app.cells[@"invite-server-choice"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Choose server"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.cells[ServerElement(@"invite-server-row", number)] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Invite someone"]
+        waitForExistenceWithTimeout:3]);
+}
+- (void)nameInvitation {
+    XCUIElement *field = self.app.textFields[@"invite-name-input"];
+    [field tap];
+    [field typeText:@"Friend"];
+}
+- (void)testInvitationUsesNativeNavigation {
+    [self nameInvitation];
+    [self chooseInvitationServer:1];
+    [self.app.buttons[@"invite-primary"] tap];
+    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+        waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(self.app.buttons[@"invite-share"].exists);
+    [self.app.buttons[@"Copy"] tap];
+    [self.app.navigationBars[@"Invitation"].buttons.firstMatch tap];
+    [self.app.navigationBars[@"Invite someone"].buttons.firstMatch tap];
+    XCUIElement *inspect = self.app.buttons[@"Inspect clipboard"];
+    [inspect tap];
+    XCTAssertEqualObjects(inspect.value,
+                          @"tnom:abcdefghijkl0123456789mnopqrstuvwx");
+}
+- (void)testInvitationServerChoiceIsVisible {
+    [self nameInvitation];
+    XCTAssertFalse(self.app.buttons[@"invite-primary"].enabled);
+    [self chooseInvitationServer:2];
+    XCTAssertEqualObjects(
+        self.app.staticTexts[@"invite-server-name"].label,
+        @"Second server");
+    [self.app.cells[@"invite-server-choice"] tap];
+    XCTAssertTrue(
+        self.app.cells[ServerElement(@"invite-server-row", 2)].selected);
+    [self.app.navigationBars[@"Choose server"].buttons.firstMatch tap];
+    [self.app.cells[@"invite-kind-access"] tap];
+    XCTAssertFalse(self.app.buttons[@"invite-primary"].enabled);
+    XCTAssertTrue(self.app.staticTexts[@"No invitations left"].exists);
+    [self.app.cells[@"invite-kind-private"] tap];
+    XCTAssertTrue(self.app.buttons[@"invite-primary"].enabled);
+}
+- (void)testInvitationFailureRetainsFields {
+    [self nameInvitation];
+    [self chooseInvitationServer:1];
+    [self.app.buttons[@"invite-primary"] tap];
+    XCTAssertTrue(
+        [self.app.staticTexts[@"Could not create invitation; try again."]
+            waitForExistenceWithTimeout:5]);
+    XCTAssertEqualObjects(self.app.textFields[@"invite-name-input"].value,
+                          @"Friend");
+    XCTAssertEqualObjects(
+        self.app.staticTexts[@"invite-server-name"].label,
+        @"First server");
+    [self.app.buttons[@"invite-primary"] tap];
+    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+        waitForExistenceWithTimeout:5]);
+}
+- (void)testInvitationKeyboardTabOrder {
+    [self nameInvitation];
+    XCTAssertTrue(self.app.keyboards.firstMatch.exists);
+    [self.app typeKey:XCUIKeyboardKeyTab modifierFlags:0];
+    [self.app typeText:@"Hello"];
+    XCTAssertEqualObjects(self.app.textFields[@"invite-note-input"].value,
+                          @"Hello");
+    [self.app typeKey:XCUIKeyboardKeyTab
+        modifierFlags:XCUIKeyModifierShift];
+    [self.app typeText:@"!"];
+    XCTAssertEqualObjects(self.app.textFields[@"invite-name-input"].value,
+                          @"Friend!");
+}
+- (void)testInvitationKeyboardAndEscape {
+    [self nameInvitation];
+    XCTSkipIf(
+        self.app.keyboards.firstMatch.exists,
+        @"Hardware Escape requires a hardware-keyboard test session");
+    [self.app typeKey:XCUIKeyboardKeyEscape modifierFlags:0];
+    XCTAssertTrue(
+        [self.app.buttons[@"Open Amy"] waitForExistenceWithTimeout:3]);
+}
+- (void)testInvitationServerIdentityLandscapeWithKeyboard {
+    NSPredicate *wide = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return self.app.frame.size.width > self.app.frame.size.height;
+    }];
+    XCTWaiterResult rotated = [XCTWaiter waitForExpectations:@[
+        [[XCTNSPredicateExpectation alloc] initWithPredicate:wide object:self.app]] timeout:5];
+    XCTAssertEqual(rotated, XCTWaiterResultCompleted);
+
+    [self chooseInvitationServer:2];
+    [self nameInvitation];
+    XCUIElement *address = self.app.staticTexts[@"invite-server-address"];
+    XCTAssertTrue(address.hittable);
+    XCTAssertLessThanOrEqual(
+        CGRectGetMaxY(address.frame),
+        CGRectGetMinY(self.app.keyboards.firstMatch.frame));
+    [self capture:@"invite-server-landscape-keyboard"];
+}
+- (void)testInvitationReturnCreatesTheInvitation {
+    [self chooseInvitationServer:1];
+    XCUIElement *field = self.app.textFields[@"invite-name-input"];
+    [field tap];
+    [field typeText:@"Friend\n"];
+    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+        waitForExistenceWithTimeout:5]);
+}
+- (void)testInvitationShareUsesSystemSheet {
+    [self nameInvitation];
+    [self chooseInvitationServer:1];
+    [self.app.buttons[@"invite-primary"] tap];
+    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+        waitForExistenceWithTimeout:5]);
+    [self.app.buttons[@"invite-share"] tap];
+    XCTAssertTrue([self.app.otherElements[@"ActivityListView"]
+        waitForExistenceWithTimeout:3]);
+}
+- (void)testInvitationLargeTextKeepsServerAndInput {
+    [self.app terminate];
+    self.app.launchArguments = @[
+        @"--invitation", @"--invite-one",
+        @"-UIPreferredContentSizeCategoryName",
+        @"UICTContentSizeCategoryAccessibilityXXXL"
+    ];
+    [self.app launch];
+    [self.app.buttons[@"Open Amy"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Invite someone"]
+        waitForExistenceWithTimeout:3]);
+    [self nameInvitation];
+    XCTAssertTrue(self.app.staticTexts[@"invite-server-address"].hittable);
+    XCTAssertTrue(self.app.buttons[@"invite-primary"].hittable);
+    [self.app typeKey:XCUIKeyboardKeyTab modifierFlags:0];
+    [self.app typeText:@"Hello"];
+    XCUIElement *note = self.app.textFields[@"invite-note-input"];
+    XCTAssertEqualObjects(note.value, @"Hello");
+    XCTAssertTrue(note.hittable);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(note.frame),
+        CGRectGetMinY(self.app.keyboards.firstMatch.frame) + 1);
+}
+- (void)testInvitationLongNoteExplainsDisabledCreate {
+    [self nameInvitation];
+    [self chooseInvitationServer:1];
+    XCUIElement *note = self.app.textFields[@"invite-note-input"];
+    [note tap];
+    [note typeText:@"012345678901234567890123456789012"];
+    XCTAssertFalse(self.app.buttons[@"invite-primary"].enabled);
+    [self.app.tables.firstMatch swipeUp];
+    XCTAssertTrue(
+        self.app.staticTexts[@"Use a shorter recipient note."].exists);
+}
+- (void)testInvitationOneServerIsSelected {
+    XCTAssertEqualObjects(
+        self.app.staticTexts[@"invite-server-name"].label,
+        @"First server");
+    [self nameInvitation];
+    XCTAssertTrue(self.app.buttons[@"invite-primary"].enabled);
+}
+- (void)testInvitationZeroServerExplainsDisabledCreate {
+    [self nameInvitation];
+    XCTAssertFalse(self.app.buttons[@"invite-primary"].enabled);
+    [self.app.tables.firstMatch swipeUp];
+    XCTAssertTrue(
+        self.app
+            .staticTexts
+                [@"Add server access before creating an invitation."]
+            .exists);
+}
+- (void)testInvitationPendingPreventsDuplicateAndBackDiscardsOutput {
+    [self nameInvitation];
+    [self chooseInvitationServer:1];
+    [self.app.buttons[@"invite-primary"] tap];
+    XCTAssertFalse(self.app.buttons[@"invite-primary"].enabled);
+    [self.app.navigationBars[@"Invite someone"].buttons.firstMatch tap];
+    XCTAssertTrue(
+        [self.app.buttons[@"Open Amy"] waitForExistenceWithTimeout:3]);
+    [self.app.buttons[@"Open Amy"] tap];
+    XCTAssertTrue([self.app.textFields[@"invite-name-input"]
+        waitForExistenceWithTimeout:3]);
+    NSPredicate *ready = [NSPredicate
+        predicateWithFormat:@"label == %@", @"Create invitation"];
+    [self expectationForPredicate:ready
+              evaluatedWithObject:self.app.buttons[@"invite-primary"]
+                          handler:nil];
+    [self waitForExpectationsWithTimeout:5 handler:nil];
+    XCTAssertFalse(self.app.textViews[@"group-invitation-code"].exists);
 }
 - (void)testCreationSelectAliasCreateAndShare {
     XCUIElement *field = self.app.textFields[@"group-name-input"];

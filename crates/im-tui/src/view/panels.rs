@@ -377,13 +377,9 @@ fn draw_status(
     frame: &mut Frame,
     area: Rect,
     state: &AppState,
-    style: Style,
+    ui: &mut UiState,
 ) {
-    let online = match state.online {
-        Some(true) => "online",
-        Some(false) => "offline",
-        None => "connecting",
-    };
+    let style = ui.style;
     let room = panel_width(area.width).saturating_sub(4) as usize;
     let mut lines = vec![
         plain(fit(&format!("Profile:  {}", state.path.display()), room)),
@@ -392,7 +388,10 @@ fn draw_status(
             room,
         )),
         plain(format!("Servers:  {}", state.snapshot.gateways.len())),
-        plain(format!("State:    {online}")),
+        plain(format!(
+            "State:    {}",
+            im_app::sync_status::summary(state)
+        )),
         plain(format!("Version:  {}", env!("CARGO_PKG_VERSION"))),
     ];
     for gateway in state
@@ -407,7 +406,46 @@ fn draw_status(
             room,
         )));
     }
-    text_panel(frame, area, "Status", lines, "Esc close", style);
+    for (name, value) in im_app::sync_status::server_lines(state) {
+        lines.push(plain(format!("{name}: {value}")));
+    }
+    if let Some(history) = im_app::sync_status::history_line(state) {
+        lines.push(plain(history));
+    }
+    for detail in im_app::sync_status::history_details(state) {
+        lines.push(plain(detail));
+    }
+    if state.snapshot.history.as_ref().is_some_and(|h| h.failed) {
+        lines.push(plain("Use /history to retry"));
+    }
+    let rows: Vec<String> = lines
+        .iter()
+        .flat_map(|line| {
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
+            wrap_text(&text, room.max(1))
+        })
+        .collect();
+    let inner = open_box(frame, area, "Status", rows.len() + 1, style);
+    let body = inner.height.saturating_sub(1) as usize;
+    ui.panel_scroll = ui.panel_scroll.min(rows.len().saturating_sub(body));
+    let shown: Vec<Line> = rows
+        .iter()
+        .skip(ui.panel_scroll)
+        .take(body)
+        .map(|row| plain(row.clone()))
+        .collect();
+    let chunks =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)])
+            .split(inner);
+    frame.render_widget(Paragraph::new(shown), chunks[0]);
+    frame.render_widget(
+        Paragraph::new("PgUp/PgDn scroll · Esc close").style(style.dim()),
+        chunks[1],
+    );
 }
 
 /// The code that `y` copies: an invitation, or an open link code that
@@ -565,7 +603,7 @@ pub(super) fn draw(
         Panel::Verify { code, .. } => {
             draw_verify(frame, area, state, code, ui);
         }
-        Panel::Status => draw_status(frame, area, state, style),
+        Panel::Status => draw_status(frame, area, state, ui),
         Panel::Debug => draw_debug(frame, area, state, style),
         // The form view draws the hidden inputs.
         Panel::Enroll | Panel::LinkPassword | Panel::RemovePassword => {}

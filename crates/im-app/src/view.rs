@@ -12,10 +12,19 @@ impl ViewId {
     pub const MAIN: ViewId = ViewId(0);
 }
 
+pub struct PersonalInvitation {
+    pub request: u64,
+    pub visible: bool,
+    pub pending: bool,
+    pub code: Option<Zeroizing<String>>,
+    pub error: Option<&'static str>,
+}
+
 pub struct ViewState {
     pub(crate) action_context: bool,
     pub active: Option<ChatId>,
     pub panel: Panel,
+    pub personal_invitation: Option<PersonalInvitation>,
     pub group_creation_result: Option<Result<ChatId, &'static str>>,
     pub link_pending: bool,
     /// The own device that waits for the password of its removal.
@@ -62,6 +71,7 @@ impl ViewState {
             action_context: false,
             active: None,
             panel: Panel::None,
+            personal_invitation: None,
             group_creation_result: None,
             link_pending: false,
             remove: None,

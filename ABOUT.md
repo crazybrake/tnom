@@ -86,6 +86,29 @@ the rest of the group sees. a group can have up to 300 members.
 
 ## using tnom on your devices
 
+the welcome and password screens use the same icon as the app. your Saved
+messages keeps its name and its place; you can edit and delete individual
+notes. message text keeps the full width of its bubble. the time moves
+below it when needed, so it does not force words to break early.
+
+on iOS, the chat list and the open chat show when the app connects or
+reconnects to a server. if a server does not answer, the app tells you that
+it will try again automatically. after a pause, the app checks the
+connection again; the last online state is not a new confirmation. an onion
+connection also shows progress while Tor starts. when connected, the online
+mark stays beside Chats.
+
+on iOS, Invite someone opens a full-screen page like chat Info. it shows
+which server you chose and whether the invitation gives a private chat or
+also server access. a failed attempt keeps your fields so you can retry.
+copy, share, or scan the ready code.
+
+on every client, connection state and the move of older messages are shown
+separately. you can see which servers work, which are unavailable, and
+whether history is waiting or arriving. open Status for each server and
+known chat delays. the app shows completion only after it checks the final
+part during the current open session. there is no estimated percentage.
+
 the Mac app has a chat list, a message view, search, and controls for
 invitations and groups. you can open a chat in its own window and use the
 app with the keyboard. the terminal app offers the same core chat features

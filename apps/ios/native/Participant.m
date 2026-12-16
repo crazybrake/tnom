@@ -1,6 +1,7 @@
 #import "Participant.h"
-#import "GroupInfo.h"
 #import "GroupCreation.h"
+#import "GroupInfo.h"
+#import "InviteSomeone.h"
 
 typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     ImProfilePage, ImAliasPage, ImVerifyPage, ImRolePage, ImAppearancePage
@@ -88,14 +89,29 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         [self.data[@"dark"] boolValue]
             ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     [self.navigation.view endEditing:YES];
-    if ([self.data[@"creation"] isKindOfClass:NSDictionary.class]) {
+    if ([self.data[@"personal_invitation"]
+            isKindOfClass:NSDictionary.class]) {
+        ImInviteSomeonePage *page = [[ImInviteSomeonePage alloc]
+            initWithStyle:UITableViewStyleInsetGrouped];
+        __weak ImParticipant *weakSelf = self;
+        page.readData = ^NSDictionary * {
+          return weakSelf.data[@"personal_invitation"];
+        };
+        page.run = ^BOOL(uint32_t code, NSString *text) {
+          return [weakSelf run:code text:text];
+        };
+        [self.navigation
+            pushViewController:page
+                      animated:!UIAccessibilityIsReduceMotionEnabled()];
+    } else if ([self.data[@"creation"] isKindOfClass:NSDictionary.class]) {
         ImGroupCreationPage *page = [[ImGroupCreationPage alloc] initWithStyle:UITableViewStyleInsetGrouped];
         page.kind = @"creation";
         __weak ImParticipant *weakSelf = self;
         page.readData = ^NSDictionary *{ return weakSelf.data[@"creation"]; };
         page.run = ^BOOL(uint32_t code, NSString *text) { return [weakSelf run:code text:text]; };
         [self.navigation pushViewController:page animated:!UIAccessibilityIsReduceMotionEnabled()];
-    } else if ([self.data[@"group_info"] isKindOfClass:NSDictionary.class]) {
+    } else if ([self.data[@"group_info"]
+                   isKindOfClass:NSDictionary.class]) {
         ImGroupInfoPage *page = [[ImGroupInfoPage alloc]
             initWithStyle:UITableViewStyleInsetGrouped];
         page.kind = @"sections";
@@ -114,7 +130,8 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         };
         [self.navigation pushViewController:page animated:
             !UIAccessibilityIsReduceMotionEnabled()];
-    } else [self show:ImProfilePage];
+    } else
+        [self show:ImProfilePage];
 }
 - (void)show:(ImParticipantPageKind)kind {
     ImParticipantPage *page = [[ImParticipantPage alloc]
@@ -147,6 +164,8 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
             [(ImParticipantPage *)page refresh];
         } else if ([page isKindOfClass:ImGroupInfoPage.class]) {
             [(ImGroupInfoPage *)page refresh];
+        } else if ([page isKindOfClass:ImInviteSomeonePage.class]) {
+            [(ImInviteSomeonePage *)page refresh];
         } else if ([page isKindOfClass:ImGroupCreationPage.class]) {
             [(ImGroupCreationPage *)page refresh];
         }
@@ -163,6 +182,9 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     if (!accepted) {
         [self poll];
         if (!self.isShowing) return NO;
+        if ([self.data[@"personal_invitation"]
+                isKindOfClass:NSDictionary.class])
+            return NO;
         UIAlertController *alert = [UIAlertController
             alertControllerWithTitle:@"Action unavailable"
             message:@"The chat, participant, or permissions changed."
@@ -200,17 +222,19 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
     willShowViewController:(UIViewController *)page
     animated:(BOOL)animated {
     [navigation setNavigationBarHidden:
-        ![page isKindOfClass:ImParticipantPage.class]
-            && ![page isKindOfClass:ImGroupInfoPage.class]
-            && ![page isKindOfClass:ImGroupCreationPage.class]
-        animated:animated];
+                    ![page isKindOfClass:ImParticipantPage.class] &&
+                    ![page isKindOfClass:ImGroupInfoPage.class] &&
+                    ![page isKindOfClass:ImGroupCreationPage.class] &&
+                    ![page isKindOfClass:ImInviteSomeonePage.class]
+                              animated:animated];
 }
 - (void)navigationController:(UINavigationController *)navigation
     didShowViewController:(UIViewController *)page
     animated:(BOOL)animated {
-    if (![page isKindOfClass:ImParticipantPage.class]
-        && ![page isKindOfClass:ImGroupInfoPage.class]
-        && ![page isKindOfClass:ImGroupCreationPage.class]) {
+    if (![page isKindOfClass:ImParticipantPage.class] &&
+        ![page isKindOfClass:ImGroupInfoPage.class] &&
+        ![page isKindOfClass:ImGroupCreationPage.class] &&
+        ![page isKindOfClass:ImInviteSomeonePage.class]) {
         if (self.isShowing) [self finish];
         return;
     }

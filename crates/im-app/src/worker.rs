@@ -139,7 +139,7 @@ impl Start {
 
 pub enum Command {
     /// Retain the vault, but pause network work outside iOS runtime.
-    NetworkActive(bool),
+    NetworkActive(bool, u64),
     Unlock {
         path: PathBuf,
         password: Zeroizing<String>,
@@ -147,6 +147,13 @@ pub enum Command {
     },
     Setup(Start),
     CreateContact(NewDirect),
+    CreatePersonalInvitation {
+        view: crate::view::ViewId,
+        request: u64,
+        server: im_core::client::ServerKey,
+        new: NewDirect,
+        with_access: bool,
+    },
     CreateContactOn(im_core::client::GatewayId, NewDirect),
     /// A contact code with a right to register (a personal
     /// invitation).
@@ -226,7 +233,18 @@ pub enum Event {
     Appearance(Appearance),
     AppearanceSaved(Result<Appearance, &'static str>),
     Update(Snapshot, bool),
+    /// A sync attempt started or ended on the worker.
+    Connecting(bool),
+    /// The worker crossed the foreground generation boundary.
+    NetworkResumed(u64),
     Invitation(Zeroizing<String>, Snapshot),
+    PersonalInvitationReady(
+        crate::view::ViewId,
+        u64,
+        Zeroizing<String>,
+        Snapshot,
+    ),
+    PersonalInvitationFailed(crate::view::ViewId, u64, &'static str),
     /// The code of a device link; it is also in the snapshot.
     LinkCode(crate::view::ViewId, Zeroizing<String>, Snapshot),
     LinkFailed(crate::view::ViewId, &'static str),
@@ -796,6 +814,45 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.set_server_alias(id, name.as_deref())?;
             Event::Changed("Server alias saved", client.snapshot()?)
         }
+        Command::CreatePersonalInvitation {
+            view,
+            request,
+            server,
+            new,
+            with_access,
+        } => {
+            let snapshot = client.snapshot()?;
+            let Some(gateway) =
+                snapshot.gateways.iter().find(|g| g.key == server)
+            else {
+                return Ok(Some(Event::PersonalInvitationFailed(
+                    view,
+                    request,
+                    "The selected server is no longer available",
+                )));
+            };
+            let problem = if with_access {
+                crate::servers::invitation_problem(gateway)
+            } else {
+                crate::servers::creation_problem(gateway)
+            };
+            if let Some(problem) = problem {
+                return Ok(Some(Event::PersonalInvitationFailed(
+                    view, request, problem,
+                )));
+            }
+            let code = if with_access {
+                client.create_invitation_on(gateway.id, &new)?
+            } else {
+                client.create_contact_on(gateway.id, &new)?
+            };
+            Event::PersonalInvitationReady(
+                view,
+                request,
+                Zeroizing::new(code),
+                client.snapshot()?,
+            )
+        }
         Command::CreateContactOn(gateway, new) => {
             let text =
                 Zeroizing::new(client.create_contact_on(gateway, &new)?);
@@ -1038,7 +1095,7 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::Unlock { .. }
         | Command::Setup(_)
         | Command::Lock
-        | Command::NetworkActive(_) => {
+        | Command::NetworkActive(..) => {
             return Err(anyhow!("already open"));
         }
     };
@@ -1321,11 +1378,18 @@ fn run(
                     }
                 }
             }
-            Ok(Command::NetworkActive(active)) => {
+            Ok(Command::NetworkActive(active, generation)) => {
                 network_active = active;
                 if !active {
                     watchers.stop();
+                    let _ = events.send(Event::Connecting(false));
                 } else {
+                    if events
+                        .send(Event::NetworkResumed(generation))
+                        .is_err()
+                    {
+                        return;
+                    }
                     last_sync = Instant::now() - HEARTBEAT;
                     asked = true;
                 }
@@ -1397,6 +1461,14 @@ fn run(
                             | Command::MarkRead(_)
                             | Command::LastChat(_)
                     );
+                    let personal = match &command {
+                        Command::CreatePersonalInvitation {
+                            view,
+                            request,
+                            ..
+                        } => Some((*view, *request)),
+                        _ => None,
+                    };
                     let link = match &command {
                         Command::LinkDevice(view, _) => Some(*view),
                         _ => None,
@@ -1454,7 +1526,13 @@ fn run(
                                 action_failure_message(&error)
                             };
                             tracing::info!(problem, "action failed");
-                            let event = if let Some((chat, text)) = send {
+                            let event = if let Some((view, request)) =
+                                personal
+                            {
+                                Event::PersonalInvitationFailed(
+                                    view, request, problem,
+                                )
+                            } else if let Some((chat, text)) = send {
                                 Event::SendFailed(chat, text, problem)
                             } else if background {
                                 Event::Problem(problem)
@@ -1494,7 +1572,13 @@ fn run(
             asked = false;
             if let Some(client) = client.as_mut() {
                 let started = Instant::now();
+                if events.send(Event::Connecting(true)).is_err() {
+                    return;
+                }
                 let result = client.sync();
+                if events.send(Event::Connecting(false)).is_err() {
+                    return;
+                }
                 if cancellation.is_cancelled() {
                     continue;
                 }
@@ -1970,7 +2054,7 @@ mod tests {
     fn lock_after_a_network_pause_restores_sync_on_password_unlock() {
         let served = Served::new();
         let (commands, events) = served.alice();
-        commands.send(Command::NetworkActive(false)).unwrap();
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
         commands.send(Command::Lock).unwrap();
         let limit = Duration::from_secs(4);
         while !matches!(events.recv_timeout(limit).unwrap(), Event::Locked)
@@ -2001,7 +2085,7 @@ mod tests {
     fn paused_worker_keeps_the_vault_and_fetches_after_resume() {
         let served = Served::new();
         let (commands, events) = served.alice();
-        commands.send(Command::NetworkActive(false)).unwrap();
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
         commands.send(Command::SetCodeWarning(false)).unwrap();
         let limit = Duration::from_secs(4);
         while !matches!(
@@ -2030,7 +2114,7 @@ mod tests {
                 Err(error) => panic!("worker stopped: {error}"),
             }
         }
-        commands.send(Command::NetworkActive(true)).unwrap();
+        commands.send(Command::NetworkActive(true, 0)).unwrap();
         let deadline = Instant::now() + limit;
         loop {
             if let Event::Update(snapshot, _) = events
@@ -2049,6 +2133,81 @@ mod tests {
                 }) {
                     break;
                 }
+            }
+        }
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn connection_attempt_events_cover_failure_and_recovery() {
+        let mut served = Served::new();
+        let (commands, events) = served.alice();
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
+        commands.send(Command::SetCodeWarning(false)).unwrap();
+        let limit = Duration::from_secs(10);
+        while !matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::Changed(..)
+        ) {}
+        // The service cannot answer until the test releases its guard.
+        let guard = served.service.lock().unwrap();
+        commands.send(Command::NetworkActive(true, 0)).unwrap();
+        assert!(matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::NetworkResumed(0)
+        ));
+        assert!(matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::Connecting(true)
+        ));
+        assert!(!events
+            .try_iter()
+            .any(|event| { matches!(event, Event::Connecting(false)) }));
+        drop(guard);
+        let mut finished = false;
+        loop {
+            match events.recv_timeout(limit).unwrap() {
+                Event::Connecting(false) => finished = true,
+                Event::Update(_, true) => {
+                    assert!(finished);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        commands.send(Command::NetworkActive(false, 0)).unwrap();
+        commands.send(Command::SetCodeWarning(true)).unwrap();
+        while !matches!(
+            events.recv_timeout(limit).unwrap(),
+            Event::Changed(..)
+        ) {}
+        served.halt();
+        commands.send(Command::NetworkActive(true, 0)).unwrap();
+        let mut attempting = false;
+        loop {
+            match events.recv_timeout(limit).unwrap() {
+                Event::Connecting(true) => attempting = true,
+                Event::Connecting(false) => {
+                    assert!(attempting);
+                    attempting = false;
+                }
+                Event::Update(_, false) => {
+                    assert!(!attempting);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        served.start();
+        let mut retried = false;
+        loop {
+            match events.recv_timeout(limit).unwrap() {
+                Event::Connecting(true) => retried = true,
+                Event::Update(_, true) => {
+                    assert!(retried);
+                    break;
+                }
+                _ => {}
             }
         }
         commands.send(Command::Quit).unwrap();
@@ -2953,6 +3112,144 @@ mod tests {
     }
 
     #[test]
+    fn personal_invitation_uses_the_selected_pinned_server() {
+        let one = Served::new();
+        let two = Served::new();
+        two.service.lock().unwrap().set_access_settings(
+            im_server::access::AccessSettings {
+                invite_delay: 0,
+                ..Default::default()
+            },
+        );
+        let right = two.service.lock().unwrap().add_voucher().unwrap();
+        let voucher = im_wire::voucher::VoucherCode {
+            endpoint: two.address.to_string(),
+            pin: two.pin(),
+            right,
+        }
+        .encode();
+        let mut other = two.bob();
+        other.redeem(&voucher).unwrap();
+        let access = other
+            .create_invitation(&NewDirect {
+                name: "Alice".into(),
+                note: None,
+            })
+            .unwrap();
+        let mut alice = Client::open(
+            Vault::open(&one.root.path().join("a"), PASSWORD).unwrap(),
+            connector(&Cancellation::default(), &Tor::new(no_tor())),
+        )
+        .unwrap();
+        alice.join(&access).unwrap();
+        for _ in 0..6 {
+            alice.sync().unwrap();
+            other.sync().unwrap();
+        }
+        let selected = alice
+            .snapshot()
+            .unwrap()
+            .gateways
+            .iter()
+            .find(|g| g.key.0 == two.pin().0)
+            .unwrap()
+            .id;
+        alice.refresh_balance(selected).unwrap();
+        for with_access in [false, true] {
+            let event = apply(
+                &mut alice,
+                Command::CreatePersonalInvitation {
+                    view: crate::view::ViewId(42),
+                    request: 9,
+                    server: im_core::client::ServerKey(two.pin().0),
+                    new: NewDirect { name: "Friend".into(), note: None },
+                    with_access,
+                },
+            )
+            .unwrap()
+            .unwrap();
+            let Event::PersonalInvitationReady(view, request, text, _) =
+                event
+            else {
+                panic!("wrong result");
+            };
+            assert_eq!(view, crate::view::ViewId(42));
+            assert_eq!(request, 9);
+            let code =
+                im_core::group::contact::ContactCode::read(&text).unwrap();
+            assert_eq!(code.endpoint, two.address.to_string());
+            assert_eq!(code.pin, two.pin());
+            assert!(matches!(
+                im_core::client::preview_code(&text).unwrap(),
+                im_core::client::CodePreview::Direct { access, .. }
+                if access == with_access
+            ));
+        }
+    }
+
+    #[test]
+    fn personal_invitation_rechecks_removed_server_and_budget() {
+        let served = Served::new();
+        let (commands, events) = served.alice();
+        commands
+            .send(Command::CreatePersonalInvitation {
+                view: crate::view::ViewId(42),
+                request: 17,
+                server: im_core::client::ServerKey([77; 32]),
+                new: NewDirect { name: "Friend".into(), note: None },
+                with_access: true,
+            })
+            .unwrap();
+        loop {
+            match events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::PersonalInvitationFailed(view, request, _) => {
+                    assert_eq!(view, crate::view::ViewId(42));
+                    assert_eq!(request, 17);
+                    break;
+                }
+                Event::Failed(..) => panic!("unscoped failure"),
+                _ => {}
+            }
+        }
+        commands.send(Command::Quit).unwrap();
+        served.service.lock().unwrap().set_access_settings(
+            im_server::access::AccessSettings {
+                invite_start: 0,
+                invite_max: 0,
+                invite_delay: 0,
+                ..Default::default()
+            },
+        );
+        let right = served.service.lock().unwrap().add_voucher().unwrap();
+        let voucher = im_wire::voucher::VoucherCode {
+            endpoint: served.address.to_string(),
+            pin: served.pin(),
+            right,
+        }
+        .encode();
+        let mut bob = served.bob();
+        bob.redeem(&voucher).unwrap();
+        bob.refresh_balance(0).unwrap();
+        let before = bob.snapshot().unwrap().chats.len();
+        let event = apply(
+            &mut bob,
+            Command::CreatePersonalInvitation {
+                view: crate::view::ViewId(42),
+                request: 18,
+                server: im_core::client::ServerKey(served.pin().0),
+                new: NewDirect { name: "Friend".into(), note: None },
+                with_access: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(event,
+            Event::PersonalInvitationFailed(view, 18, _)
+            if view == crate::view::ViewId(42)));
+        assert_eq!(bob.snapshot().unwrap().chats.len(), before);
+    }
+
+    #[test]
     fn wrong_link_password_returns_to_its_requesting_view() {
         let (root, alice, _bob, _) = pair();
         drop(alice);
@@ -3070,6 +3367,7 @@ mod tests {
     fn a_dropped_balance_is_read_again() {
         use im_core::client::GatewayView;
         let gateway = |registered, balance| GatewayView {
+            confirmed: true,
             key: im_core::client::ServerKey([0; 32]),
             alias: None,
             remove_problem: None,

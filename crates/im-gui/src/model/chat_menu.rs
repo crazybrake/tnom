@@ -57,6 +57,9 @@ pub fn chat_menu(chat: &ChatView, secondary: bool) -> Vec<MenuItem> {
     if !secondary && chat.setup == Setup::Ready {
         items.push(MenuItem::Action(ChatAction::OpenInNewWindow));
     }
+    if chat.saved {
+        return items;
+    }
     items.push(MenuItem::Action(ChatAction::Rename));
     if has_local_name(chat) {
         items.push(MenuItem::Action(ChatAction::ResetName));
@@ -119,6 +122,9 @@ pub fn phone_chat_actions(
     gateways: &[GatewayView],
 ) -> Vec<ChatAction> {
     let mut actions = Vec::new();
+    if chat.saved {
+        return actions;
+    }
     if chat.kind == GroupKind::Group {
         if group_invite_block(chat).is_none() {
             actions.push(ChatAction::Invite);
@@ -137,6 +143,31 @@ mod tests {
     use im_core::client::PeerAccess;
     use im_core::group::Rights;
     use im_wire::Fixed;
+
+    #[test]
+    fn saved_chat_menus_exclude_unsupported_actions() {
+        let mut saved = chat("s", "Saved messages");
+        saved.saved = true;
+        assert_eq!(
+            chat_menu(&saved, false),
+            vec![MenuItem::Action(ChatAction::OpenInNewWindow),]
+        );
+        assert!(chat_menu(&saved, true).is_empty());
+        assert!(phone_chat_actions(&saved, &[]).is_empty());
+    }
+
+    #[test]
+    fn an_ordinary_chat_named_saved_messages_keeps_its_actions() {
+        for ordinary in
+            [chat("d", "Saved messages"), group("g", "Saved messages", 0)]
+        {
+            assert!(chat_menu(&ordinary, false)
+                .contains(&MenuItem::Danger(ChatAction::Leave)));
+            let actions = phone_chat_actions(&ordinary, &[]);
+            assert!(actions.contains(&ChatAction::Rename));
+            assert!(actions.contains(&ChatAction::Leave));
+        }
+    }
 
     fn phone_action_labels(
         chat: &ChatView,

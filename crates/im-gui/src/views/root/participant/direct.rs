@@ -31,6 +31,7 @@ impl NativeParticipant {
             keyboard,
             verification: None,
             creation: None,
+            invitation: None,
         })
     }
 

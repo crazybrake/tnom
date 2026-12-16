@@ -50,6 +50,12 @@ for all, search, more devices for one person (link, the same own data, the
 history on a new device, removal), access to a server by a voucher or an
 invitation, and onion servers through Tor with bridges.
 
+all clients show per-server connection and initial history-transfer status.
+the iOS client shows connection retries and Tor progress, and Invite
+someone uses a full-screen native page with an explicit server choice. see
+the
+[usage reference](docs/usage.md#connection-and-history-status).
+
 ### known limitations
 
 - a profile has no backup: if you lose all your devices, the profile and

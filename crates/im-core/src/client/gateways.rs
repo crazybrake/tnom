@@ -136,6 +136,7 @@ pub(super) struct Mailboxes {
     pass: bool,
     /// At least one gateway gave a reply in the last pass.
     last_answered: bool,
+    confirmed: BTreeMap<GatewayId, ConnectionInfo>,
 }
 
 impl Mailboxes {
@@ -148,6 +149,7 @@ impl Mailboxes {
             tor_waits: BTreeSet::new(),
             pass: false,
             last_answered: false,
+            confirmed: BTreeMap::new(),
         }
     }
 
@@ -306,6 +308,7 @@ impl Mailboxes {
     /// Drops a removed or unsaved gateway and its transient failures.
     pub fn forget(&mut self, id: GatewayId) {
         self.open.remove(&id);
+        self.confirmed.remove(&id);
         self.refused.remove(&id);
         self.tor_waits.remove(&id);
     }
@@ -321,6 +324,17 @@ impl Mailboxes {
     /// that got no request in it counts as no answer.
     pub fn last_answered(&self) -> bool {
         self.last_answered
+    }
+
+    pub fn confirmed(
+        &self,
+        gateway: GatewayId,
+        connection: &ConnectionInfo,
+    ) -> bool {
+        self.confirmed.get(&gateway).is_some_and(|known| {
+            known.pin == connection.pin
+                && known.endpoint == connection.endpoint
+        })
     }
 
     /// Starts a pass with each gateway up.
@@ -360,6 +374,12 @@ impl Mailboxes {
             .collect();
         self.last_answered =
             self.open.values().any(|mailbox| mailbox.answered);
+        self.confirmed.extend(
+            self.open
+                .iter()
+                .filter(|(_, mailbox)| mailbox.answered)
+                .map(|(id, mailbox)| (*id, mailbox.connection.clone())),
+        );
         self.clear();
         self.pass = false;
         down
@@ -475,6 +495,42 @@ mod tests {
                 }) as Box<dyn Mailbox>)
             })
         }
+    }
+
+    #[test]
+    fn confirmation_is_per_gateway_and_survives_a_quiet_pass() {
+        let probes = Probes::new();
+        let mut mailboxes = Mailboxes::new(probes.connector());
+        let mut state = state(2);
+        assert!(!mailboxes.confirmed(0, &state.gateways[0].connection,));
+        assert!(!mailboxes.confirmed(1, &state.gateways[1].connection,));
+        mailboxes.start_pass();
+        mailboxes
+            .get(&state, 0)
+            .unwrap()
+            .request(Operation::Fetch {
+                log: Fixed([0; 32]),
+                read: Fixed([0; 32]),
+                after: 0,
+                limit: 1,
+            })
+            .unwrap();
+        mailboxes.end_pass();
+        assert!(mailboxes.confirmed(0, &state.gateways[0].connection,));
+        assert!(!mailboxes.confirmed(1, &state.gateways[1].connection,));
+        mailboxes.start_pass();
+        mailboxes.end_pass();
+        assert!(mailboxes.confirmed(0, &state.gateways[0].connection,));
+        assert!(!mailboxes.confirmed(1, &state.gateways[1].connection,));
+        state.gateways[0].connection.pin = Fixed([99; 32]);
+        assert!(!mailboxes.confirmed(0, &state.gateways[0].connection,));
+        state.gateways[0].connection.pin = Fixed([1; 32]);
+        state.gateways[0].connection.endpoint = "other.test:7443".into();
+        assert!(!mailboxes.confirmed(0, &state.gateways[0].connection));
+        state.gateways[0].connection.endpoint = "gw1.test:7443".into();
+        assert!(mailboxes.confirmed(0, &state.gateways[0].connection));
+        mailboxes.forget(0);
+        assert!(!mailboxes.confirmed(0, &state.gateways[0].connection));
     }
 
     #[test]

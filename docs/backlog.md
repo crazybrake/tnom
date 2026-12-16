@@ -2044,6 +2044,51 @@ packages and welcomes (the limits `MAX_ANSWER` and `MAX_ENVELOPE`, see
 "load test findings"); a change of the suite of an existing group (a new
 group, or a move).
 
+## padding of chat messages
+
+found on 2026-12-16: no group config of `im-core` sets `padding_size`
+(`MlsGroupCreateConfig::builder` and `MlsGroupJoinConfig::builder` in
+`crates/im-core/src/chat_crypto/mod.rs`), so openmls adds no padding. the
+size of a ciphertext follows the size of its text. the server, also an
+onion server, sees which record is a short reply, which is a long text, and
+which is a service record (a read marker, a name, a verified mark), and can
+guess the kind of each record by its size.
+
+idea: set `padding_size` (for example 256 bytes) in each create config and
+each join config. the padding is a choice of the sender, so the protocol
+and the other clients do not change.
+
+open points: the size of the step against the cost in storage and traffic;
+existing groups keep their stored config, so they need a change of it (for
+example `MlsGroup::set_configuration`) at load; the limit `MAX_ENVELOPE`;
+the welcomes, the commits, and the self records, which also show their
+sizes; a test that two texts of different size give one ciphertext size.
+
+## a key update on a timer
+
+found on 2026-12-16: a member device makes a commit that changes its own
+leaf key (`force_self_update`) only for a change of the leaf parameters
+(`crates/im-core/src/chat_crypto/group.rs`,
+`crates/im-core/src/chat_crypto/mod.rs`) and for `rekey_leaf`. there is no
+update on a timer. MLS gives post-compromise security only through such
+updates: an attacker that copied the leaf secrets of a device once can read
+the new messages of the chat until that device makes its next commit with a
+new leaf key, which can be months later. a removal of the device stops it,
+but a device that the person does not know as stolen stays in the chat.
+
+idea: each device makes an update commit in each chat where it is active,
+after a time (for example 7 days) or after a number of messages since its
+last own leaf change. a commit of the device for another reason that
+changes its leaf resets the timer.
+
+open points: the period and the number of messages; the cost in commits for
+large groups (300 members) and for many chats of one person; the rights:
+may a reader that cannot send update its leaf, and how do the rules of the
+group check such a commit; races with other commits and with proposals that
+wait (a rekey is refused while proposals wait); offline devices, which
+update at their next sync; the threat model (s3, a lost or stolen own
+device) and the protocol text.
+
 ## device events in each chat
 
 a link of a new device writes "you have a new device" into each chat of the

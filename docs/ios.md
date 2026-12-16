@@ -8,6 +8,11 @@ is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
+deleted messages have no placeholder in the iOS feed. date separators and
+the first-unread marker use the visible messages; stored tombstones stay
+available for synchronization. desktop and terminal presentation is
+unchanged.
+
 message text uses the full bubble width. time and delivery metadata wrap
 onto the next row when needed, rather than narrowing every line of text.
 short messages keep their time inline. the same rule applies on macOS.
@@ -18,6 +23,10 @@ delete actions. the saved identity flag controls this, so another chat with
 the same name keeps its normal actions. a saved note uses Delete in its
 native menu and confirmation; the confirmation describes removal on your
 own devices. the underlying synchronized delete is unchanged.
+
+native invitation results place the compact code summary above the QR, with
+full-value Copy and Share actions in the navigation bar. both personal and
+group invitations use this card layout.
 
 the chat list and open chat header use one compact `Connecting…` label for
 first connection, retry waits, repeated attempts, and Tor startup. there is

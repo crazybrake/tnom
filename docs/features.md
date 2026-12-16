@@ -853,6 +853,19 @@ change. the state is of 2026-11-21. the file of each module is in the
   [app state tests](../crates/im-app/tests/state.rs). cancelled native Back
   swipes keep the invitation code until the transition completes.
 
+- iOS feed omits deleted-message placeholders through `phone_feed_rows_at`
+  in [the feed model](../crates/im-gui/src/model/feed.rs). filtering
+  happens before date and unread rows are built, retains stored tombstones
+  and failed-send anchors, and leaves desktop projection unchanged. tests:
+  `phone_rows_hide_deleted_messages_and_empty_days`,
+  `phone_rows_move_a_deleted_unread_target_to_the_next_visible_message`,
+  `phone_deleted_update_removes_bubble_without_dropping_tombstone`.
+- native invitation result cards place the compact summary above the QR.
+  full-value Copy and Share are unchanged. regression:
+  `testInvitationReturnCreatesTheInvitation`; copy/share checks:
+  `testInvitationShareUsesSystemSheet`,
+  `testCreationCopiesTheFullInvitation`.
+
 - phone message controls: dialogs hide the chat composer until they close,
   preserving its draft; the composer keeps its own send-code confirmation.
   normal entry shows Send only for nonblank text. tests:

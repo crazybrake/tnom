@@ -11,7 +11,8 @@ use crate::bridge::Bridge;
 use crate::model::banners::{ask_line, banners, AskBar, Banner};
 use crate::model::feed::Status;
 use crate::model::feed::{
-    changed_range, feed_rows_at, top_date, Bubble, FeedRow,
+    changed_range, feed_rows_at, phone_feed_rows_at, top_date, Bubble,
+    FeedRow,
 };
 use crate::model::members::{
     access_block, ask_block, chat_balance, chat_registered, member_header,
@@ -211,7 +212,12 @@ impl Feed {
         };
         let id = chat.id.clone();
         let previews = state.send_previews(&id);
-        let rows = feed_rows_at(
+        let project = if crate::mobile::is_phone(cx) {
+            phone_feed_rows_at
+        } else {
+            feed_rows_at
+        };
+        let rows = project(
             chat,
             state.view_in(self.view).new_marker,
             previews,
@@ -2030,6 +2036,35 @@ mod tests {
             Some(drawn),
             "hidden ring still tracks keyboard menu geometry"
         );
+    }
+
+    #[gpui::test]
+    fn phone_deleted_update_removes_bubble_without_dropping_tombstone(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "gone", true)]);
+        assert!(cx.debug_bounds("bubble-m1").is_some());
+        let bridge = feed.read_with(cx, |feed, _| feed.bridge.clone());
+        bridge.update(cx, |bridge, cx| {
+            let mut snapshot = bridge.session.state.snapshot.clone();
+            snapshot.chats[0].messages[0].deleted = true;
+            bridge.session.state.apply(Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("bubble-m1").is_none());
+        assert!(
+            feed.read_with(cx, |feed, _| feed.message_ids().is_empty())
+        );
+        bridge.read_with(cx, |bridge, _| {
+            let messages =
+                &bridge.session.state.snapshot.chats[0].messages;
+            assert_eq!(messages.len(), 1);
+            assert!(messages[0].deleted);
+        });
     }
 
     #[gpui::test]

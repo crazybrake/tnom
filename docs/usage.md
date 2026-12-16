@@ -189,7 +189,8 @@ whose chat is gone closes.
 ## connection and history status
 
 iOS Invite someone uses a full-screen native page with a separate server
-list, explicit invitation kinds, inline retry, and QR/Copy/Share.
+list, explicit invitation kinds, inline retry, and QR/Copy/Share. the
+compact code summary is above the QR; Copy and Share retain the full value.
 
 the first-start and password screens show the app icon. Saved messages has
 no chat-delete or rename action; notes can still be edited or deleted. on

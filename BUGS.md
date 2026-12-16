@@ -36,12 +36,6 @@ what a person sees: the timestamp is not small enough relative to the
 message text. proposed fix: make timestamp text smaller than message text
 while keeping it readable with the system text-size setting.
 
-### item 14: the invitation code floats at the bottom
-
-what a person sees: an invite code is left floating at the bottom of the
-window. proposed fix: identify the affected invitation flow and place the
-result in a coherent result screen with its actions.
-
 ### item 18: the screen shakes at the end of text
 
 what a person sees: the screen shakes at the end of the text. proposed fix:

@@ -15,7 +15,7 @@ that the current work touches. an item that nobody reads is lost.
 owner requests from a 39-item iOS review. original item numbers are kept
 for traceability. this is a record of future work, not an implementation
 plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
-14, 18, 20, 21, and 30) are recorded in the
+18, 20, 21, and 30) are recorded in the
 [live review bug list](../BUGS.md#ios-live-review-of-2026-12-16).
 
 - item 2: move Settings to native iOS controls. include the existing
@@ -66,7 +66,6 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
 - item 35: place the chat menu by its trigger, as in WhatsApp, rather than
   in the center of the screen. replace + with an ellipsis, possibly inside
   a circle. settle placement together with item 33.
-- item 37: decide whether the "Message deleted" text is needed.
 - item 38: add fuzz testing. first choose targets, invariants, and a
   bounded run method; the request did not specify a component.
 - item 39: study the Signal server and compare its ideas with tnom's

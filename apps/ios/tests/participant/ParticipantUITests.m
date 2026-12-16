@@ -169,6 +169,12 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     [field typeText:@"Friend\n"];
     XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
         waitForExistenceWithTimeout:5]);
+    XCUIElement *code = self.app.textViews[@"group-invitation-code"];
+    XCUIElement *qr = self.app.images[@"group-invitation-qr"];
+    XCTAssertTrue([qr waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(code.hittable);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(code.frame), CGRectGetMinY(qr.frame));
+
 }
 - (void)testInvitationShareUsesSystemSheet {
     [self nameInvitation];

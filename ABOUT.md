@@ -90,10 +90,11 @@ the rest of the group sees. a group can have up to 300 members.
 
 the welcome and password screens use the same icon as the app. your Saved
 messages keeps its name and its place; you can edit and delete individual
-notes. on iOS, deleting a saved note says Delete and explains that it
-removes the note on your own devices. message text keeps the full width of
-its bubble. the time moves below it when needed, so it does not force words
-to break early.
+notes. on iOS, deleted messages disappear from the conversation without a
+Message deleted placeholder. deleting a saved note says Delete and explains
+that it removes the note on your own devices. message text keeps the full
+width of its bubble. the time moves below it when needed, so it does not
+force words to break early.
 
 on iOS, Connecting appears in the header while a connection is pending,
 also when the app tries again or starts Tor. tap it for each server and the
@@ -104,7 +105,8 @@ and the online mark stays beside Chats when connected.
 on iOS, Invite someone opens a full-screen page like chat Info. it shows
 which server you chose and whether the invitation gives a private chat or
 also server access. a failed attempt keeps your fields so you can retry.
-copy, share, or scan the ready code.
+the result shows the compact code above its QR image. copy and share keep
+the full code.
 
 on every client, connection state and the move of older messages are shown
 separately. you can see which servers work, which are unavailable, and

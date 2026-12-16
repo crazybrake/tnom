@@ -418,16 +418,6 @@ NSString *ImInvitationSummary(NSString *code) {
             stack.spacing = 16;
             stack.alignment = UIStackViewAlignmentFill;
             stack.translatesAutoresizingMaskIntoConstraints = NO;
-            if (self.qr) {
-                UIImageView *image =
-                    [[UIImageView alloc] initWithImage:self.qr];
-                image.contentMode = UIViewContentModeScaleAspectFit;
-                image.backgroundColor = UIColor.whiteColor;
-                image.layer.magnificationFilter = kCAFilterNearest;
-                [image.heightAnchor constraintEqualToConstant:220].active =
-                    YES;
-                [stack addArrangedSubview:image];
-            }
             UITextView *value = [UITextView new];
             value.editable = NO;
             value.selectable = YES;
@@ -440,6 +430,19 @@ NSString *ImInvitationSummary(NSString *code) {
             value.backgroundColor = UIColor.clearColor;
             value.accessibilityIdentifier = @"group-invitation-code";
             [stack addArrangedSubview:value];
+            if (self.qr) {
+                UIImageView *image =
+                    [[UIImageView alloc] initWithImage:self.qr];
+                image.contentMode = UIViewContentModeScaleAspectFit;
+                image.isAccessibilityElement = YES;
+                image.accessibilityLabel = @"Invitation QR code";
+                image.accessibilityIdentifier = @"group-invitation-qr";
+                image.backgroundColor = UIColor.whiteColor;
+                image.layer.magnificationFilter = kCAFilterNearest;
+                [image.heightAnchor constraintEqualToConstant:220].active =
+                    YES;
+                [stack addArrangedSubview:image];
+            }
             [cell.contentView addSubview:stack];
             UILayoutGuide *margin = cell.contentView.layoutMarginsGuide;
             [NSLayoutConstraint activateConstraints:@[

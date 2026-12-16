@@ -36,13 +36,6 @@ what a person sees: the timestamp is not small enough relative to the
 message text. proposed fix: make timestamp text smaller than message text
 while keeping it readable with the system text-size setting.
 
-### item 11: connect and reconnect indicators jump
-
-what a person sees: the connect/reconnect indication jumps. proposed fix:
-reproduce the transitions and stabilize the presentation. check layout
-movement separately from actual connection-state changes; the report does
-not establish which one causes the jump.
-
 ### item 14: the invitation code floats at the bottom
 
 what a person sees: an invite code is left floating at the bottom of the

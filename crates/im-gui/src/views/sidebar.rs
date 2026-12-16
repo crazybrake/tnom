@@ -88,6 +88,7 @@ pub struct Sidebar {
     pub(crate) search_open: bool,
     /// The focus of the rows, apart from the search field.
     pub(crate) focus: FocusHandle,
+    pub(crate) status_focus: FocusHandle,
     /// The row of the keyboard cursor.
     pub(crate) cursor: Option<usize>,
     /// True after a key moved the cursor; a mouse press clears it. The
@@ -144,6 +145,7 @@ impl Sidebar {
             search,
             search_open: false,
             focus: cx.focus_handle(),
+            status_focus: cx.focus_handle(),
             cursor: None,
             keyboard: false,
             plus: Rc::default(),
@@ -895,69 +897,84 @@ impl Render for Sidebar {
         }
         let indicator = div()
             .min_w_0()
+            .flex_1()
             .flex()
             .items_center()
             .gap_1()
-            .when(busy && !cx.reduce_motion(), |el| {
-                el.child(
-                    div()
-                        .debug_selector(|| "app-connection-spinner".into())
-                        .child(
-                            gpui_component::spinner::Spinner::new()
-                                .with_size(gpui_component::Size::Small)
-                                .color(dot),
-                        ),
-                )
-            })
-            .when(!busy || cx.reduce_motion(), |el| {
-                el.child(div().size(px(8.)).rounded_full().bg(dot))
-            })
             .child(
                 div()
-                    .min_w_0()
-                    .when(!phone, |text| text.truncate())
-                    .child(
-                        progress
-                            .as_ref()
-                            .map(|hint| hint.short_text())
-                            .unwrap_or_else(|| online.into()),
-                    ),
+                    .size(px(if phone { 16. } else { 8. }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(busy && !cx.reduce_motion(), |el| {
+                        el.child(
+                            div()
+                                .debug_selector(|| {
+                                    "app-connection-spinner".into()
+                                })
+                                .child(
+                                    gpui_component::spinner::Spinner::new(
+                                    )
+                                    .with_size(gpui_component::Size::Small)
+                                    .color(dot),
+                                ),
+                        )
+                    })
+                    .when(!busy || cx.reduce_motion(), |el| {
+                        el.child(div().size(px(8.)).rounded_full().bg(dot))
+                    }),
+            )
+            .child(
+                div().min_w_0().flex_1().truncate().child(
+                    progress
+                        .as_ref()
+                        .map(|hint| hint.short_text())
+                        .unwrap_or_else(|| online.into()),
+                ),
             );
-        let has_detail =
-            progress.as_ref().is_some_and(|hint| hint.detail().is_some());
         let indicator = div()
             .min_w_0()
+            .flex_1()
             .flex()
-            .flex_col()
+            .overflow_hidden()
             .when(progress.is_some(), |el| {
                 el.debug_selector(|| "app-connection-progress".into())
             })
-            .child(indicator)
-            .when_some(
-                progress.as_ref().and_then(|hint| hint.detail()),
-                |line, detail| line.child(div().child(detail)),
-            );
+            .child(indicator);
         let status = div()
             .id("status")
+            .when(phone, |status| {
+                status
+                    .track_focus(&self.status_focus)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .when(keyboard_focus, |status| {
+                        status.focus_visible(|style| {
+                            style.border_color(theme.ring)
+                        })
+                    })
+            })
             .flex()
             .items_center()
             .gap_1()
             .min_w_0()
             .debug_selector(|| "connection-indicator".into())
+            .overflow_hidden()
             .text_size(t.text_small)
             .when(phone, |status| status.line_height(t.text_small * 1.35))
             .text_color(theme::muted_text(cx))
             .child(indicator)
-            .when(!phone, |status| {
-                status.cursor_pointer().on_click(cx.listener(
-                    |_, _, _, cx| cx.emit(HeaderPressed::Status),
-                ))
-            });
-        let stacked = phone && progress.is_some();
+            .when(phone, |status| status.flex_1())
+            .cursor_pointer()
+            .on_click(
+                cx.listener(|_, _, _, cx| cx.emit(HeaderPressed::Status)),
+            );
         let title = div()
             .id("list-title")
             .debug_selector(|| "chat-list-title".into())
-            .when(!stacked, |title| title.flex_1())
+            .when(!phone, |title| title.flex_1())
             .text_size(t.text_title)
             .when(phone, |title| title.line_height(t.text_title * 1.35))
             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -971,16 +988,11 @@ impl Render for Sidebar {
             .min_w_0()
             .flex_1()
             .flex()
-            .when(stacked, |heading| heading.flex_col())
-            .when(!stacked, |heading| heading.items_center().gap_1())
+            .items_center()
+            .gap_1()
             .child(title)
             .child(status);
-        let height = if phone && has_detail {
-            t.header_height
-                .max((t.text_title + t.text_small * 2.) * 1.35 + px(8.))
-        } else {
-            t.header_height
-        };
+        let height = t.header_height;
         let header = div()
             .debug_selector(|| "chat-list-header".into())
             .min_h(height)

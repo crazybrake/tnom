@@ -116,56 +116,82 @@ impl Shell {
         let progress = crate::mobile::is_phone(cx)
             .then(|| phone_connection(state, Some(chat)))
             .flatten();
-        let connection = progress.as_ref().map(|progress| {
-            let color = if progress.warns() { warn } else { muted };
-            let primary = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .when(
-                    progress.connecting() && !cx.reduce_motion(),
-                    |line| {
-                        line.child(
-                            div()
-                                .debug_selector(|| {
-                                    "chat-connection-spinner".into()
-                                })
-                                .child(
-                                    Spinner::new()
-                                        .with_size(Size::Small)
-                                        .color(color),
-                                ),
+        if crate::mobile::is_phone(cx) {
+            let color = if progress.as_ref().is_some_and(|p| p.warns())
+                || (progress.is_none() && subtitle.warns())
+            {
+                warn
+            } else {
+                muted
+            };
+            text = text.child(
+                div()
+                    .id("chat-connection-status")
+                    .min_w_0()
+                    .h(t.text_small * 1.35)
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(t.text_small)
+                    .line_height(t.text_small * 1.35)
+                    .text_color(color)
+                    .when_some(progress.as_ref(), |line, progress| {
+                        line.debug_selector(|| {
+                            "chat-connection-progress".into()
+                        })
+                        .child(
+                            div().size(px(14.)).flex_none().when(
+                                progress.connecting()
+                                    && !cx.reduce_motion(),
+                                |slot| {
+                                    slot.child(
+                                        div()
+                                            .debug_selector(|| {
+                                                "chat-connection-spinner"
+                                                    .into()
+                                            })
+                                            .child(
+                                                Spinner::new()
+                                                    .with_size(Size::Small)
+                                                    .color(color),
+                                            ),
+                                    )
+                                },
+                            ),
                         )
-                    },
-                )
-                .child(div().min_w_0().child(progress.short_text()));
-            div()
-                .debug_selector(|| "chat-connection-progress".into())
-                .min_w_0()
-                .px(t.space[2])
-                .pb(t.space[0])
-                .flex()
-                .flex_col()
-                .text_size(t.text_small)
-                .line_height(t.text_small * 1.35)
-                .text_color(color)
-                .child(primary)
-                .when_some(progress.detail(), |line, detail| {
-                    line.child(div().child(detail))
-                })
-        });
-        if progress.is_none() && subtitle != Subtitle::None {
+                    })
+                    .child(div().min_w_0().truncate().child(
+                        progress.as_ref().map_or_else(
+                            || subtitle.phone_text(),
+                            |hint| hint.short_text(),
+                        ),
+                    ))
+                    .when(progress.is_some(), |line| {
+                        line.track_focus(&self.status_focus)
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .when(keyboard_focus, |line| {
+                                line.focus_visible(move |style| {
+                                    style.border_color(ring)
+                                })
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !this.take_drag() {
+                                    this.show_status(cx);
+                                }
+                            }))
+                    }),
+            );
+        } else if subtitle != Subtitle::None {
             let color = if subtitle.warns() { warn } else { muted };
             text = text.child(
                 div()
                     .truncate()
                     .text_size(t.text_small)
                     .text_color(color)
-                    .child(if crate::mobile::is_phone(cx) {
-                        subtitle.phone_text()
-                    } else {
-                        subtitle.text()
-                    }),
+                    .child(subtitle.text()),
             );
         }
         let who = div()
@@ -213,7 +239,6 @@ impl Shell {
             more = more.selected(true);
         }
         let bar = bar
-            .when(progress.is_some(), |bar| bar.border_b_0())
             .child(who)
             .child(
                 Button::new("find")
@@ -233,26 +258,18 @@ impl Shell {
                     })),
             )
             .when(has_menu, |bar| bar.child(more));
-        let bar = match connection {
-            Some(line) => div()
-                .id("phone-service-header")
-                .debug_selector(|| "chat-header".into())
-                .flex_none()
-                .flex()
-                .flex_col()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(bar)
-                .child(line),
-            None => bar,
-        };
         if crate::mobile::is_phone(cx) {
             div()
                 .id("chat-sync-header")
                 .flex_none()
                 .flex()
                 .flex_col()
-                .child(bar)
+                .child(
+                    div()
+                        .id("phone-service-header")
+                        .debug_selector(|| "chat-header".into())
+                        .child(bar),
+                )
                 .child(super::sync_status::strip(
                     self.bridge(),
                     self.view,

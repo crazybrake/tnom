@@ -196,19 +196,20 @@ no chat-delete or rename action; notes can still be edited or deleted.
 message text uses the full bubble width; the time moves to the next row
 when it would otherwise force an early text wrap.
 
-the iOS chat list and chat header show the first connection, reconnection,
-and automatic retry waits. opening a profile or returning from a network
-pause shows progress before the fresh server answer. onion connections show
-Tor bootstrap progress. an unavailable server does not mark chats on other
-working servers as offline. the normal online indicator stays beside Chats.
+the iOS headers show `Connecting…` while connection is pending, including
+Tor startup and automatic retries. the label stays in the existing header
+space and opens Status when tapped. the normal online indicator stays
+beside Chats. the chat subtitle uses only that chat's server, so a failure
+on another server does not make a working chat look offline.
 
-all clients separate connection state from initial history transfer. the
-main screen shows how many servers are connected and whether older messages
-are waiting or arriving. Status lists each server and known blocking chats.
-verified parts are counted without an estimated percentage; completion
-appears only after the final part is checked in this session. the terminal
-opens details with `/status` and retries failed history with `/history`;
-the GUI opens Status from the connection and history strip.
+all clients separate connection state from initial history transfer.
+initial history remains visible when waiting or arriving. Status lists each
+server and known blocking chats. verified parts are counted without an
+estimated percentage; completion appears only after the final part is
+checked in this session. the terminal opens details with `/status` and
+retries failed history with `/history`. the desktop GUI opens Status from
+the connection and history strip; iOS opens it from the header status and
+omits the permanent connected-server count.
 
 ## chats and groups
 

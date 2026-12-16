@@ -662,11 +662,14 @@ change. the state is of 2026-11-21. the file of each module is in the
   server. [session](../crates/im-app/src/session.rs) marks a newly opened
   or resumed profile as awaiting fresh health.
   [chat header](../crates/im-gui/src/views/header.rs) and
-  [chat list](../crates/im-gui/src/views/sidebar.rs) show first connection,
-  reconnection, Tor bootstrap, and automatic retry waits. healthy chats
-  remain independent of another server's failure. after recovery, online
-  returns to its original row beside Chats and before the new-chat button.
-  tests: `connection_attempt_events_cover_failure_and_recovery`,
+  [chat list](../crates/im-gui/src/views/sidebar.rs) show Connecting in
+  existing header space for initial connection, Tor, and retries. tapping
+  the label opens Status; the phone omits the server-count strip and
+  retains history progress. stable header height and fixed indicator slots
+  prevent movement across attempts and recovery. healthy chats remain
+  independent of another server's failure. online stays beside Chats and
+  before the new-chat button. tests:
+  `connection_attempt_events_cover_failure_and_recovery`,
   `connection_attempts_clear_on_pause_lock_and_worker_loss`,
   `resume_marks_old_online_state_unconfirmed_before_worker_reply`,
   `resume_does_not_confirm_health_from_before_the_pause`,
@@ -675,7 +678,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   `phone_connection_does_not_reuse_online_after_a_pause`,
   `phone_connection_keeps_healthy_servers_independent`,
   `phone_connection_shows_tor_only_during_an_affected_attempt`, and
-  `phone_service_connection_fits_narrow_headers_and_recovers`.
+  `phone_service_connection_fits_narrow_headers_and_recovers`,
+  `phone_connection_opens_status_details`,
+  `phone_status_controls_support_tab_enter_and_focus_return`,
+  `phone_sync_details_open_and_escape_closes`, and
+  `status_includes_tor_bootstrap_progress`.
 
 - [iOS simulator launcher](../apps/ios/run.sh) uses the built bundle ID and
   replaces an older running process. local signing overrides cannot make it

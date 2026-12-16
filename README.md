@@ -51,7 +51,7 @@ history on a new device, removal), access to a server by a voucher or an
 invitation, and onion servers through Tor with bridges.
 
 all clients show per-server connection and initial history-transfer status.
-the iOS client shows connection retries and Tor progress, and Invite
+the iOS client shows Connecting in its header, with details on tap. Invite
 someone uses a full-screen native page with an explicit server choice. see
 the
 [usage reference](docs/usage.md#connection-and-history-status).

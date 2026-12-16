@@ -17,26 +17,21 @@ swipe to a delete button. individual notes keep their existing edit and
 delete actions. the saved identity flag controls this, so another chat with
 the same name keeps its normal actions.
 
-the chat list and open chat header show `Connecting…` on first open and
-`Reconnecting…` after a network pause or a failed attempt. the label
-appears as soon as the profile opens or network work resumes. a spinner
-runs only while the worker attempts a sync; reduced motion keeps the text
-without animation. onion attempts show `Connecting to Tor… N%` during
-bootstrap. the normal online indicator stays in its original position
-beside Chats and before the new-chat button. only connection progress uses
-the extra connection line. a separate shared status strip shows the
-connected-server count and initial history state. tap it for each server,
-known blocked chats, and a failed-history retry. this same information is
-available in the macOS and terminal clients.
+the chat list and open chat header use one compact `Connecting…` label for
+first connection, retry waits, repeated attempts, and Tor startup. there is
+no separate Reconnecting label or permanent connection row. the list
+indicator stays beside Chats and before the new-chat button. the chat uses
+its existing subtitle slot. header height does not change between attempts
+or recovery. a spinner respects reduced motion and has a fixed slot, so
+starting or stopping it does not shift the text.
 
-a failed attempt shows `Server unavailable` with `Retrying automatically`
-on a second line until the next attempt. the list says
-`Some servers unavailable` if another server still works. each chat uses
-its own server. a successful refresh restores the usual header. routine
-online sync does not flash a connection label. the app cannot tell that an
-outage is permanent. these labels describe the recovery pass, not
-individual socket dials. a server halted for a security check is not
-described as retrying.
+tap the connection label for Status: each server, Tor progress, known
+history delays, and failed-history retry. the list describes the profile; a
+healthy chat keeps its usual subtitle even if another server fails. a
+server halted for a security check is not described as retrying. foreground
+resume still waits for fresh health; routine healthy sync does not show
+Connecting. the phone has no connected-server count strip. initial history
+progress remains separate from connection state.
 
 the shared views cover profile/server onboarding, device linking, chats,
 groups, invitations, verification, search, names, admission, roles,

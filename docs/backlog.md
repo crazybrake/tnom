@@ -15,7 +15,7 @@ that the current work touches. an item that nobody reads is lost.
 owner requests from a 39-item iOS review. original item numbers are kept
 for traceability. this is a record of future work, not an implementation
 plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
-11, 14, 18, 20, 21, 30, 34, and 36) are recorded in the
+14, 18, 20, 21, 30, 34, and 36) are recorded in the
 [live review bug list](../BUGS.md#ios-live-review-of-2026-12-16).
 
 - item 2: move Settings to native iOS controls. include the existing
@@ -61,10 +61,6 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
 - item 29: add temporary chats that self-destruct after a set time. define
   what expires, who chooses the time, and effects on each device. keep this
   separate from the lifetime of individual messages in item 28.
-- item 31: remove the "2 of 2 servers connected" text. coordinate this with
-  item 32 and the reported connection-indicator jumping in item 11.
-- item 32: connection status. review the current indication with the owner;
-  the exact replacement or missing information is not specified.
 - item 33: replace the menu opened by + with a suitable iOS menu;
   investigate native presentation as the owner suggests.
 - item 35: place the chat menu by its trigger, as in WhatsApp, rather than

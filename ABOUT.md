@@ -91,12 +91,11 @@ messages keeps its name and its place; you can edit and delete individual
 notes. message text keeps the full width of its bubble. the time moves
 below it when needed, so it does not force words to break early.
 
-on iOS, the chat list and the open chat show when the app connects or
-reconnects to a server. if a server does not answer, the app tells you that
-it will try again automatically. after a pause, the app checks the
-connection again; the last online state is not a new confirmation. an onion
-connection also shows progress while Tor starts. when connected, the online
-mark stays beside Chats.
+on iOS, Connecting appears in the header while a connection is pending,
+also when the app tries again or starts Tor. tap it for each server and the
+reason for waiting. after a pause, the app checks the connection again; the
+last online state is not a new confirmation. the header keeps its height,
+and the online mark stays beside Chats when connected.
 
 on iOS, Invite someone opens a full-screen page like chat Info. it shows
 which server you chose and whether the invitation gives a private chat or

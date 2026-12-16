@@ -46,6 +46,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| Compact iOS connection status | [approved direction](specs/2026-12-16-ios-compact-status-design.md) | [plan](plans/2026-12-16-ios-compact-status.md) | implemented on `feat/ios-usability`; GUI 527 passed/1 ignored; scoped Clippy clean; review fixes checked; physical acceptance pending |
 | Connection and history visibility, all clients | owner approval, 2026-12-13 | [plan](plans/2026-12-13-sync-visibility.md) | implemented 2026-12-13; workspace 2304 passed/16 ignored before review fixes; history 22 passed and GUI 519 passed/1 ignored after fixes; iOS build checked; live mixed-server check pending |
 | Native Invite someone and saved-chat actions | [approved design](specs/2026-12-13-ios-invite-someone-design.md) | [plan](plans/2026-12-13-ios-invite-someone.md) | implemented; workspace 2314 passed/16 ignored, GUI 525 passed/1 ignored, native 15 passed/1 hardware-Escape skip; installed on both requested phones; live acceptance pending |
 | iOS connection status | [approved design](specs/2026-12-13-ios-connection-status-design.md) | [plan](plans/2026-12-13-ios-connection-status.md) | implemented on `feat/ios-connection-status`; workspace 2285 passed/16 ignored before review; late-health review fix passed 426 scoped checks; Clippy clean; online placement restored after owner feedback, GUI 507 passed/1 ignored; simulator build and login icon checked; owner phone check pending |

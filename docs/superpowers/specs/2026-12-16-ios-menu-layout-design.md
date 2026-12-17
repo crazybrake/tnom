@@ -11,10 +11,13 @@ the selected menu/action priority before the remaining UI work.
 ## invitation result
 
 keep the native result page and full-value Copy/Share. place the compact
-code summary above the QR in their shared native card, so it does not hang
-below a large image or require a scroll to find. give the QR an
-accessibility identifier and keep both reachable with large text and
-landscape. the shared group-invitation result uses the same ordering.
+code summary above the QR, so it does not hang below a large image or
+require a scroll to find. give the QR an accessibility identifier and keep
+both reachable with large text and landscape. the group-invitation card
+keeps the same ordering. following the owner feedback of 2026-12-17, the
+personal result is a plain page without a form cell or disclosure arrow;
+its QR stays square and fits the available area. creation errors stay above
+the form and keyboard, with fields kept for retry.
 
 ## deleted messages
 

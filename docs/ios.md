@@ -64,20 +64,21 @@ rounded display outline across the status and home indicator areas.
 cancelling restores the current screen. sheets, menus, and search close on
 release. with Reduce Motion on, all back steps take place immediately on
 release. tap the chat header to slide into Info from the right. the
-ellipsis highlights while pressed and opens a centered sheet for available
-chat actions. hold a message for its copy/delete menu. background colors
-extend under the status and home indicator areas. Settings in the `+` sheet
-shows device and app information. Return inserts a line; the adjacent Send
-button submits the message. on an external keyboard, Esc closes the top
-menu, sheet, or search, or animates back to the previous screen. in the
-message field, Enter inserts a line break and Cmd-Enter sends. in text
-fields, use the arrow keys to move, Option-Left or Option-Right to move by
-word, and Command with an arrow to reach a line or text boundary. hold
-Shift with a movement key to select text. Cmd-A selects all. hold the
-software keyboard space bar and slide to move the cursor, including between
-lines in the message field. tap the chat feed, including empty space, or go
-back to dismiss the keyboard. the draft stays available when you tap the
-input again. sheets scroll in the usable area.
+ellipsis highlights while pressed and opens a native menu beside the button
+for available chat actions. hold a message for its copy/delete menu.
+background colors extend under the status and home indicator areas.
+Settings in the Chats ellipsis menu shows device and app information.
+Return inserts a line; the adjacent Send button submits the message. on an
+external keyboard, Esc closes the top menu, sheet, or search, or animates
+back to the previous screen. in the message field, Enter inserts a line
+break and Cmd-Enter sends. in text fields, use the arrow keys to move,
+Option-Left or Option-Right to move by word, and Command with an arrow to
+reach a line or text boundary. hold Shift with a movement key to select
+text. Cmd-A selects all. hold the software keyboard space bar and slide to
+move the cursor, including between lines in the message field. tap the chat
+feed, including empty space, or go back to dismiss the keyboard. the draft
+stays available when you tap the input again. sheets scroll in the usable
+area.
 
 pull down on the chat rows at the top of the list, or tap Chats, to reveal
 the list search. it expands without focusing the field. tap the field to
@@ -310,12 +311,12 @@ network service. this is separate from a check in the actual GPUI chat or
 on a physical device.
 
 the owner chose centered popup windows on 2026-11-28. other app-owned menus
-and dialogs use the center of the available phone area: header chat
-actions, member actions, forms, Settings, participant information and
-verification. a long menu scrolls its keyboard selection into view. panels
-cap their height and scroll when the keyboard or landscape leaves little
-room. Reachability still needs a separate check on a physically lowered
-screen.
+and dialogs retain the center of the available phone area where a native
+page has not replaced them. header menus now use native menus beside their
+ellipsis buttons; participant and creation pages use native navigation. a
+long menu scrolls its keyboard selection into view. panels cap their height
+and scroll when the keyboard or landscape leaves little room. Reachability
+still needs a separate check on a physically lowered screen.
 
 the chat list uses compact title and preview line boxes with a thin
 translucent separator between rows, inset to the text. a chat with no
@@ -333,7 +334,7 @@ admins with edit rights, see the shared title as read-only. legacy owner
 local labels stay stored but the phone list and header show the shared
 title. Delete chat and Leave group keep confirmation and the owner-transfer
 restriction. dragging cancels a hold. the same actions are available from
-the chat ellipsis and Shift-F10; Esc closes the action sheet.
+the chat ellipsis and Shift-F10; Esc closes the native menu.
 
 swipe a row left to reveal a red trash button while it moves. tap the
 button to ask for deletion or leave without opening chat Settings. a short
@@ -361,26 +362,33 @@ sheet. new-chat notices contain the chat label without terminal shortcut
 text. these paths have automated GPUI checks; a new live-device check is
 pending.
 
-tap `+` in Chats to open the centered action panel. tap outside the panel
-to close it. **Create group** and **Invite someone** appear when the
-profile has creation access on any server. **Paste the code** and
-**Settings** are always available. **Create group** opens a native
-full-screen page with a title field and a Server row. tap the row to open a
-native server list with swipe back. the edit button beside each server
-opens the Server page with its local alias field and keyboard. a fixed
-identity area shows the saved name and full endpoint above the scrolling
-form. it stays visible in portrait and landscape while the field is edited,
-including when the alias is empty. the table follows the keyboard layout
-guide and reveals the field when focus or viewport size changes. aliases
-default to none, use up to 64 UTF-8 bytes, and empty removes them; for
-example, name a server `Friends`. they stay in this device's encrypted
-profile. the alias is the main label and the full endpoint remains
-secondary text. unavailable servers show their reason. a new form shows the
-last chosen server if it is still usable; the person can change it. this
-preference is local to the encrypted profile. otherwise a choice is
-required, except that one eligible server is shown automatically when no
-remembered choice exists. the alias page also offers Remove server with
-confirmation. removal is blocked for servers with chats, own-device
+tap the circular ellipsis in Chats to open a native menu beside the button.
+**Create group** and **Invite someone** are enabled when the profile has
+creation access on any server. **Saved messages**, **Paste the code**, and
+**Settings** are also available. tap outside or press Esc to close the
+menu. keyboard activation uses the same menu on iOS 17.4 or later, with a
+native action-sheet fallback on iOS 17.0 through 17.3.
+
+menus stay bound to the visible header, current chat, and current
+permissions. navigation, lock, changed bounds, or a hidden source dismisses
+them. a delayed selection cannot act on a different chat.
+
+**Create group** opens a native full-screen page with a title field and a
+Server row. tap the row to open a native server list with swipe back. the
+edit button beside each server opens the Server page with its local alias
+field and keyboard. a fixed identity area shows the saved name and full
+endpoint above the scrolling form. it stays visible in portrait and
+landscape while the field is edited, including when the alias is empty. the
+table follows the keyboard layout guide and reveals the field when focus or
+viewport size changes. aliases default to none, use up to 64 UTF-8 bytes,
+and empty removes them; for example, name a server `Friends`. they stay in
+this device's encrypted profile. the alias is the main label and the full
+endpoint remains secondary text. unavailable servers show their reason. a
+new form shows the last chosen server if it is still usable; the person can
+change it. this preference is local to the encrypted profile. otherwise a
+choice is required, except that one eligible server is shown automatically
+when no remembered choice exists. the alias page also offers Remove server
+with confirmation. removal is blocked for servers with chats, own-device
 setup/sync, or a required profile access binding. the confirmation explains
 that this device forgets saved access. new operations bind to the pinned
 fingerprint, so a reused legacy storage slot cannot change the selected
@@ -418,14 +426,14 @@ the ready code opens the native QR/Copy/Share page; text is compact while
 each operation uses the full payload. Back or lock discards presentation of
 late results, and a successful job can update the chat list without opening
 a chat. desktop and unsupported-native phone fallback paths keep the shared
-form. the list springs back at its scroll limits. the Chats plus button
-waits for the result before another action can open. after unlocking, iOS
-restores the last open chat or returns to the chat list if the list was
-open. **Paste the code** reads the clipboard from the action panel. if the
-clipboard is empty or the code is invalid, the panel shows the reason. a
-group link opens a confirmation with an optional note for the approver. tap
-outside an input sheet to close it and dismiss the keyboard. chat rows
-highlight while pressed.
+form. the list springs back at its scroll limits. the Chats action menu
+waits for a pending group creation before another action can open. after
+unlocking, iOS restores the last open chat or returns to the chat list if
+the list was open. **Paste the code** reads the clipboard from the action
+panel. if the clipboard is empty or the code is invalid, the panel shows
+the reason. a group link opens a confirmation with an optional note for the
+approver. tap outside an input sheet to close it and dismiss the keyboard.
+chat rows highlight while pressed.
 
 the Chats header displays the connection state. the server of a chat is
 shown in its Info when the profile is registered on that server. for an

@@ -1177,11 +1177,19 @@ change. the state is of 2026-11-21. the file of each module is in the
   it reports delivery before refreshing invitation balances. a local write
   failure leaves a failed bubble in the open session. a final refusal of a
   queued message keeps a failed status in the encrypted history.
-- iOS chat actions: [new_chat.rs][ios-views-new_chat-rs] opens the Chats
-  actions panel in the center from the plus button and closes on a tap
-  outside. it offers Create group and Invite someone when the profile has
-  access, then Paste the code and Settings. supported iOS creation and
-  personal invitation forms use native navigation. Invite someone puts
+- iOS chat actions:
+  [header menu binding](../crates/im-gui/src/views/header_menu.rs) and
+  [native adapter](../apps/ios/native/HeaderMenus.m) open native menus
+  beside the two header ellipsis buttons. the list uses a circular ellipsis
+  instead of plus. tokens bind the current source bounds, chat, label, and
+  permitted actions, with action-time revalidation. stable polls keep the
+  token; navigation, lock, and changed rights invalidate it.
+  [new_chat.rs][ios-views-new_chat-rs] routes Create group, Invite someone,
+  Saved messages, Paste the code, and Settings. creation actions require
+  server access. tests: `native_header_menu_*`,
+  `native_list_menu_routes_settings_and_consumes_token`, native
+  `HeaderMenusTests`, and `testHeader*` UI cases. supported iOS creation
+  and personal invitation forms use native navigation. Invite someone puts
   Server first, with a separate checkmarked list and pinned identity above
   the keyboard. it preserves fields on inline error and uses the shared
   view/token-bound result; unsupported-native and desktop paths keep their
@@ -1195,15 +1203,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   the chat list or the open chat from the encrypted profile.
   [chat menu model][ios-model-chat-menu-model] and
   [chat_menu.rs][ios-views-chat_menu-rs] route the phone chat actions
-  through a centered sheet. [header.rs][ios-views-header-rs] shows the
-  ellipsis when actions are available. the ellipsis highlights while
-  pressed. Info leads the action sheet and opens the same animated screen
-  as the chat header. Invite opens its choices in a rounded centered sheet
-  over the chat. tap outside or press Esc to close it. the rename forms
-  open with the keyboard. Rename opens over the current screen. the new
-  title shows locally once the pending group change is saved. tap a member
-  row for details or hold it for its context menu. the Info panel keeps
-  leave and delete confirmations.
+  through the native header menu. [header.rs][ios-views-header-rs] shows
+  the ellipsis when actions are available. the ellipsis highlights while
+  pressed. Info leads the menu and opens the same animated screen as the
+  chat header. Invite opens its choices in a rounded centered sheet over
+  the chat. tap outside or press Esc to close it. the rename forms open
+  with the keyboard. Rename opens over the current screen. the new title
+  shows locally once the pending group change is saved. tap a member row
+  for details or hold it for its context menu. the Info panel keeps leave
+  and delete confirmations.
 - iOS Settings: [devices.rs][ios-views-devices-rs] shows the version and
   device linking. [appearance.rs][ios-views-appearance-rs] supplies app
   background tint and per-chat overrides. the encrypted appearance record

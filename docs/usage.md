@@ -925,22 +925,25 @@ the invitation limit. a missing limit is reported as not received, without
 implying zero invitations. after a successful group leave, iOS returns to
 Chats. sending to the group pauses while the leave is pending. when other
 members remain, Info tells the owner to transfer ownership before leaving.
-the ellipsis highlights while pressed and opens a centered sheet when chat
-actions are available. Create group opens the keyboard. Return submits the
-title and opens the new group after creation if you are still in the chat
-list. if you open another chat while creation is pending, the new group
-appears in the list and your current chat stays open. the chat list springs
-back at its scroll limits. the native navigation bar keeps Create above the
-keyboard. Invite someone opens a native page like chat Info. choose the
-server first; a sole eligible server is selected visibly, while several
-require a choice. Private chat is the default kind; Server access also
-gives access and uses one invitation. enter a name (up to 64 UTF-8 bytes)
-and an optional recipient note (up to 32 UTF-8 bytes). the fields stay on
-the page after a failed request; its error appears above the form and
-keyboard without scrolling. the ready code opens a plain page with a square
-QR sized to the available area, plus Copy and Share controls. the rename
-forms open the keyboard for the name. **Rename** opens over the current
-screen and shows the new title locally once saved. in the `+` panel, choose
+the ellipsis opens a native menu beside its button when chat actions are
+available. the circular ellipsis in Chats replaces the plus button and
+opens Create group, Invite someone, Saved messages, Paste the code, and
+Settings. actions follow the current chat and role permissions. Create
+group opens the keyboard. Return submits the title and opens the new group
+after creation if you are still in the chat list. if you open another chat
+while creation is pending, the new group appears in the list and your
+current chat stays open. the chat list springs back at its scroll limits.
+the native navigation bar keeps Create above the keyboard. Invite someone
+opens a native page like chat Info. choose the server first; a sole
+eligible server is selected visibly, while several require a choice.
+Private chat is the default kind; Server access also gives access and uses
+one invitation. enter a name (up to 64 UTF-8 bytes) and an optional
+recipient note (up to 32 UTF-8 bytes). the fields stay on the page after a
+failed request; its error appears above the form and keyboard without
+scrolling. the ready code opens a plain page with a square QR sized to the
+available area, plus Copy and Share controls. the rename forms open the
+keyboard for the name. **Rename** opens over the current screen and shows
+the new title locally once saved. in the Chats menu, choose
 **Paste the code** to use a code from the clipboard. a group link offers an
 optional note before joining. on iOS, invitation and device-link codes use
 the system font and can be copied or scanned as QR codes. tap outside an

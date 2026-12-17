@@ -1,3 +1,4 @@
+#import "../../native/HeaderMenus.h"
 #import <UIKit/UIKit.h>
 
 #import "../../native/MessageMenu.h"
@@ -7,6 +8,31 @@ uint32_t probeKind;
 uint32_t probeDisabled;
 uint64_t probeToken = 7;
 NSArray<UILabel *> *fixtureMessages;
+BOOL headerProbeVisible = NO;
+uint64_t headerProbeToken = 9001;
+uint32_t headerProbeSlot = 1, headerProbeKind = 5;
+uint32_t headerProbeActions = 0x3e, headerProbeDisabled = 0;
+CGRect headerProbeFrame;
+size_t im_ios_header_menu(uint32_t slot, ImMessageTarget *target,
+                          uint8_t *text, size_t capacity) {
+    if (!headerProbeVisible || slot != headerProbeSlot) return 0;
+    const char *title = headerProbeKind == 5 ? "Chats" : "Team";
+    size_t length = strlen(title);
+    *target = (ImMessageTarget){headerProbeFrame.origin.x, headerProbeFrame.origin.y,
+        headerProbeFrame.size.width, headerProbeFrame.size.height,
+        headerProbeToken, false, headerProbeActions, headerProbeDisabled, headerProbeKind, false};
+    if (text && capacity >= length) memcpy(text, title, length);
+    return length;
+}
+bool im_ios_header_action(uint64_t token, uint32_t action) {
+    if (!headerProbeVisible || token != headerProbeToken) return false;
+    if (action == 0) { headerProbeVisible = NO; return true; }
+    if (action > 7 || !(headerProbeActions & (1u << action)) || (headerProbeDisabled & (1u << action))) return false;
+    fixtureMessages.firstObject.accessibilityValue = [NSString stringWithFormat:@"header chosen %u", action];
+    headerProbeVisible = NO;
+    return true;
+}
+
 size_t im_ios_message_menu(float x, float y, ImMessageTarget *target,
                            uint8_t *text, size_t capacity) {
     if (!probeValid || x < 20 || y < 20) return 0;
@@ -72,6 +98,7 @@ void gpui_ios_hide_keyboard(void *window) {
 @interface BackgroundScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, strong) ImMessageMenu *menu;
+@property(nonatomic, strong) ImHeaderMenus *headers;
 @end
 @implementation BackgroundScene
 - (void)scene:(UIScene *)scene
@@ -129,7 +156,27 @@ void gpui_ios_hide_keyboard(void *window) {
     [sender addTarget:self action:@selector(senderTapped)
         forControlEvents:UIControlEventTouchUpInside];
     [host addSubview:sender];
+    NSArray *args = NSProcessInfo.processInfo.arguments;
+    if ([args containsObject:@"--header-list"] ||
+        [args containsObject:@"--header-chat"]) {
+        headerProbeVisible = YES;
+        BOOL chat = [args containsObject:@"--header-chat"];
+        headerProbeSlot = chat ? 2 : 1;
+        headerProbeKind = chat ? 2 : 5;
+        headerProbeActions = chat ? (1u << 1) | (1u << 7) : 0x3e;
+        headerProbeFrame =
+            CGRectMake(host.bounds.size.width - 64, 72, 44, 44);
+        self.headers = [[ImHeaderMenus alloc] initWithView:host];
+        [self.headers poll];
+        UIButton *open = [UIButton buttonWithType:UIButtonTypeSystem];
+        open.frame = CGRectMake(24, 610, 250, 44);
+        [open setTitle:@"Open header menu" forState:UIControlStateNormal];
+        [open addTarget:self action:@selector(openHeader)
+            forControlEvents:UIControlEventTouchUpInside];
+        [host addSubview:open];
+    }
 }
+- (void)openHeader { [self.headers openToken:headerProbeToken]; }
 - (void)senderTapped { [self.menu presentMember:probeToken]; }
 @end
 

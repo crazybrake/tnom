@@ -172,6 +172,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::native_header_menus(cx) {
+            self.present_header_menu(2, window, cx);
+            return;
+        }
         let state = &self.bridge().read(cx).session.state;
         let Some(chat) = state.view_in(self.view).active.clone() else {
             return;

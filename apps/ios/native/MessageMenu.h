@@ -4,7 +4,7 @@ typedef struct {
     float x, y, width, height;
     uint64_t token;
     bool canDelete;
-    // kind: 0 message, 1 direct chat, 2 group, 3 member, 4 saved message.
+    // kind: 0 message, 1 direct chat, 2 group, 3 member, 4 saved message, 5 header list.
     uint32_t chatActions, disabledActions, kind;
     bool leaveBlocked;
 } ImMessageTarget;

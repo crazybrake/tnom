@@ -6,9 +6,9 @@ use crate::model::chat_menu::phone_chat_actions;
 use crate::model::header::{header_lines, phone_connection, Subtitle};
 use crate::model::layout::Layout;
 use gpui::{
-    div, prelude::FluentBuilder, px, Context, Div, InteractiveElement,
-    MouseButton, MouseDownEvent, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window,
+    canvas, div, prelude::FluentBuilder, px, Context, Div,
+    InteractiveElement, MouseButton, MouseDownEvent, ParentElement,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::spinner::Spinner;
@@ -257,7 +257,17 @@ impl Shell {
                         }
                     })),
             )
-            .when(has_menu, |bar| bar.child(more));
+            .when(has_menu, |bar| {
+                bar.child(div().relative().child(more).child({
+                    let place = self.header_menu_bounds.clone();
+                    canvas(
+                        move |bounds, _, _| place.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0()
+                }))
+            });
         if crate::mobile::is_phone(cx) {
             div()
                 .id("chat-sync-header")

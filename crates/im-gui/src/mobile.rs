@@ -31,6 +31,20 @@ pub fn present_member_menu(token: u64, cx: &App) {
     }
 }
 
+/// UIKit owns the real header controls and queues keyboard opening.
+pub struct NativeHeaderPresenter(pub std::rc::Rc<dyn Fn(u64)>);
+impl Global for NativeHeaderPresenter {}
+
+pub fn native_header_menus(cx: &App) -> bool {
+    cx.try_global::<NativeHeaderPresenter>().is_some()
+}
+
+pub fn present_header_menu(token: u64, cx: &App) {
+    if let Some(presenter) = cx.try_global::<NativeHeaderPresenter>() {
+        (presenter.0)(token);
+    }
+}
+
 pub struct MenuFeedback(pub std::rc::Rc<dyn Fn()>);
 
 impl Global for MenuFeedback {}

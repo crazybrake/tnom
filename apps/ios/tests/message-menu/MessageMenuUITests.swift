@@ -1,6 +1,34 @@
 import XCTest
 
 final class MessageMenuUITests: XCTestCase {
+    func testHeaderListTapShowsNativeMenuAndRoutesSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-list"]
+        app.launch()
+        let trigger = app.buttons["header-menu-list"]
+        XCTAssertTrue(trigger.waitForExistence(timeout: 5))
+        trigger.tap()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "header chosen 5")
+    }
+
+    func testHeaderChatProgrammaticOpenUsesPermittedActions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-chat"]
+        app.launch()
+        app.buttons["Open header menu"].tap()
+        let info = app.buttons["Info"].firstMatch
+        XCTAssertTrue(info.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Rename group"].exists)
+        info.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "header chosen 1")
+    }
+
     func testLongPressShowsNativeActionsAndCopyDismisses() {
         let app = XCUIApplication()
         app.launch()

@@ -8,6 +8,7 @@ mod devices;
 mod feed;
 mod group_info;
 mod header;
+mod header_menu;
 mod info;
 mod member_menu;
 mod new_chat;

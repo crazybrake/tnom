@@ -390,6 +390,15 @@ request a send or open a code-warning sheet while read-only. the app also
 refuses a late send for Expired as a closed chat, not pending setup.
 Pending retains its normal setup behavior. no new timer or worker is added.
 
+iOS header menus use native buttons over the painted GPUI header triggers.
+the main-thread bridge reads a bounded snapshot with a source token,
+rectangle, title, and action masks. unchanged polls retain the token. the
+Rust action callback rechecks the current visible chat, bounds, phase, and
+permissions before consuming it. navigation, lock, or a hidden source
+removes the button and dismisses the menu. UIKit keeps no messaging state
+and does not issue network requests. keyboard activation is queued to the
+same native presenter. desktop menus retain their existing path.
+
 ## one sync pass
 
 `Client::pass` in `crates/im-core/src/client/sync.rs`, in this order:

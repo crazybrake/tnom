@@ -62,6 +62,10 @@ pub struct Shell {
     place: Option<WindowPlace>,
     pub(crate) header_focus: FocusHandle,
     pub(crate) status_focus: FocusHandle,
+    pub(super) header_menu_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    pub(super) header_menus:
+        [Option<super::header_menu::HeaderMenuTarget>; 2],
     /// The open chat menu and its place.
     pub(crate) menu: Option<(Entity<PopupMenu>, Point<Pixels>, Anchor)>,
     /// The chat of the open chat menu.
@@ -289,6 +293,10 @@ impl Shell {
                         {
                             return;
                         }
+                        if crate::mobile::native_header_menus(cx) {
+                            this.present_header_menu(1, window, cx);
+                            return;
+                        }
                         let at = *at;
                         this.new_chat.update(cx, |n, cx| {
                             n.open_menu(at, window, cx)
@@ -359,6 +367,8 @@ impl Shell {
             place: None,
             header_focus: cx.focus_handle(),
             status_focus: cx.focus_handle(),
+            header_menu_bounds: Default::default(),
+            header_menus: Default::default(),
             menu: None,
             menu_chat: None,
             action_forms_watch: None,

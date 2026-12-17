@@ -354,6 +354,52 @@ impl Root {
         composer.update(cx, |v, cx| v.native_event(event, window, cx))
     }
 
+    fn header_menus_allowed(&self, cx: &App) -> bool {
+        self.phase == Seen::Open
+            && !self.flow.shows()
+            && self.participant.is_none()
+            && matches!(
+                self.bridge.read(cx).session.state.phase,
+                Phase::Open
+            )
+            && !self.bridge.read(cx).session.is_locking()
+    }
+
+    pub fn phone_header_menu(
+        &mut self,
+        slot: u32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<super::PhoneMessageMenu> {
+        let shell = self.chats.clone()?;
+        if !self.header_menus_allowed(cx) {
+            shell.update(cx, |shell, _| shell.clear_header_menus());
+            return None;
+        }
+        shell.update(cx, |shell, cx| {
+            shell.header_menu_snapshot(slot, window, cx)
+        })
+    }
+
+    pub fn phone_header_action(
+        &mut self,
+        token: u64,
+        code: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(shell) = self.chats.clone() else {
+            return false;
+        };
+        if !self.header_menus_allowed(cx) {
+            shell.update(cx, |shell, _| shell.clear_header_menus());
+            return false;
+        }
+        shell.update(cx, |shell, cx| {
+            shell.header_menu_action(token, code, window, cx)
+        })
+    }
+
     pub fn phone_member_menu(
         &self,
         token: u64,
@@ -949,6 +995,48 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         native_info_header(cx, true);
+    }
+
+    #[gpui::test]
+    fn native_header_menu_root_invalidates_on_lock(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![chat("a", "Ann")]);
+            b.session
+                .state
+                .dispatch(im_app::action::Action::SelectChat("a".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.run_until_parked();
+        let menu = root.update_in(cx, |r, w, cx| {
+            r.phone_header_menu(2, w, cx).unwrap()
+        });
+        root.update_in(cx, |r, w, cx| {
+            r.phase = super::Seen::Locked;
+            assert!(!r.phone_header_action(menu.token, 1, w, cx));
+            assert!(r.phone_header_menu(2, w, cx).is_none());
+            r.phase = super::Seen::Open;
+            let fresh = r.phone_header_menu(2, w, cx).unwrap();
+            assert_ne!(fresh.token, menu.token);
+        });
     }
 
     #[gpui::test]

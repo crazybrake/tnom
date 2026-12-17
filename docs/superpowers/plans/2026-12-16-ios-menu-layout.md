@@ -68,18 +68,18 @@ existing `PhoneMessageMenu`;
 the selected source. C exports mirror the snapshot and action calls. slots
 1 and 2 name the list and chat headers.
 
-- [ ] add named Rust regressions for token stability, source bounds,
+- [x] add named Rust regressions for token stability, source bounds,
       changed selection/rights, rejected stale actions, and routed
       commands. add native fixture tests for list/chat menu items and
       hiding controls.
-- [ ] implement cached bound targets and revalidation using existing chat
+- [x] implement cached bound targets and revalidation using existing chat
       actions. capture painted trigger bounds and add the circular ellipsis
       to the phone list. keep fallback GPUI menus for non-native tests.
-- [ ] add native transparent buttons with UIMenu. update them only when
+- [x] add native transparent buttons with UIMenu. update them only when
       their bound target changes and dismiss when their source is
       unavailable. route keyboard opening through a queued native
       presenter.
-- [ ] run GUI tests, native menu unit and UI cases, bridge checks, scoped
+- [x] run GUI tests, native menu unit and UI cases, bridge checks, scoped
       Clippy, format, Markdown/links, and diff. update code map and user
       docs.
 - [ ] commit the task, then run the stage's final review and workspace gate

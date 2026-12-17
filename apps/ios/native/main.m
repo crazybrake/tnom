@@ -2,6 +2,7 @@
 #import "Background.h"
 #import "ScreenMask.h"
 #import "MessageMenu.h"
+#import "HeaderMenus.h"
 #import "Participant.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
@@ -20,6 +21,7 @@ void im_native_member_menu(uint64_t token);
 @property(nonatomic, strong) UIPanGestureRecognizer *searchPull;
 @property(nonatomic, strong) ImEditMenu *editMenu;
 @property(nonatomic, strong) ImMessageMenu *messageMenu;
+@property(nonatomic, strong) ImHeaderMenus *headerMenus;
 @property(nonatomic, strong) ImParticipant *participant;
 @property(nonatomic, strong) ImComposer *composer;
 @property(nonatomic, assign) CGFloat searchStartY;
@@ -227,6 +229,7 @@ static void wakeFrame(void *context) {
         initWithView:controller.view window:self.gpuiWindow];
     self.messageMenu = [[ImMessageMenu alloc]
         initWithView:controller.view window:self.gpuiWindow];
+    self.headerMenus = [[ImHeaderMenus alloc] initWithView:controller.view];
     self.messageMenu.participantOpen = ^(uint64_t source) {
         im_native_member_menu(source);
     };
@@ -389,6 +392,7 @@ static void wakeFrame(void *context) {
     if (self.gpuiWindow && self.active) {
         [self settleBack];
         BOOL needsFrame = gpui_ios_request_frame(self.gpuiWindow);
+        [self.headerMenus poll];
         [self.composer poll];
         self.frames.paused = !needsFrame && self.backSettling == 0;
     }
@@ -398,6 +402,8 @@ static void wakeFrame(void *context) {
     if (self.active) [self geometry];
     BOOL locking = im_ios_poll();
     [self.messageMenu validate];
+    if (self.active && !locking) [self.headerMenus poll];
+    else [self.headerMenus suspend];
     if (locking) [self.participant close];
     else if (self.active) [self.participant poll];
     if (self.active && !locking) [self.composer poll];
@@ -433,6 +439,7 @@ static void wakeFrame(void *context) {
     self.active = NO;
     [self.editMenu dismiss];
     [self.messageMenu dismiss];
+    [self.headerMenus suspend];
     im_native_biometry_active(false);
     [self hideContents];
     self.backSettling = 0;
@@ -500,6 +507,7 @@ static void wakeFrame(void *context) {
     self.active = NO;
     [self.editMenu dismiss];
     [self.messageMenu dismiss];
+    [self.headerMenus suspend];
     self.backSettling = 0;
     [self hideContents];
     self.background.retained = im_ios_background();
@@ -513,6 +521,13 @@ static void wakeFrame(void *context) {
         UISceneActivationStateForegroundActive) [self becomeActive];
 }
 @end
+
+void im_native_header_menu(uint64_t token) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
+        if (app.active) [app.headerMenus openToken:token];
+    });
+}
 
 void im_native_member_menu(uint64_t token) {
     dispatch_async(dispatch_get_main_queue(), ^{

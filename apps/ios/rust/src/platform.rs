@@ -18,6 +18,7 @@ extern "C" {
     fn im_native_delete_password(account: *const std::ffi::c_char);
     fn im_native_menu_feedback();
     fn im_native_member_menu(token: u64);
+    fn im_native_header_menu(token: u64);
 }
 
 pub struct IosPlatform;
@@ -25,6 +26,11 @@ pub struct IosPlatform;
 pub fn member_menu(token: u64) {
     // UIKit schedules presentation after the current Rust update.
     unsafe { im_native_member_menu(token) }
+}
+
+pub fn header_menu(token: u64) {
+    // UIKit schedules presentation after the current Rust update.
+    unsafe { im_native_header_menu(token) }
 }
 
 pub fn menu_feedback() {

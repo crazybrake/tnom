@@ -61,11 +61,6 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
 - item 29: add temporary chats that self-destruct after a set time. define
   what expires, who chooses the time, and effects on each device. keep this
   separate from the lifetime of individual messages in item 28.
-- item 33: replace the menu opened by + with a suitable iOS menu;
-  investigate native presentation as the owner suggests.
-- item 35: place the chat menu by its trigger, as in WhatsApp, rather than
-  in the center of the screen. replace + with an ellipsis, possibly inside
-  a circle. settle placement together with item 33.
 - item 38: add fuzz testing. first choose targets, invariants, and a
   bounded run method; the request did not specify a component.
 - item 39: study the Signal server and compare its ideas with tnom's

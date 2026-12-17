@@ -261,6 +261,10 @@ impl Sidebar {
         Some((id, hitbox.bounds.intersect(&hitbox.content_mask.bounds)))
     }
 
+    pub(super) fn header_menu_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.plus.get()
+    }
+
     pub(super) fn native_row_bounds(
         &self,
         id: &str,
@@ -1012,7 +1016,11 @@ impl Render for Sidebar {
                         Button::new("new")
                             .focus_ring(keyboard_focus)
                             .ghost()
-                            .icon(theme::icon(theme::Icon::Plus))
+                            .icon(theme::icon(if phone {
+                                theme::Icon::Ellipsis
+                            } else {
+                                theme::Icon::Plus
+                            }))
                             .tooltip("New chat")
                             .when(phone, |button| {
                                 button

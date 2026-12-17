@@ -411,6 +411,22 @@ the failure and landscape checks were rerun after replacing a stale test
 runner. the full native suite and physical-device acceptance were not run.
 this does not change the release scope or scenario live marks.
 
+## iOS native header menu checks of 2026-12-17
+
+this changes the iOS entry points for chat actions in scenarios 3 through 5
+and 7. a circular ellipsis replaces plus in Chats. UIKit menus open beside
+the list and chat header buttons, with the existing role restrictions and
+confirmations. tokens bind actions to the visible source and current chat.
+
+eight native contract tests and two UI cases passed: ordinary list-header
+tap and Settings routing, and programmatic chat-header opening with only
+permitted actions. the current iOS Rust bridge check, scoped Clippy, and
+full Simulator build and link also passed. existing GUI token, permission,
+and locking regressions are part of the 537-passed/1-ignored library run.
+external-keyboard hardware, iOS 17.0 through 17.3 fallback, and
+physical-device acceptance remain separate checks. no release scope or live
+mark changes.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)

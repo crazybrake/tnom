@@ -353,6 +353,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   window, the code warning switch, and the Tor section.
 - [`views/tor.rs`](../crates/im-gui/src/views/tor.rs): the Tor section: its
   state and the bridges, in Devices.
+- [native header binding](../crates/im-gui/src/views/header_menu.rs):
+  stable source tokens, bounds, permissions, and header action routing.
 - [`views/chat_menu.rs`](../crates/im-gui/src/views/chat_menu.rs),
   [`toast.rs`](../crates/im-gui/src/views/toast.rs),
   [`about.rs`](../crates/im-gui/src/views/about.rs),
@@ -440,6 +442,12 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   [header](../apps/ios/native/MessageMenu.h): native context interaction,
   message, chat-row, and participant previews, bounded C ABI, primary
   context controls, actions, and cleanup.
+- [iOS header menus](../apps/ios/native/HeaderMenus.m) and
+  [interface](../apps/ios/native/HeaderMenus.h): transparent native
+  buttons, anchored menus, keyboard activation, source invalidation, and
+  cleanup.
+  [contract tests](../apps/ios/tests/message-menu/HeaderMenusTests.m) check
+  visibility and permitted menu items.
 - [iOS message-menu host](../apps/ios/tests/message-menu/main.m),
   [contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m), and
   [UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift):

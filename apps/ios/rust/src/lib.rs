@@ -177,6 +177,8 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         cx.set_global(MenuFeedback(Rc::new(platform::menu_feedback)));
         cx.set_global(im_gui::mobile::NativeMemberPresenter(
             Rc::new(platform::member_menu)));
+        cx.set_global(im_gui::mobile::NativeHeaderPresenter(
+            Rc::new(platform::header_menu)));
         let bridge = cx.new(|_| bridge);
         let opened =
             cx.open_window(WindowOptions::default(), |window, cx| {
@@ -251,6 +253,57 @@ pub struct MessageTarget {
     disabled_actions: u32,
     kind: u32,
     leave_blocked: bool,
+}
+
+/// The header slot is 1 for Chats or 2 for the open chat.
+/// Output pointers are writable for their stated lengths for this call.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_header_menu(
+    slot: u32,
+    target: *mut MessageTarget,
+    text: *mut u8,
+    capacity: usize,
+) -> usize {
+    if target.is_null() {
+        return 0;
+    }
+    let mut length = 0;
+    with_active_root(|root, window, cx| {
+        let Some(menu) = root.phone_header_menu(slot, window, cx) else {
+            return false;
+        };
+        length = menu.text.len();
+        unsafe {
+            target.write(MessageTarget {
+                x: menu.bounds.origin.x.into(),
+                y: menu.bounds.origin.y.into(),
+                width: menu.bounds.size.width.into(),
+                height: menu.bounds.size.height.into(),
+                token: menu.token,
+                can_delete: false,
+                chat_actions: menu.chat_actions,
+                disabled_actions: menu.disabled_actions,
+                kind: menu.kind,
+                leave_blocked: menu.leave_blocked,
+            });
+            if !text.is_null() && capacity >= length {
+                std::ptr::copy_nonoverlapping(
+                    menu.text.as_ptr(),
+                    text,
+                    length,
+                );
+            }
+        }
+        true
+    });
+    length
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_header_action(token: u64, code: u32) -> bool {
+    with_active_root(|root, window, cx| {
+        root.phone_header_action(token, code, window, cx)
+    })
 }
 
 /// Output pointers are writable for their stated lengths for this call.

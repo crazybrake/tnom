@@ -427,6 +427,31 @@ external-keyboard hardware, iOS 17.0 through 17.3 fallback, and
 physical-device acceptance remain separate checks. no release scope or live
 mark changes.
 
+## iOS fractional header bounds fix of 2026-12-18
+
+owner report: the Chats ellipsis did not respond. in the actual GPUI app,
+normal-size list/chat menu taps and return from Settings passed, while a
+large-system-text launch drew the list icon without its native button.
+standalone UIKit tests had not covered this geometry boundary.
+
+the visibility check compared bounds with their intersection.
+reconstructing a contained fractional rectangle can round its height from
+44 to 44.000008, so exact equality rejected the visible button. the
+correction compares rectangle edges and positive dimensions instead.
+clipped sources remain rejected; source-token and permission validation are
+unchanged.
+
+`native_header_menu_accepts_contained_fractional_bounds` failed before the
+fix. after it, the GUI library passed 538 tests with 1 ignored, scoped GUI
+Clippy passed, and the Simulator library/application build passed. the same
+actual-app large-text tap test that failed now opens the native menu. the
+fixture replaces only the credential read for a disposable encrypted
+profile; production rendering and menu routing are exercised.
+
+this affects the header entry points described in the prior menu report.
+physical acceptance and the common workspace gate remain separate; no
+release scope or scenario live mark changes.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)

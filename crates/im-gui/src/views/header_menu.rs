@@ -114,9 +114,13 @@ impl Shell {
             _ => return None,
         }
         let content = crate::mobile::content_bounds(window, cx);
+        // Intersection can round an unchanged fractional f32 size.
         if target.bounds.size.width <= gpui::px(0.)
             || target.bounds.size.height <= gpui::px(0.)
-            || target.bounds.intersect(&content) != target.bounds
+            || target.bounds.origin.x < content.origin.x
+            || target.bounds.origin.y < content.origin.y
+            || target.bounds.right() > content.right()
+            || target.bounds.bottom() > content.bottom()
         {
             return None;
         }
@@ -266,6 +270,34 @@ mod tests {
         cx.simulate_resize(size(px(390.), px(700.)));
         cx.run_until_parked();
         (bridge, shell, cx)
+    }
+
+    #[gpui::test]
+    fn native_header_menu_accepts_contained_fractional_bounds(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, shell, cx) = scene(cx, false);
+        shell.update_in(cx, |shell, window, cx| {
+            for y in [84.333_336, 94.666_664, 109.333_336] {
+                let bounds = gpui::Bounds::new(
+                    gpui::point(px(310.), px(y)),
+                    size(px(44.), px(44.)),
+                );
+                shell.header_menu_bounds.set(Some(bounds));
+                let menu =
+                    shell.header_menu_snapshot(2, window, cx).expect(
+                        "fully contained fractional trigger is visible",
+                    );
+                assert_eq!(menu.bounds, bounds);
+                assert_ne!(menu.chat_actions & (1 << 1), 0);
+            }
+            let clipped = gpui::Bounds::new(
+                gpui::point(px(370.), px(109.333_336)),
+                size(px(44.), px(44.)),
+            );
+            shell.header_menu_bounds.set(Some(clipped));
+            assert!(shell.header_menu_snapshot(2, window, cx).is_none());
+        });
     }
 
     #[gpui::test]

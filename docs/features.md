@@ -1188,19 +1188,22 @@ change. the state is of 2026-11-21. the file of each module is in the
   Saved messages, Paste the code, and Settings. creation actions require
   server access. tests: `native_header_menu_*`,
   `native_list_menu_routes_settings_and_consumes_token`, native
-  `HeaderMenusTests`, and `testHeader*` UI cases. supported iOS creation
-  and personal invitation forms use native navigation. Invite someone puts
-  Server first, with a separate checkmarked list and pinned identity above
-  the keyboard. it preserves fields on inline error and uses the shared
-  view/token-bound result; unsupported-native and desktop paths keep their
-  existing forms. a successful creation opens the new group directly unless
-  a chat was selected while waiting. the new group always appears in the
-  list. the phone list uses the message feed's scroll bounce at its edges.
-  Paste the code reads the clipboard in the action panel and imports a
-  valid code. a group link opens a confirmation with an optional note. a
-  tap outside dismisses the input sheet and its keyboard. iOS rows in
-  [sidebar.rs][ios-views-sidebar-rs] highlight while pressed. iOS restores
-  the chat list or the open chat from the encrypted profile.
+  `HeaderMenusTests`, and `testHeader*` UI cases. fractional trigger bounds
+  are checked by edge containment, not exact equality with an intersection;
+  the regression `native_header_menu_accepts_contained_fractional_bounds`
+  covers valid fractional positions and rejects a clipped source. supported
+  iOS creation and personal invitation forms use native navigation. Invite
+  someone puts Server first, with a separate checkmarked list and pinned
+  identity above the keyboard. it preserves fields on inline error and uses
+  the shared view/token-bound result; unsupported-native and desktop paths
+  keep their existing forms. a successful creation opens the new group
+  directly unless a chat was selected while waiting. the new group always
+  appears in the list. the phone list uses the message feed's scroll bounce
+  at its edges. Paste the code reads the clipboard in the action panel and
+  imports a valid code. a group link opens a confirmation with an optional
+  note. a tap outside dismisses the input sheet and its keyboard. iOS rows
+  in [sidebar.rs][ios-views-sidebar-rs] highlight while pressed. iOS
+  restores the chat list or the open chat from the encrypted profile.
   [chat menu model][ios-model-chat-menu-model] and
   [chat_menu.rs][ios-views-chat_menu-rs] route the phone chat actions
   through the native header menu. [header.rs][ios-views-header-rs] shows

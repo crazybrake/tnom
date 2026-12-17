@@ -394,10 +394,12 @@ iOS header menus use native buttons over the painted GPUI header triggers.
 the main-thread bridge reads a bounded snapshot with a source token,
 rectangle, title, and action masks. unchanged polls retain the token. the
 Rust action callback rechecks the current visible chat, bounds, phase, and
-permissions before consuming it. navigation, lock, or a hidden source
-removes the button and dismisses the menu. UIKit keeps no messaging state
-and does not issue network requests. keyboard activation is queued to the
-same native presenter. desktop menus retain their existing path.
+permissions before consuming it. source containment compares rectangle
+edges, preserving fractional layout dimensions without intersection
+rounding. navigation, lock, or a hidden source removes the button and
+dismisses the menu. UIKit keeps no messaging state and does not issue
+network requests. keyboard activation is queued to the same native
+presenter. desktop menus retain their existing path.
 
 ## one sync pass
 

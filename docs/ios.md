@@ -371,7 +371,9 @@ native action-sheet fallback on iOS 17.0 through 17.3.
 
 menus stay bound to the visible header, current chat, and current
 permissions. navigation, lock, changed bounds, or a hidden source dismisses
-them. a delayed selection cannot act on a different chat.
+them. a delayed selection cannot act on a different chat. fractional layout
+coordinates are retained when checking visible header controls, so larger
+system text does not remove a fully visible menu button.
 
 **Create group** opens a native full-screen page with a title field and a
 Server row. tap the row to open a native server list with swipe back. the

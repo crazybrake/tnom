@@ -103,8 +103,8 @@ last online state is not a new confirmation. the header keeps its height,
 and the online mark stays beside Chats when connected.
 
 on iOS, the circular ellipsis in Chats opens the native actions menu beside
-the button. the chat header uses the same kind of menu, with actions for
-your role.
+the button, including when you use larger system text. the chat header uses
+the same kind of menu, with actions for your role.
 
 on iOS, Invite someone opens a full-screen page like chat Info. it shows
 which server you chose and whether the invitation gives a private chat or

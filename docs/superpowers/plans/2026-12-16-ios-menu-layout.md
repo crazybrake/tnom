@@ -82,7 +82,7 @@ the selected source. C exports mirror the snapshot and action calls. slots
 - [x] run GUI tests, native menu unit and UI cases, bridge checks, scoped
       Clippy, format, Markdown/links, and diff. update code map and user
       docs.
-- [ ] commit the task, then run the stage's final review and workspace gate
+- [x] commit the task, then run the stage's final review and workspace gate
   once; record device acceptance separately.
 
 ## links and references

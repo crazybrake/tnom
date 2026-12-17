@@ -451,8 +451,13 @@ profile; production rendering and menu routing are exercised.
 this affects the header entry points described in the prior menu report.
 source `9f97bf8` was built for iPhone, signed and installed in place;
 installation and bundle continuity were verified. the app was not launched.
-physical acceptance and the common workspace gate remain separate; no
-release scope or scenario live mark changes.
+the common workspace gate then passed: 2330 tests passed, 16 ignored, no
+failures. the first sandboxed attempt failed at local TCP bind permission;
+the completed gate allowed loopback sockets. a read-only whole-branch
+review found no critical, important, or minor findings. physical
+acceptance, long OS suspension, hardware keyboard, and the iOS 17.0 through
+17.3 fallback remain separate execution checks. no release scope or
+scenario live mark changes.
 
 ## links and references
 

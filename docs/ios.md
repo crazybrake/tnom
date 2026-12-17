@@ -504,10 +504,15 @@ for the same protected state directory. another directory is refused. a
 pending upstream transport dial can finish after Stop; this upstream limit
 is tracked in the backlog.
 
-the chat header shows Connecting with Tor progress for an onion chat; the
-list header shows Connecting while Tor starts. a spinner is omitted when
-Reduce Motion is enabled. readiness restores the normal subtitle; a failed
-Tor shows Tor error.
+the headers show Connecting while an onion connection is pending. tap the
+status for Tor progress or an error. a spinner is omitted when Reduce
+Motion is enabled. readiness restores the normal subtitle.
+
+when an open profile is retained in the background, returning to the
+foreground restarts the old Tor dialer without a Settings action. the
+selected bridge mode stays the same. this control reaches the Tor thread
+even if a stale connection is blocking the worker. repeated active-scene
+notifications do not restart Tor again.
 
 the app registers the `tnom` URL scheme. scan a current `tnom:` QR code
 with Camera or Photos and open its link. cold and warm scene delivery use

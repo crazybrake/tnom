@@ -117,6 +117,12 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   (`SleepWatch`); a gap of 30 s or more (`SLEPT_AFTER`) stops a running Tor
   (`Tor::restart`), and the next dial makes a new one with the same
   bridges. a dial that waits goes to the new Tor.
+- a retained open session returning to the foreground sends
+  `TorControl::Resume` directly to `tor-status`, independently of the
+  worker queue. the old dialer stops; the next dial uses the same bridge
+  mode. repeated active notifications do not restart it. a simultaneous
+  sleep-clock wake does not cause a second restart. this adds no UI-thread
+  wait.
 - a bridge choice does not wait for the pass of the worker: the session
   sends it to `tor-status` (`TorChoice`), which restarts Tor at once and
   off the UI thread, and the screens show it at once. a dial that waits in

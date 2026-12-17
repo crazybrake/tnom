@@ -375,6 +375,28 @@ and 3c are merged. the order of the work up to the release:
    each).
 7. the release steps below.
 
+## iOS automatic Tor recovery check of 2026-12-17
+
+this work touches the connection recovery in scenario 11 and the onion
+transport used by scenarios 3, 5, and 15. the retained foreground path
+sends its restart directly to the Tor control thread while a worker dial
+waits. the selected bridges are preserved, and repeated active
+notifications do not restart a healthy engine.
+
+the blocked-dial regression failed before the correction. the im-app unit
+suite passed 99 tests after it. an isolated iOS Simulator build passed. a
+disposable encrypted profile connected through a real onion service, sent a
+37-byte multilingual message, received its exact echo, paused and resumed
+networking automatically, and repeated the exact-byte exchange. no
+bridge-setting action was used. a private fixture driver supplied the
+password and the network transitions; it did not simulate a long OS
+suspension. existing profiles were not replaced.
+
+this check does not change release scope or the scenario table's live
+marks. physical-device acceptance, long suspension, and a blocked network
+with bridge transports were not run for this correction. native invitation
+layout checks are separate from this network check.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)

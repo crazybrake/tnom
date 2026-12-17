@@ -448,9 +448,11 @@ publishes it (see "Tor: onion servers and bridges" below). the iOS
 development client also embeds Arti and in-process Snowflake, obfs4, and
 WebTunnel transports. the iOS client is part of release 0.1; it is not
 published in the App Store. its chat and app headers show Connecting while
-Tor starts. open Tor settings before login or in Devices to choose bridges.
-the system camera can open a `tnom:` invitation in the installed iOS app;
-review and confirm it in the existing code form.
+Tor starts. returning to a retained open profile restarts stale Tor
+connections automatically, keeping the selected bridges. open Tor settings
+before login or in Devices to choose bridges. the system camera can open a
+`tnom:` invitation in the installed iOS app; review and confirm it in the
+existing code form.
 
 ### onion servers and bridges
 

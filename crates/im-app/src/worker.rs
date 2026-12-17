@@ -663,9 +663,14 @@ const TOR_STATUS_EVERY: Duration = Duration::from_millis(250);
 /// minutes, and a restart of Tor is the way out of it. The thread of the
 /// Tor state restarts Tor, so that the screens do not wait for the stop
 /// of the old one; a dial that waits then goes to the new Tor.
+enum TorControl {
+    Choose(Bridges),
+    Resume,
+}
+
 pub(crate) struct TorChoice {
     tor: Weak<Tor>,
-    choices: mpsc::Sender<Bridges>,
+    choices: mpsc::Sender<TorControl>,
 }
 
 impl TorChoice {
@@ -673,6 +678,11 @@ impl TorChoice {
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self { tor: Weak::new(), choices: mpsc::channel().0 }
+    }
+
+    /// Wake Tor independently of a worker blocked in an old dial.
+    pub(crate) fn resume(&self) {
+        let _ = self.choices.send(TorControl::Resume);
     }
 
     /// Restart Tor with these bridges now. The worker saves them when it
@@ -683,7 +693,7 @@ impl TorChoice {
         };
         tor.expect(bridges.clone());
         drop(tor);
-        let _ = self.choices.send(bridges);
+        let _ = self.choices.send(TorControl::Choose(bridges));
     }
 }
 
@@ -702,7 +712,7 @@ pub(crate) fn spawn_tor(
 ) -> Result<(SyncSender<Command>, Receiver<Event>, TorChoice)> {
     let (commands, incoming) = mpsc::sync_channel(4);
     let (events, output) = mpsc::sync_channel(8);
-    let (choose, choices) = mpsc::channel::<Bridges>();
+    let (choose, choices) = mpsc::channel::<TorControl>();
     let tor = Tor::new(factory);
     let choice = TorChoice { tor: Arc::downgrade(&tor), choices: choose };
     // The state of Tor shows while a pass waits for a connection.
@@ -712,23 +722,33 @@ pub(crate) fn spawn_tor(
         let mut last = TorStatus::Off;
         let mut sleep = SleepWatch::new();
         loop {
-            match choices.recv_timeout(TOR_STATUS_EVERY) {
-                Ok(bridges) => match watched.upgrade() {
-                    Some(tor) => tor.choose(bridges),
+            let controlled = match choices.recv_timeout(TOR_STATUS_EVERY) {
+                Ok(control) => match watched.upgrade() {
+                    Some(tor) => {
+                        match control {
+                            TorControl::Choose(bridges) => {
+                                tor.choose(bridges)
+                            }
+                            TorControl::Resume => {
+                                tor.restart();
+                            }
+                        }
+                        true
+                    }
                     None => return,
                 },
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => false,
                 // the screens are gone; the worker may still stop
                 Err(RecvTimeoutError::Disconnected) => {
                     thread::sleep(TOR_STATUS_EVERY);
+                    false
                 }
-            }
+            };
             let Some(tor) = watched.upgrade() else {
                 return;
             };
-            if sleep.woke(Instant::now(), SystemTime::now())
-                && tor.restart()
-            {
+            let woke = sleep.woke(Instant::now(), SystemTime::now());
+            if woke && !controlled && tor.restart() {
                 tracing::info!("the computer woke: Tor restarts");
             }
             let fallback = tor.fallback(Instant::now());
@@ -2471,6 +2491,91 @@ mod tests {
         assert_eq!(made.count(), 2);
         assert_eq!(made.bridges(1), Bridges::Snowflake);
         assert!(!made.tor(1).dials.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn foreground_resume_restarts_stuck_tor_without_a_bridge_button() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let cancellation = Cancellation::default();
+        let (commands, events, choice) = spawn_tor(
+            cancellation.clone(),
+            made.factory_stuck(served.address, true, true),
+        )
+        .unwrap();
+        let path = served.root.path().join("a");
+        commands
+            .send(Command::Unlock {
+                path: path.clone(),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let mut session = crate::session::Session::test_with_worker(
+            path,
+            commands,
+            events,
+            choice,
+            cancellation,
+        );
+        let started = Instant::now();
+        while made.count() == 0
+            && started.elapsed() < Duration::from_secs(4)
+        {
+            session.tick();
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(made.count(), 1, "initial onion pass did not begin");
+        session.tick();
+        session.set_network_active(false);
+        session.set_network_active(true);
+        let mut bob = served.bob_via_tor();
+        bob.send(
+            served.chat.clone(),
+            "after automatic foreground recovery",
+        )
+        .unwrap();
+        bob.push().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut recovered = false;
+        while Instant::now() < deadline {
+            session.tick();
+            recovered = session.state.snapshot.chats.iter().any(|chat| {
+                chat.messages.iter().any(|message| {
+                    message.text == "after automatic foreground recovery"
+                })
+            });
+            recovered &= session.state.online == Some(true)
+                && !session.state.connection_pending;
+            if recovered {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if recovered {
+            session.set_network_active(true);
+            let until = Instant::now() + Duration::from_millis(1400);
+            while Instant::now() < until {
+                session.tick();
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(
+                made.count(),
+                2,
+                "a repeated active notification restarted healthy Tor"
+            );
+        }
+        made.tor(0).stop();
+        drop(session);
+        assert!(recovered, "foreground resume left the worker waiting for the stale Tor dial");
+        assert_eq!(made.count(), 2, "resume must restart once");
+        assert_eq!(
+            made.bridges(1),
+            Bridges::Off,
+            "resume changed the user's bridge mode"
+        );
     }
 
     #[test]

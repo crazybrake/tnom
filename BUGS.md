@@ -3,6 +3,46 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS Tor needs a manual No bridge tap to recover
+
+owner report on 2026-12-17, installed source `923bc19`: Connecting appears,
+but the actual connection is very slow and usually completes only after
+tapping No bridge in Settings. the app must connect and recover on its own.
+
+confirmed retained-resume cause: the old dial blocks the worker while
+resume waits in its queue. the session now notifies the independent Tor
+control thread, preserving bridges. the regression failed before the fix
+and passes after it, including repeated-active suppression. the im-app unit
+suite passed 99 tests. an isolated Simulator client also passed cold
+unlock, exact-byte delivery and echo, automatic network pause/resume, and a
+second exact-byte delivery through a real onion server. a fixture driver
+supplied the password and network transitions; this does not prove recovery
+after a real long iOS suspension. keep the wider live defect open.
+
+proposed fix: recover independently of the blocked network pass, retaining
+the selected bridge mode. avoid restarting a healthy connection on repeated
+active notifications. verify automatic recovery and delivery without a
+Settings action.
+
+## Invite someone hides a failed creation reason
+
+owner report on 2026-12-17, installed source `923bc19`: the server was
+unavailable; tapping Create invitation produced no code and left the button
+at Create invitation with no visible explanation.
+
+cause under investigation: native error text is in the last section's
+footer, which can be below the visible area or keyboard. the failure must
+remain visible without scrolling. retain name, note, server, and kind for
+retry; show pending work separately from a completed failed request.
+
+## Invite someone result looks like a narrow form row
+
+owner screenshot on 2026-12-17: the result has a rounded form cell, a
+meaningless disclosure arrow, a text-field-like code, and a QR squeezed
+into a small display area. it must be a plain result page with a readable
+code, an undistorted square QR sized to the available area, and full-value
+Copy and Share. the private invitation and screenshot are not copied here.
+
 ## iOS live review of 2026-12-16
 
 owner report: the items below come from the owner's iOS review. the app

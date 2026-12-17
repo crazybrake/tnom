@@ -1838,6 +1838,14 @@ but cannot save it. local rename should use the same rules as the chat-list
 action; it needs no current group membership. the leave fix only exempts
 command 55, so this remains a separate task.
 
+## disposable GUI stand uses old invitation API
+
+on 2026-12-17, the iOS peer fixture did not compile against current
+`Action::Contact(NewDirect)` and `Action::Join(code, alias)`. the private
+verification copy was adapted to those signatures. update the checked-in
+stand before the next reuse; no client runtime failure is established by
+this harness-only issue.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

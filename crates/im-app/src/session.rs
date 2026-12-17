@@ -48,6 +48,30 @@ impl Session {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_with_worker(
+        path: PathBuf,
+        commands: SyncSender<Command>,
+        events: Receiver<Event>,
+        tor: TorChoice,
+        cancellation: Cancellation,
+    ) -> Self {
+        Self {
+            state: AppState::new(false, path, false),
+            commands,
+            cancellation,
+            events,
+            outbox: VecDeque::new(),
+            tor,
+            worker_lost: false,
+            locking: false,
+            interface_active: true,
+            network_active: true,
+            network_generation: 0,
+            awaiting_resume: None,
+        }
+    }
+
     pub fn perform(&mut self, action: Action) {
         self.perform_in(ViewId::MAIN, action);
     }
@@ -184,6 +208,7 @@ impl Session {
             self.network_generation =
                 self.network_generation.wrapping_add(1);
             if active && matches!(self.state.phase, Phase::Open) {
+                self.tor.resume();
                 self.state.connection_pending = true;
                 self.awaiting_resume = Some(self.network_generation);
             }

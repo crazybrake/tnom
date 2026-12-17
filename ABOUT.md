@@ -127,6 +127,10 @@ to all your linked devices. one of your devices can remove another, for
 example a lost one: the removed device leaves your chats and cannot read
 the new messages in them.
 
+when the iPhone app keeps an unlocked profile in the background, returning
+to it restarts the old Tor connection automatically and keeps your bridge
+choice.
+
 ## reaching a server through Tor
 
 a server can have an onion address. the Mac app, the terminal app, and the

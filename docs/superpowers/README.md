@@ -46,6 +46,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| iOS automatic Tor recovery | retained foreground recovery through the Tor control thread | live report in [bugs](../../BUGS.md#ios-tor-needs-a-manual-no-bridge-tap-to-recover) | blocked-dial regression fixed; im-app 99 passed; isolated simulator build passed; real onion Simulator cold unlock and two exact-byte echo exchanges passed across automatic network pause/resume; long OS suspension acceptance pending |
 | iOS menu placement and invitation results | [selected behavior](specs/2026-12-16-ios-menu-layout-design.md) | [plan](plans/2026-12-16-ios-menu-layout.md) | items 14 and 37 implemented; GUI 533 passed/1 ignored; native result/copy/share 3 passed; items 33 and 35 next; physical acceptance pending |
 | iOS menu action corrections | [owner-requested behavior](specs/2026-12-16-ios-menu-action-corrections-design.md) | [plan](plans/2026-12-16-ios-menu-action-corrections.md) | implemented items 34 and 36; GUI 530 passed/1 ignored; native menu unit tests 5 passed; physical acceptance pending |
 | Compact iOS connection status | [approved direction](specs/2026-12-16-ios-compact-status-design.md) | [plan](plans/2026-12-16-ios-compact-status.md) | implemented on `feat/ios-usability`; GUI 527 passed/1 ignored; scoped Clippy clean; review fixes checked; physical acceptance pending |

@@ -567,10 +567,13 @@ protection.
 
 ## native UI for the iOS client
 
-owner decision on 2026-12-08: put migration of the iOS interface from GPUI
-to UIKit in the future backlog. keep the shared Rust core. this records the
-future direction; it does not start the migration or replace the current
-message context-menu task.
+owner decision confirmed on 2026-12-18: replace the iOS GPUI interface with
+native UIKit screens over the shared Rust core. migration is now the chosen
+direction, starting with Settings, then the chat list and chat screen. the
+current header-button defect remains an immediate repair. the
+[migration design](superpowers/specs/2026-12-18-ios-native-interface.md)
+defines stages and preservation requirements; no whole-client rewrite is
+claimed complete.
 
 the owner tried the iOS client with the GUI toolkit on 2026-11-14 and found
 that the input does not behave as a native field:
@@ -595,8 +598,8 @@ including alias, verification, roles, and swipe navigation:
 the owner accepted that bounded step on iPhone. the owner accepted
 [direct-chat Info](superpowers/plans/2026-12-11-ios-direct-info.md) on
 2026-12-11. [group Info](superpowers/plans/2026-12-11-ios-group-info.md)
-was also accepted on iPhone. other fields and interface migration remain
-future work with no schedule.
+was also accepted on iPhone. the remaining migration follows the staged
+order above; calendar dates and completion marks are not assigned.
 
 ## remove this device and sign out
 

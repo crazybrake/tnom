@@ -24,9 +24,10 @@ the same name keeps its normal actions. a saved note uses Delete in its
 native menu and confirmation; the confirmation describes removal on your
 own devices. the underlying synchronized delete is unchanged.
 
-native invitation results place the compact code summary above the QR, with
-full-value Copy and Share actions in the navigation bar. both personal and
-group invitations use this card layout.
+personal invitation results use a plain full-screen page, with the compact
+code summary above a square QR sized to the available width and height.
+there is no form cell or disclosure arrow. full-value Copy and Share stay
+in the navigation bar. group invitations retain their Info card layout.
 
 the chat list and open chat header use one compact `Connecting…` label for
 first connection, retry waits, repeated attempts, and Tor startup. there is
@@ -410,16 +411,17 @@ server control the same Create action for tap and Return. Tab and Shift-Tab
 move between the fields; Escape has native commands, with physical-keyboard
 acceptance still pending because of the simulator injection limitation.
 
-creation shows progress and blocks duplicate submission. an inline error
-keeps name, note, kind, and server for retry. the ready code opens the
-native QR/Copy/Share page; text is compact while each operation uses the
-full payload. Back or lock discards presentation of late results, and a
-successful job can update the chat list without opening a chat. desktop and
-unsupported-native phone fallback paths keep the shared form. the list
-springs back at its scroll limits. the Chats plus button waits for the
-result before another action can open. after unlocking, iOS restores the
-last open chat or returns to the chat list if the list was open.
-**Paste the code** reads the clipboard from the action panel. if the
+creation shows progress and blocks duplicate submission. a failed request
+shows its error beside the selected-server identity, above the form and
+keyboard, without scrolling. name, note, kind, and server stay for retry.
+the ready code opens the native QR/Copy/Share page; text is compact while
+each operation uses the full payload. Back or lock discards presentation of
+late results, and a successful job can update the chat list without opening
+a chat. desktop and unsupported-native phone fallback paths keep the shared
+form. the list springs back at its scroll limits. the Chats plus button
+waits for the result before another action can open. after unlocking, iOS
+restores the last open chat or returns to the chat list if the list was
+open. **Paste the code** reads the clipboard from the action panel. if the
 clipboard is empty or the code is invalid, the panel shows the reason. a
 group link opens a confirmation with an optional note for the approver. tap
 outside an input sheet to close it and dismiss the keyboard. chat rows

@@ -1,3 +1,4 @@
+#import <CoreImage/CoreImage.h>
 #import "InviteSomeone.h"
 
 @interface ImInviteField : UITextField
@@ -60,10 +61,37 @@
 @end
 
 @interface ImInviteCodePage : ImGroupInfoPage
+@property(nonatomic, strong) UILabel *summary;
+@property(nonatomic, strong) UIImageView *codeImage;
+@property(nonatomic, copy) NSString *renderedCode;
 @end
 @implementation ImInviteCodePage
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.tableView = [[UITableView alloc]
+        initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.tableView.backgroundColor = UIColor.systemBackgroundColor;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    UIView *content = [UIView new];
+    self.summary = [UILabel new];
+    self.summary.font =
+        [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    self.summary.adjustsFontForContentSizeCategory = YES;
+    self.summary.numberOfLines = 2;
+    self.summary.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    self.summary.accessibilityIdentifier = @"group-invitation-code";
+    self.codeImage = [UIImageView new];
+    self.codeImage.contentMode = UIViewContentModeScaleAspectFit;
+    self.codeImage.backgroundColor = UIColor.whiteColor;
+    self.codeImage.layer.magnificationFilter = kCAFilterNearest;
+    self.codeImage.isAccessibilityElement = YES;
+    self.codeImage.accessibilityLabel = @"Invitation QR code";
+    self.codeImage.accessibilityIdentifier = @"group-invitation-qr";
+    [content addSubview:self.summary];
+    [content addSubview:self.codeImage];
+    self.tableView.tableHeaderView = content;
     UIBarButtonItem *share = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemAction
                              target:self
@@ -71,6 +99,54 @@
     share.accessibilityIdentifier = @"invite-share";
     self.navigationItem.rightBarButtonItems =
         @[ self.navigationItem.rightBarButtonItem, share ];
+    [self refresh];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 0;
+}
+- (void)refresh {
+    if (!self.summary)
+        return;
+    id code = self.readData()[@"invitation"];
+    BOOL available = [code isKindOfClass:NSString.class];
+    for (UIBarButtonItem *item in self.navigationItem.rightBarButtonItems)
+        item.enabled = available;
+    if (!available || [self.renderedCode isEqual:code])
+        return;
+    self.renderedCode = code;
+    self.summary.text = ImInvitationSummary(code);
+    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [filter setValue:[code dataUsingEncoding:NSUTF8StringEncoding]
+             forKey:@"inputMessage"];
+    CIImage *qr = filter.outputImage;
+    self.codeImage.image =
+        qr ? [UIImage imageWithCIImage:[qr imageByApplyingTransform:
+                CGAffineTransformMakeScale(6, 6)]] : nil;
+    [self.view setNeedsLayout];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (!self.summary)
+        return;
+    CGFloat width = self.tableView.bounds.size.width;
+    UIEdgeInsets inset = self.tableView.adjustedContentInset;
+    CGFloat availableHeight = self.tableView.bounds.size.height
+        - inset.top - inset.bottom;
+    CGFloat textHeight = [self.summary sizeThatFits:
+        CGSizeMake(MAX(0, width - 32), CGFLOAT_MAX)].height;
+    CGFloat side = MAX(0, MIN(width - 32,
+                              availableHeight - textHeight - 48));
+    self.summary.frame =
+        CGRectMake(16, 16, MAX(0, width - 32), textHeight);
+    self.codeImage.frame = CGRectMake((width - side) / 2,
+                                      textHeight + 32, side, side);
+    UIView *content = self.tableView.tableHeaderView;
+    CGSize size =
+        CGSizeMake(width, CGRectGetMaxY(self.codeImage.frame) + 16);
+    if (!CGSizeEqualToSize(content.frame.size, size)) {
+        content.frame = (CGRect){CGPointZero, size};
+        self.tableView.tableHeaderView = content;
+    }
 }
 - (void)shareCode:(UIBarButtonItem *)sender {
     id code = self.readData()[@"invitation"];
@@ -90,6 +166,7 @@
 @property(nonatomic, strong) UITextField *noteInput;
 @property(nonatomic, strong) UILabel *serverName;
 @property(nonatomic, strong) UILabel *serverAddress;
+@property(nonatomic, strong) UILabel *operationNotice;
 @property(nonatomic, weak) ImInviteSomeonePage *form;
 @property(nonatomic, copy) NSString *server;
 @property(nonatomic, copy) NSString *shownCode;
@@ -230,9 +307,17 @@
         self.serverName.accessibilityIdentifier = @"invite-server-name";
         self.serverAddress.accessibilityIdentifier =
             @"invite-server-address";
+        self.operationNotice = [UILabel new];
+        self.operationNotice.font =
+            [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        self.operationNotice.adjustsFontForContentSizeCategory = YES;
+        self.operationNotice.numberOfLines = 0;
+        self.operationNotice.textColor = UIColor.systemRedColor;
+        self.operationNotice.accessibilityIdentifier = @"invite-error";
+        self.operationNotice.hidden = YES;
         UIStackView *identity =
             [[UIStackView alloc] initWithArrangedSubviews:@[
-                self.serverName, self.serverAddress
+                self.serverName, self.serverAddress, self.operationNotice
             ]];
         identity.axis = UILayoutConstraintAxisVertical;
         identity.spacing = 4;
@@ -299,7 +384,7 @@
 }
 - (void)edited {
     self.localError = nil;
-    [self updateButton];
+    [self refresh];
     [self.table reloadSections:[NSIndexSet indexSetWithIndex:2]
               withRowAnimation:UITableViewRowAnimationNone];
 }
@@ -343,6 +428,10 @@
         self.serverAddress.text = self.selected[@"endpoint"] ?: @"";
     }
     [self updateButton];
+    id error = self.localError ?: self.current[@"error"];
+    self.operationNotice.text =
+        [error isKindOfClass:NSString.class] ? error : nil;
+    self.operationNotice.hidden = self.operationNotice.text.length == 0;
     NSDictionary *data = self.current;
     if (![self.lastData isEqual:data]) {
         self.lastData = data;
@@ -438,11 +527,6 @@
                @"goes to the recipient.";
     if (section != 2)
         return nil;
-    if (self.localError)
-        return self.localError;
-    id error = self.current[@"error"];
-    if ([error isKindOfClass:NSString.class])
-        return error;
     if (self.pending)
         return @"Creating invitation…";
     if (self.busy)

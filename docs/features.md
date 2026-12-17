@@ -617,8 +617,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   `im-gui/src/views/root/participant/invitation.rs` and
   `apps/ios/native/InviteSomeone.m` provide a chat-independent form,
   explicit pinned server choice, invitation kinds, validation, progress,
-  retained fields on retry, and existing QR/Copy/Share output. tests:
-  `native_invitation_*` in GUI participant/root modules and
+  retained fields on retry, and QR/Copy/Share output. creation errors stay
+  visible above the keyboard. the personal result is a plain page with a
+  square QR that fits the available width and height, without a form cell.
+  tests: `native_invitation_*` in GUI participant/root modules and
   `testInvitation*` in the native participant suite. hardware Escape keeps
   the existing software-keyboard-session skip and needs a live check.
 

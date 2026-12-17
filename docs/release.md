@@ -397,6 +397,20 @@ marks. physical-device acceptance, long suspension, and a blocked network
 with bridge transports were not run for this correction. native invitation
 layout checks are separate from this network check.
 
+## iOS invitation feedback and layout check of 2026-12-17
+
+this changes the iOS personal invitation presentation for scenario 3. a
+failed creation now shows its reason above the form and keyboard. retry
+keeps the selected server and fields. the result uses a plain page with a
+square QR and full-value Copy and Share, without a form-cell disclosure.
+
+seven focused native checks passed: square QR in portrait and landscape,
+Copy and return navigation, the system Share sheet, error visible with the
+keyboard and retry, pending-result dismissal, and large text in the form.
+the failure and landscape checks were rerun after replacing a stale test
+runner. the full native suite and physical-device acceptance were not run.
+this does not change the release scope or scenario live marks.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)

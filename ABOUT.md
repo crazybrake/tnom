@@ -104,9 +104,9 @@ and the online mark stays beside Chats when connected.
 
 on iOS, Invite someone opens a full-screen page like chat Info. it shows
 which server you chose and whether the invitation gives a private chat or
-also server access. a failed attempt keeps your fields so you can retry.
-the result shows the compact code above its QR image. copy and share keep
-the full code.
+also server access. a failed attempt shows its reason above the keyboard
+and keeps your fields so you can retry. the result shows the compact code
+above a square QR image on a plain page. copy and share keep the full code.
 
 on every client, connection state and the move of older messages are shown
 separately. you can see which servers work, which are unavailable, and

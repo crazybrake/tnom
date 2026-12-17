@@ -1846,6 +1846,14 @@ verification copy was adapted to those signatures. update the checked-in
 stand before the next reuse; no client runtime failure is established by
 this harness-only issue.
 
+the Simulator also reused an old participant XCTest runner after a new
+binary was built. the binary contained the new landscape method while the
+run omitted it and reported old source lines. reinstalling only the fixture
+runner made the current error and landscape checks pass. make the test
+script detect a stale runner rather than count an omitted test as a pass.
+XCTest entry of the public fixture password also needs a reliable input
+driver; this did not establish a production password defect.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

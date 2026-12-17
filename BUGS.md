@@ -24,25 +24,6 @@ the selected bridge mode. avoid restarting a healthy connection on repeated
 active notifications. verify automatic recovery and delivery without a
 Settings action.
 
-## Invite someone hides a failed creation reason
-
-owner report on 2026-12-17, installed source `923bc19`: the server was
-unavailable; tapping Create invitation produced no code and left the button
-at Create invitation with no visible explanation.
-
-cause under investigation: native error text is in the last section's
-footer, which can be below the visible area or keyboard. the failure must
-remain visible without scrolling. retain name, note, server, and kind for
-retry; show pending work separately from a completed failed request.
-
-## Invite someone result looks like a narrow form row
-
-owner screenshot on 2026-12-17: the result has a rounded form cell, a
-meaningless disclosure arrow, a text-field-like code, and a QR squeezed
-into a small display area. it must be a plain result page with a readable
-code, an undistorted square QR sized to the available area, and full-value
-Copy and Share. the private invitation and screenshot are not copied here.
-
 ## iOS live review of 2026-12-16
 
 owner report: the items below come from the owner's iOS review. the app

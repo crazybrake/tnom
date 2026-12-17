@@ -60,6 +60,11 @@ work on this machine is development, not CI. run the smallest set of tests
 that can show a defect of the change. a slow run that shows nothing new
 costs the owner time.
 
+1. tests that bind a local TCP server need loopback networking in the
+   execution environment. use an allowed test environment from the start.
+   `Operation not permitted` at a loopback bind is an environment failure,
+   not evidence of a code defect. inspect the failed call before changing
+   code or repeating a broad run.
 1. while you write code: one test by its name,
    `cargo test -q -p CRATE --test FILE NAME` or
    `cargo test -q -p CRATE --lib NAME`.
@@ -92,6 +97,9 @@ costs the owner time.
    a stage; tell the owner before `cargo clean`.
 
 # workspace
+
+create worktrees only under this repository's `gwt/` directory. do not use
+`~/.codex/worktrees` for this project. keep the original checkout intact.
 
 eleven crates under `crates/`; [`docs/code-map.md`](docs/code-map.md) gives
 each module in one line. the executables: `tnom` (crate `im-tui`),

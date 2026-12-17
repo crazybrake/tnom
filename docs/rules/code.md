@@ -5,6 +5,15 @@
 1. as an exception, a comment directly before a function may use up to ten
    lines when the function needs that explanation.
 
+## layout geometry
+
+compare rectangle edges to test containment of floating-point layout
+bounds. do not require `rect.intersect(viewport) == rect`: reconstructing
+the intersection can round an unchanged width or height and reject a fully
+visible control. cover fractional origins and clipped sources in tests.
+exact equality remains useful for unchanged cached snapshots that do not
+reconstruct geometry.
+
 ## waits and locks
 
 these rules hold now:

@@ -64,13 +64,18 @@ keyboard.
 
 1. start with a named Rust test in the owning module. read existing
    `phone_` tests near the code before rebuilding the iOS app.
-2. verify layout and gestures in the simulator before using a phone. check
+2. native control changes need a check in the actual iOS application, not
+   only a standalone UIKit fixture. cover the bridge, hit testing, host
+   polling where present, and return from other screens. check ordinary and
+   accessibility text sizes with real safe-area geometry; report the OS
+   versions actually tested.
+3. verify layout and gestures in the simulator before using a phone. check
    keyboard geometry in portrait and landscape when the change affects a
    form. launch the existing simulator copy and keep its fixture profile.
    for fixture login, focus the field, wait for the keyboard, type the
    entire password with the host keyboard, and submit. the simulator
    clipboard can differ from the Mac clipboard.
-3. use [build and run][build] for the target and sign only for a device
+4. use [build and run][build] for the target and sign only for a device
    install. leave outputs in the iOS worktree. verify install and launch
    separately. note the difference between a GUI fixture test, a simulator
    check, and a live device check.

@@ -459,6 +459,47 @@ acceptance, long OS suspension, hardware keyboard, and the iOS 17.0 through
 17.3 fallback remain separate execution checks. no release scope or
 scenario live mark changes.
 
+## iOS list and header checks of 2026-12-18
+
+this changes the iOS entry to direct and group actions (scenarios 4 and 5),
+without changing their scope or acceptance marks. the two header buttons
+now share a filled circular UIKit style, native press feedback, and
+standard anchored menus. long-press menus are unchanged. the list has
+server sections and hides its scroll indicator after scrolling stops.
+
+focused checks: 10 chat model, 6 sidebar, 5 header binding, 25 root, 28
+chat menu, the private-title centering regression, and the narrow-header
+connection regression passed during this work. the final iOS 26.4 native
+fixture passed 5 header/search contracts and 2 UI checks. these include
+real touches on both buttons while regular polling runs, and opening the
+menu with the native search keyboard visible.
+
+later owner reports found weak or missing feedback inside the chat, a color
+change during swipe-back, and corrupted dots after menu dismissal. at the
+owner's request, both controls now use an ordinary system UIButton with a
+filled configuration and primary-action UIMenu. custom button subclasses,
+press effects, symbol resizing, and secondary presenter buttons are
+removed. UIKit owns the full press/menu lifecycle. resting colors still
+come from the same Rust theme as the rendered header. private chat titles
+without a subtitle remain centered vertically.
+
+the final standard-control correction is checked by comparing button
+screenshots after three menu open/dismiss cycles in each header, and by
+opening a menu with the native search keyboard visible. the native
+contracts check that regular polling preserves the standard controls.
+
+the actual Simulator app built. earlier visual checks in its installed
+bundle stopped at the welcome screen, so no unlocked-profile acceptance is
+claimed. the phone received the shared-theme version before the later
+report of corrupted dots; the standard-control correction was then built,
+signed, and installed in place at the owner's request, without launch. the
+owner then confirmed that the standard header controls work on iPhone. only
+the button acceptance is confirmed: the owner finds restoration after menu
+dismissal slightly too strong, recorded as a follow-up. other physical
+acceptance and external-keyboard checks remain pending. no temporary
+tracing remains in the source. full workspace tests were not repeated for
+this bounded native UI change.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)

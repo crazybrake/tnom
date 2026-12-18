@@ -1,5 +1,7 @@
 #import <XCTest/XCTest.h>
 #import "../../native/HeaderMenus.h"
+extern BOOL listSearchProbeVisible;
+extern NSString *listSearchProbeText;
 extern BOOL headerProbeVisible;
 extern uint64_t headerProbeToken;
 extern uint32_t headerProbeSlot, headerProbeKind, headerProbeActions, headerProbeDisabled;
@@ -28,13 +30,20 @@ extern CGRect headerProbeFrame;
     headerProbeDisabled = 0;
     headerProbeFrame = CGRectMake(240, 80, 44, 44);
 }
-- (void)tearDown { headerProbeVisible = NO; }
+- (void)tearDown {
+    headerProbeVisible = NO;
+    listSearchProbeVisible = NO;
+}
 - (void)testHeaderListUsesNativeMenuAndHidesWhenSourceDisappears {
     ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
     [menus poll];
     UIButton *button = [self button:@"header-menu-list"];
     XCTAssertNotNil(button);
     XCTAssertTrue(button.showsMenuAsPrimaryAction);
+    XCTAssertTrue(button.automaticallyUpdatesConfiguration);
+    XCTAssertEqual(button.buttonType, UIButtonTypeSystem);
+    XCTAssertNotNil(button.configuration.image);
+    XCTAssertNotNil(button.menu);
     XCTAssertEqual(button.menu.children.count, 5u);
     if (button.menu.children.count == 5)
         XCTAssertEqualObjects(((UIAction *)button.menu.children[4]).title, @"Settings");
@@ -54,6 +63,9 @@ extern CGRect headerProbeFrame;
     ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
     [menus poll];
     UIButton *button = [self button:@"header-menu-chat"];
+    XCTAssertEqual(button.buttonType, UIButtonTypeSystem);
+    XCTAssertNotNil(button.configuration.image);
+    XCTAssertNotNil(button.menu);
     XCTAssertEqual(button.menu.children.count, 2u);
     if (button.menu.children.count == 2) {
         XCTAssertEqualObjects(((UIAction *)button.menu.children[0]).title, @"Info");
@@ -64,6 +76,45 @@ extern CGRect headerProbeFrame;
     [menus poll];
     if (button.menu.children.count == 2)
         XCTAssertTrue(((UIAction *)button.menu.children[1]).attributes & UIMenuElementAttributesDisabled);
+    [menus suspend];
+}
+- (void)testBothHeadersKeepStandardButtonBehaviorDuringPolling {
+    for (uint32_t slot = 1; slot <= 2; slot++) {
+        headerProbeVisible = YES;
+        headerProbeSlot = slot;
+        headerProbeKind = slot == 1 ? 5 : 2;
+        ImHeaderMenus *menus = [[ImHeaderMenus alloc]
+            initWithView:self.host];
+        [menus poll];
+        UIButton *button = [self button:slot == 1
+            ? @"header-menu-list" : @"header-menu-chat"];
+        XCTAssertTrue(button.automaticallyUpdatesConfiguration);
+        XCTAssertTrue(button.showsMenuAsPrimaryAction);
+        UIColor *normal = button.configuration.baseBackgroundColor;
+        UIImage *image = button.configuration.image;
+        for (NSUInteger tick = 0; tick < 10; tick++) {
+            [menus poll];
+            [button layoutIfNeeded];
+            XCTAssertEqualObjects(button.configuration.baseBackgroundColor,
+                normal);
+            XCTAssertEqualObjects(button.configuration.image, image);
+        }
+        [menus suspend];
+    }
+}
+- (void)testNativeSearchEditsAndCancelKeepHeaderAvailable {
+    listSearchProbeVisible = YES;
+    listSearchProbeText = @"";
+    ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
+    [menus poll];
+    UISearchBar *bar = [menus valueForKey:@"searchBar"];
+    XCTAssertNotNil(bar);
+    XCTAssertNotNil([self button:@"header-menu-list"]);
+    [bar.delegate searchBar:bar textDidChange:@"שלום" ];
+    XCTAssertEqualObjects(listSearchProbeText, @"שלום");
+    [bar.delegate searchBarCancelButtonClicked:bar];
+    XCTAssertFalse(listSearchProbeVisible);
+    XCTAssertNil(bar.superview);
     [menus suspend];
 }
 - (void)testHeaderRejectsAnOffscreenSource {

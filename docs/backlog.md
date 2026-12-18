@@ -10,6 +10,16 @@ of each stage or plan, and before each merge to `master`. at each read,
 remove the done items, and name to the owner each item that is a defect or
 that the current work touches. an item that nobody reads is lost.
 
+## iOS native menu button restoration feels too strong
+
+owner phone check on 2026-12-18: the standard native header menu buttons
+work. their restoration effect after the menu closes feels slightly
+exaggerated. the owner clarified that this is the button/menu dismissal,
+not swipe-back from a chat. review the effect with native navigation during
+the
+[UIKit migration](superpowers/specs/2026-12-18-ios-native-interface.md). do
+not reintroduce a custom press or restoration animation for this note.
+
 ## iOS review of 2026-12-16
 
 owner requests from a 39-item iOS review. original item numbers are kept
@@ -1217,8 +1227,9 @@ change adds no wire event or network operation.
 ## chat-list tabs or folders
 
 owner request, 2026-12-13: organize chats in the user interface with tabs
-or folders. provide views by server, by chat kind (groups and direct
-chats), a custom selection made by the user, and All for all chats.
+or folders. iOS now groups its current list into server sections; tabs and
+folders remain open work. provide views by server, by chat kind (groups and
+direct chats), a custom selection made by the user, and All for all chats.
 
 whether these are tabs, folders, or another presentation remains open. this
 is a backlog idea; no implementation is requested yet.

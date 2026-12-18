@@ -255,6 +255,69 @@ pub struct MessageTarget {
     leave_blocked: bool,
 }
 
+#[repr(C)]
+pub struct HeaderColors {
+    background: [f32; 4],
+    foreground: [f32; 4],
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_header_colors(colors: *mut HeaderColors)
+    -> bool {
+    if colors.is_null() { return false; }
+    with_active_root(|root, _, cx| {
+        let (background, foreground) = root.phone_header_colors(cx);
+        unsafe { colors.write(HeaderColors { background, foreground }); }
+        true
+    })
+}
+
+/// Current native chat-list field; the returned length includes NUL.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_list_search(
+    target: *mut MessageTarget, text: *mut u8, capacity: usize,
+) -> usize {
+    if target.is_null() { return 0; }
+    let mut length = 0;
+    with_active_root(|root, window, cx| {
+        let Some((bounds, value)) = root.phone_list_search(window, cx)
+            else { return false; };
+        length = value.len() + 1;
+        unsafe {
+            target.write(MessageTarget {
+                x: bounds.origin.x.into(), y: bounds.origin.y.into(),
+                width: bounds.size.width.into(),
+                height: bounds.size.height.into(), token: 0,
+                can_delete: false, chat_actions: 0, disabled_actions: 0,
+                kind: 0, leave_blocked: false,
+            });
+            if !text.is_null() && capacity >= length {
+                std::ptr::copy_nonoverlapping(value.as_ptr(), text,
+                    value.len());
+                text.add(value.len()).write(0);
+            }
+        }
+        true
+    });
+    length
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_list_search_edit(
+    text: *const u8, length: usize, command: u32,
+) -> bool {
+    if command > 2 || length > 65536 || (length > 0 && text.is_null()) {
+        return false;
+    }
+    let bytes = if length == 0 { &[] } else {
+        unsafe { std::slice::from_raw_parts(text, length) }
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else { return false; };
+    with_active_root(|root, window, cx| {
+        root.phone_list_search_edit(text, command, window, cx)
+    })
+}
+
 /// The header slot is 1 for Chats or 2 for the open chat.
 /// Output pointers are writable for their stated lengths for this call.
 #[no_mangle]

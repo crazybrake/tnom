@@ -13,6 +13,16 @@ that the current iOS client is already independent of GPUI. the live header
 ellipsis defect is an immediate repair, not proof that every GPUI component
 is defective.
 
+the owner reaffirmed this direction after accepting the standard native
+header buttons on 2026-12-18. use standard UIKit controls and their normal
+press, focus, keyboard, menu, and navigation behavior. avoid recreating
+these effects or layering a second custom control over a native one.
+existing native screens remain the starting point for each migration.
+
+the owner finds the standard button restoration after menu dismissal a
+little too strong. this is a presentation preference to review with native
+navigation, not approval to add another custom button animation.
+
 ## boundary
 
 Rust owns the session, worker, Tor, protocol, encryption, profile storage,

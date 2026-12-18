@@ -48,7 +48,10 @@ impl Shell {
         if !crate::mobile::is_phone(cx)
             || !matches!(state.phase, Phase::Open)
             || self.bridge().read(cx).session.is_locking()
-            || !self.layers(window, cx).is_empty()
+            || self
+                .layers(window, cx)
+                .iter()
+                .any(|layer| *layer != crate::model::keys::Layer::Search)
             || self.phone_back_offset != gpui::px(0.)
             || self.phone_open_timer.is_some()
             || self.phone_chat_close.is_some()
@@ -374,6 +377,22 @@ mod tests {
             w,
             cx
         )));
+    }
+
+    #[gpui::test]
+    fn native_list_menu_stays_available_during_search(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, shell, cx) = scene(cx, false);
+        shell.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        shell.update_in(cx, |s, w, cx| {
+            s.sidebar.update(cx, |list, cx| list.show_search(w, cx));
+        });
+        cx.run_until_parked();
+        assert!(shell.update_in(cx, |s, w, cx| {
+            s.header_menu_snapshot(1, w, cx).is_some()
+        }));
     }
 
     #[gpui::test]

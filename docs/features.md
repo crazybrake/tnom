@@ -1152,13 +1152,23 @@ change. the state is of 2026-11-21. the file of each module is in the
   chat behind Info. the back button also slides the chat out to the right
   over the list. the shell view tests check the layer positions and back
   order.
-- iOS list search: pull down at the top of the rows or tap Chats. the
-  native search recognizer keeps the same touch available to scrolling. the
-  list viewport stays below the header. its right-edge indicator shows the
-  position when the chat rows overflow. the field expands and filters by
-  name when the user types. matching title text is highlighted and the
-  count shows matching chats. swipe up across the field or tap the cross to
-  close it.
+- iOS list search: UIKit UISearchBar owns phone input, selection, marked
+  text, clear, and Cancel; Return opens the first result and Esc closes
+  search. header actions remain available with search and its keyboard
+  open. desktop input is unchanged. tests include
+  `native_list_menu_stays_available_during_search`, native
+  `testNativeSearchEditsAndCancelKeepHeaderAvailable`, and
+  `testHeaderMenuWorksWhileNativeSearchHasKeyboard`. pull down at the top
+  of the rows or tap Chats. the native search recognizer keeps the same
+  touch available to scrolling. the list viewport stays below the header.
+  its right-edge indicator shows the position while scrolling when the chat
+  rows overflow, then fades out. server sections use aliases when set and
+  keep Saved messages first and recency order within each server. tests:
+  `phone_sections_keep_servers_separate_and_recency_inside`,
+  `phone_scroll_indicator_fades_after_scroll_stops`, and sidebar layout
+  tests. the field expands and filters by name when the user types.
+  matching title text is highlighted and the count shows matching chats.
+  swipe up across the field or tap the cross to close it.
 - iOS message search: the magnifying glass opens the search header. the
   query runs as the user types and selects its first hit. round outlined
   arrows move among hits and keep the keyboard open. Results shows snippets
@@ -1181,9 +1191,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   [header menu binding](../crates/im-gui/src/views/header_menu.rs) and
   [native adapter](../apps/ios/native/HeaderMenus.m) open native menus
   beside the two header ellipsis buttons. the list uses a circular ellipsis
-  instead of plus. tokens bind the current source bounds, chat, label, and
-  permitted actions, with action-time revalidation. stable polls keep the
-  token; navigation, lock, and changed rights invalidate it.
+  instead of plus. both headers use the same filled circular UIKit button
+  with shared-theme colors and a standard primary-action UIMenu. UIKit owns
+  press feedback and appearance restoration. there is no custom button
+  subclass or separate menu anchor. tests include
+  `testBothHeaderButtonsKeepPixelsAfterMenuDismissal`, which compares the
+  button image after three open/dismiss cycles for each header.
+  private-chat titles without a subtitle are vertically centered;
+  `phone_private_title_is_centered_without_a_subtitle` covers the layout.
+  tokens bind the current source bounds, chat, label, and permitted
+  actions, with action-time revalidation. stable polls keep the token;
+  navigation, lock, and changed rights invalidate it.
   [new_chat.rs][ios-views-new_chat-rs] routes Create group, Invite someone,
   Saved messages, Paste the code, and Settings. creation actions require
   server access. tests: `native_header_menu_*`,

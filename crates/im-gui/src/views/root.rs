@@ -365,6 +365,64 @@ impl Root {
             && !self.bridge.read(cx).session.is_locking()
     }
 
+    pub fn phone_list_search(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(gpui::Bounds<Pixels>, String)> {
+        if !self.header_menus_allowed(cx) {
+            return None;
+        }
+        let shell = self.chats.as_ref()?.read(cx);
+        if !shell.layout(window, cx).list
+            || shell
+                .layers(window, cx)
+                .iter()
+                .any(|layer| *layer != crate::model::keys::Layer::Search)
+        {
+            return None;
+        }
+        let list = shell.sidebar.read(cx);
+        if !list.search_open {
+            return None;
+        }
+        Some((
+            list.native_search_bounds.get()?,
+            list.search.read(cx).value().to_string(),
+        ))
+    }
+
+    pub fn phone_list_search_edit(
+        &mut self,
+        text: &str,
+        command: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.phone_list_search(window, cx).is_none() {
+            return false;
+        }
+        let list = self.chats.as_ref().unwrap().read(cx).sidebar.clone();
+        list.update(cx, |list, cx| match command {
+            0 => list.search.update(cx, |search, cx| {
+                search.set_value(text, window, cx);
+            }),
+            1 => list.hide_search(window, cx),
+            2 => list.open_first(cx),
+            _ => return,
+        });
+        true
+    }
+
+    pub fn phone_header_colors(&self, cx: &App) -> ([f32; 4], [f32; 4]) {
+        let background: gpui::Rgba = cx.theme().primary.into();
+        let foreground: gpui::Rgba = cx.theme().primary_foreground.into();
+        (
+            [background.r, background.g, background.b, background.a],
+            [foreground.r, foreground.g, foreground.b, foreground.a],
+        )
+    }
+
     pub fn phone_header_menu(
         &mut self,
         slot: u32,
@@ -1030,12 +1088,64 @@ mod tests {
             r.phone_header_menu(2, w, cx).unwrap()
         });
         root.update_in(cx, |r, w, cx| {
+            let colors = r.phone_header_colors(cx);
+            r.chats.as_ref().unwrap().update(cx, |s, _| {
+                s.phone_back_offset = gpui::px(80.);
+            });
+            assert!(r.phone_header_menu(2, w, cx).is_none());
+            assert_eq!(r.phone_header_colors(cx), colors);
+            r.chats.as_ref().unwrap().update(cx, |s, _| {
+                s.phone_back_offset = gpui::px(0.);
+            });
+            assert_eq!(r.phone_header_colors(cx), colors);
             r.phase = super::Seen::Locked;
             assert!(!r.phone_header_action(menu.token, 1, w, cx));
             assert!(r.phone_header_menu(2, w, cx).is_none());
             r.phase = super::Seen::Open;
             let fresh = r.phone_header_menu(2, w, cx).unwrap();
             assert_ne!(fresh.token, menu.token);
+        });
+    }
+
+    #[gpui::test]
+    fn native_list_search_edits_and_rejects_closed_or_locked_source(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![chat("a", "שלום")]);
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge, Arc::new(FakePlatform::new()), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.run_until_parked();
+        root.update_in(cx, |r, w, cx| {
+            r.chats.as_ref().unwrap().update(cx, |s, cx| s.back(cx));
+            let list = r.chats.as_ref().unwrap().read(cx).sidebar.clone();
+            list.update(cx, |list, cx| {
+                list.show_search(w, cx);
+                list.native_search_bounds.set(Some(gpui::Bounds::new(
+                    gpui::point(gpui::px(0.), gpui::px(90.)),
+                    gpui::size(gpui::px(390.), gpui::px(44.)),
+                )));
+            });
+            assert!(r.phone_list_search_edit("שלום", 0, w, cx));
+            assert_eq!(r.phone_list_search(w, cx).unwrap().1, "שלום");
+            r.phase = super::Seen::Locked;
+            assert!(!r.phone_list_search_edit("late", 0, w, cx));
+            r.phase = super::Seen::Open;
+            assert!(r.phone_list_search_edit("", 1, w, cx));
+            assert!(r.phone_list_search(w, cx).is_none());
+            assert!(!r.phone_list_search_edit("late", 0, w, cx));
         });
     }
 

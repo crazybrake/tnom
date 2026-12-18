@@ -1536,6 +1536,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_private_title_is_centered_without_a_subtitle(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |b, _| {
+            b.session.state.online = Some(true);
+            b.session.state.connecting = false;
+            b.session.state.snapshot.chats[0].verification =
+                im_core::client::Verification::Verified;
+            for gateway in &mut b.session.state.snapshot.gateways {
+                gateway.confirmed = true;
+                gateway.problem = None;
+            }
+        });
+        let (_, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        let title = cx.debug_bounds("chat-header-title").unwrap();
+        let header = cx.debug_bounds("chat-header-bar").unwrap();
+        assert!((title.center().y - header.center().y).abs() < px(1.));
+    }
+
+    #[gpui::test]
     fn phone_saved_chat_has_no_chat_action_menu(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.set_global(crate::mobile::Mobile::default());

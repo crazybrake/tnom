@@ -20,6 +20,8 @@ pub enum RowMark {
 pub struct ChatRow {
     pub id: ChatId,
     pub saved: bool,
+    pub server: String,
+    pub server_title: String,
     pub title: String,
     pub preview: String,
     pub unread: usize,
@@ -54,6 +56,8 @@ pub fn chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
         .map(|chat| ChatRow {
             id: chat.id.clone(),
             saved: chat.saved,
+            server: chat.gateway.clone(),
+            server_title: server_title(state, chat),
             title: clean_text(&chat.label),
             preview: preview(chat),
             unread: chat.unread,
@@ -76,15 +80,38 @@ pub fn phone_chat_name(chat: &ChatView) -> String {
     )
 }
 
+fn server_title(state: &AppState, chat: &ChatView) -> String {
+    let gateway = im_app::text::chat_gateway(&state.snapshot, chat);
+    clean_text(gateway.map_or(chat.gateway.as_str(), |server| {
+        server.alias.as_deref().unwrap_or(&server.name)
+    }))
+}
+
 pub fn phone_chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
+    let mut chats = ordered_chats(state);
+    // Keep server sections stable as messages arrive. Recency and saved
+    // priority remain unchanged inside each server.
+    chats.sort_by_cached_key(|chat| {
+        (
+            state
+                .snapshot
+                .gateways
+                .iter()
+                .position(|server| server.name == chat.gateway)
+                .unwrap_or(usize::MAX),
+            chat.gateway.clone(),
+        )
+    });
     let filter = filter.trim().to_lowercase();
-    ordered_chats(state)
+    chats
         .into_iter()
         .filter_map(|chat| {
             let title = phone_chat_name(chat);
             title.to_lowercase().contains(&filter).then(|| ChatRow {
                 id: chat.id.clone(),
                 saved: chat.saved,
+                server: chat.gateway.clone(),
+                server_title: server_title(state, chat),
                 title,
                 preview: preview(chat),
                 unread: chat.unread,
@@ -136,6 +163,42 @@ fn mark(state: &AppState, chat: &ChatView) -> RowMark {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_sections_keep_servers_separate_and_recency_inside() {
+        use crate::model::fixtures::{chat, gateway, message, state};
+        let mut first = chat("a", "First");
+        first.gateway = "alpha".into();
+        first.messages = vec![message("a1", "Old", false)];
+        first.messages[0].timestamp = 1;
+        let mut second = chat("b", "Second");
+        second.gateway = "beta".into();
+        second.messages = vec![message("b1", "New", false)];
+        second.messages[0].timestamp = 10;
+        let mut third = chat("c", "Third");
+        third.gateway = "alpha".into();
+        third.messages = vec![message("c1", "Recent", false)];
+        third.messages[0].timestamp = 5;
+        let mut notes = chat("s", "Saved messages");
+        notes.gateway = "beta".into();
+        notes.saved = true;
+        let mut state = state(vec![first, second, third, notes]);
+        state.snapshot.gateways =
+            vec![gateway(1, "alpha"), gateway(2, "beta")];
+        state.snapshot.gateways[0].alias = Some("Work".into());
+        state.snapshot.gateways[1].alias = Some("Work".into());
+        let rows = phone_chat_rows(&state, "");
+        let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "s", "b"]);
+        assert_eq!(rows[0].server_title, "Work");
+        assert_ne!(rows[0].server, rows[2].server);
+        let filtered = phone_chat_rows(&state, "second");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].server, "beta");
+        let desktop = chat_rows(&state, "");
+        assert_eq!(desktop[0].id, "s");
+        assert_eq!(desktop[1].id, "b");
+    }
 
     #[test]
     fn the_saved_chat_has_no_unverified_mark() {

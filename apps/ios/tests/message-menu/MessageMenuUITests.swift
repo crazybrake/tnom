@@ -1,6 +1,45 @@
 import XCTest
 
 final class MessageMenuUITests: XCTestCase {
+    func testBothHeaderButtonsKeepPixelsAfterMenuDismissal() {
+        for flag in ["--header-list", "--header-chat"] {
+            let app = XCUIApplication()
+            app.launchArguments = [flag]
+            app.launch()
+            let trigger = app.buttons[flag == "--header-list"
+                ? "header-menu-list" : "header-menu-chat"]
+            XCTAssertTrue(trigger.waitForExistence(timeout: 5))
+            let before = trigger.screenshot().pngRepresentation
+            for _ in 0..<3 {
+                trigger.tap()
+                let action = app.buttons[flag == "--header-list"
+                    ? "Settings" : "Info"].firstMatch
+                XCTAssertTrue(action.waitForExistence(timeout: 3))
+                app.coordinate(withNormalizedOffset:
+                    CGVector(dx: 0.05, dy: 0.65)).tap()
+                XCTAssertFalse(action.exists)
+                XCTAssertEqual(trigger.screenshot().pngRepresentation,
+                    before)
+            }
+        }
+    }
+
+    func testHeaderMenuWorksWhileNativeSearchHasKeyboard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-search"]
+        app.launch()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Alpha")
+        app.buttons["header-menu-list"].tap()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        settings.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "header chosen 5")
+    }
+
     func testHeaderListTapShowsNativeMenuAndRoutesSettings() {
         let app = XCUIApplication()
         app.launchArguments = ["--header-list"]

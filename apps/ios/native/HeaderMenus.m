@@ -1,11 +1,25 @@
 #import "HeaderMenus.h"
 #import <math.h>
 
-@interface ImHeaderMenus () {
+@interface ImListSearchBar : UISearchBar
+@end
+@implementation ImListSearchBar
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    UIKeyCommand *escape = [UIKeyCommand keyCommandWithInput:
+        UIKeyInputEscape modifierFlags:0 action:@selector(cancelSearch:)];
+    return [(super.keyCommands ?: @[]) arrayByAddingObject:escape];
+}
+- (void)cancelSearch:(UIKeyCommand *)command {
+    [self.delegate searchBarCancelButtonClicked:self];
+}
+@end
+
+@interface ImHeaderMenus () <UISearchBarDelegate> {
     UIButton *_buttons[2];
     uint64_t _tokens[2];
 }
 @property(nonatomic, weak) UIView *host;
+@property(nonatomic, strong) UISearchBar *searchBar;
 @end
 
 @implementation ImHeaderMenus
@@ -106,7 +120,66 @@
     }
     return [UIMenu menuWithChildren:items];
 }
+- (void)closeSearch {
+    [self.searchBar resignFirstResponder];
+    [self.searchBar removeFromSuperview];
+    self.searchBar = nil;
+}
+- (void)pollSearch {
+    ImMessageTarget target = {0};
+    size_t length = im_ios_list_search(&target, NULL, 0);
+    if (!length || length > 65537 || !self.host.window) {
+        [self closeSearch];
+        return;
+    }
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    if (im_ios_list_search(&target, data.mutableBytes, length) != length)
+        return;
+    NSString *text = [[NSString alloc] initWithBytes:data.bytes
+        length:length - 1 encoding:NSUTF8StringEncoding];
+    if (!text) return;
+    BOOL created = !self.searchBar;
+    if (created) {
+        UISearchBar *bar = [ImListSearchBar new];
+        bar.searchBarStyle = UISearchBarStyleMinimal;
+        bar.placeholder = @"Search chats";
+        bar.showsCancelButton = YES;
+        bar.delegate = self;
+        bar.accessibilityIdentifier = @"native-chat-list-search";
+        bar.searchTextField.returnKeyType = UIReturnKeySearch;
+        self.searchBar = bar;
+        [self.host addSubview:bar];
+    }
+    self.searchBar.frame = CGRectMake(target.x, target.y,
+        target.width, target.height);
+    if (![self.searchBar.text isEqual:text]
+        && !self.searchBar.searchTextField.markedTextRange)
+        self.searchBar.text = text;
+    if (created) [self.searchBar becomeFirstResponder];
+}
+- (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
+    if (bar.searchTextField.markedTextRange) return;
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    im_ios_list_search_edit(data.bytes, data.length, 0);
+}
+- (void)searchBarCancelButtonClicked:(UISearchBar *)bar {
+    im_ios_list_search_edit(NULL, 0, 1);
+    [self closeSearch];
+}
+- (void)searchBarSearchButtonClicked:(UISearchBar *)bar {
+    [bar resignFirstResponder];
+    im_ios_list_search_edit(NULL, 0, 2);
+}
 - (void)poll {
+    [self pollSearch];
+    ImHeaderColors colors = {0};
+    if (!im_ios_header_colors(&colors)) return;
+    UIColor *background = [UIColor colorWithRed:colors.background[0]
+        green:colors.background[1] blue:colors.background[2]
+        alpha:colors.background[3]];
+    UIColor *foreground = [UIColor colorWithRed:colors.foreground[0]
+        green:colors.foreground[1] blue:colors.foreground[2]
+        alpha:colors.foreground[3]];
     for (uint32_t slot = 1; slot <= 2; slot++) {
         NSUInteger index = slot - 1;
         ImMessageTarget target = {0};
@@ -118,7 +191,20 @@
         CGRect rect = CGRectMake(target.x, target.y,
                                   target.width, target.height);
         if (!_buttons[index]) {
-            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+            UIButtonConfiguration *style =
+                [UIButtonConfiguration filledButtonConfiguration];
+            style.image = [UIImage systemImageNamed:@"ellipsis"
+                withConfiguration:[UIImageSymbolConfiguration
+                    configurationWithPointSize:20
+                    weight:UIImageSymbolWeightMedium]];
+            style.baseForegroundColor = foreground;
+            style.baseBackgroundColor = background;
+            style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+            style.contentInsets = NSDirectionalEdgeInsetsZero;
+            button.configuration = style;
+            button.preferredMenuElementOrder =
+                UIContextMenuConfigurationElementOrderFixed;
             button.showsMenuAsPrimaryAction = YES;
             button.accessibilityIdentifier = slot == 1
                 ? @"header-menu-list" : @"header-menu-chat";
@@ -128,19 +214,31 @@
             [self.host addSubview:button];
         }
         UIButton *button = _buttons[index];
+        if (![button.configuration.baseBackgroundColor isEqual:background]
+            || ![button.configuration.baseForegroundColor
+                isEqual:foreground]) {
+            UIButtonConfiguration *style = [button.configuration copy];
+            style.baseBackgroundColor = background;
+            style.baseForegroundColor = foreground;
+            button.configuration = style;
+        }
         if (_tokens[index] != target.token ||
             !CGRectEqualToRect(button.frame, rect)) {
-            [button.contextMenuInteraction dismissMenu];
+            [_buttons[index].contextMenuInteraction dismissMenu];
             if (_tokens[index]) im_ios_header_action(_tokens[index], 0);
             _tokens[index] = target.token;
             button.menu = [self menu:target slot:slot];
         }
-        button.frame = rect;
-        button.enabled = (target.chatActions & ~target.disabledActions) != 0;
+        if (!CGRectEqualToRect(button.frame, rect)) button.frame = rect;
+        BOOL enabled = (target.chatActions & ~target.disabledActions) != 0;
+        if (button.enabled != enabled) button.enabled = enabled;
     }
 }
 - (void)openToken:(uint64_t)token {
     [self poll];
+    [self presentToken:token];
+}
+- (void)presentToken:(uint64_t)token {
     for (NSUInteger index = 0; index < 2; index++) {
         if (!token || _tokens[index] != token || !_buttons[index].enabled)
             continue;
@@ -176,6 +274,7 @@
     }
 }
 - (void)suspend {
+    [self closeSearch];
     for (NSUInteger index = 0; index < 2; index++)
         [self clearSlot:index notify:YES];
 }

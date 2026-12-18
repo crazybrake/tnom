@@ -399,7 +399,21 @@ edges, preserving fractional layout dimensions without intersection
 rounding. navigation, lock, or a hidden source removes the button and
 dismisses the menu. UIKit keeps no messaging state and does not issue
 network requests. keyboard activation is queued to the same native
-presenter. desktop menus retain their existing path.
+presenter. each trigger is a standard system UIButton with UIMenu as its
+primary action. UIKit owns its highlighting and menu lifecycle. there is no
+separate presenter button or custom highlight implementation. a palette
+snapshot takes the button colors from the same theme as the rendered
+header, preserving color when navigation hides the native control.
+unchanged polls do not reset button configuration, geometry, or enabled
+state. an open list search does not block header menus.
+
+the iOS chat-list search uses a UISearchBar over a GPUI layout anchor.
+UIKit owns selection, marked text, the clear action, and keyboard input.
+main-thread polling obtains bounds and the current filter only while the
+list search is visible and no blocking panel covers it. edits update the
+existing Rust input state and row filter; Return opens the first result,
+and Cancel or Esc clears and closes search. navigation and lock remove the
+native field. desktop search retains its existing path.
 
 ## one sync pass
 

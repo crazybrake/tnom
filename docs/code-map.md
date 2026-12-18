@@ -443,9 +443,10 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   message, chat-row, and participant previews, bounded C ABI, primary
   context controls, actions, and cleanup.
 - [iOS header menus](../apps/ios/native/HeaderMenus.m) and
-  [interface](../apps/ios/native/HeaderMenus.h): transparent native
-  buttons, anchored menus, keyboard activation, source invalidation, and
-  cleanup.
+  [interface](../apps/ios/native/HeaderMenus.h): visible circular native
+  system buttons, standard UIKit menus and press behavior, native chat-list
+  search, shared-theme colors, keyboard activation, source invalidation,
+  and cleanup.
   [contract tests](../apps/ios/tests/message-menu/HeaderMenusTests.m) check
   visibility and permitted menu items.
 - [iOS message-menu host](../apps/ios/tests/message-menu/main.m),

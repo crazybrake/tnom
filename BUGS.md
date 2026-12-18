@@ -36,8 +36,10 @@ related requests are in the
 ### item 1: a scroll indicator stays visible
 
 what a person sees: a permanent scroll indicator is visible. proposed fix:
-use the expected iOS indicator behavior. identify the screen and whether
-the indicator stays visible when scrolling stops.
+use the expected iOS indicator behavior. the Chats list now shows its
+indicator only while scrolling overflowing content and hides it after
+scrolling stops (2026-12-18; owner acceptance pending). confirm whether
+other screens are affected.
 
 ### item 3: long names do not display correctly
 
@@ -82,6 +84,92 @@ owner expects trimming. proposed fix: identify the affected fields and trim
 at the appropriate submission boundary. whether this includes message
 bodies or only names and codes needs clarification; preserve intentional
 formatting until that scope is decided.
+
+## iOS chat-list online indicator looks arbitrarily placed
+
+owner phone report with a screenshot on 2026-12-18: the green dot and
+"online" label beside Chats look arbitrarily placed in the list header.
+their position does not form a clear visual group with the title or the
+header actions. cause not investigated.
+
+proposed fix: review the status position, spacing, and alignment as part of
+the native chat-list header. keep connection state clear and access to its
+details available. the final layout is not selected. recorded only; no
+interface change accompanies this report.
+
+## Saved messages Info opens the chat instead of information
+
+owner report on 2026-12-18: choosing Info in the long-press menu of Saved
+messages opens the chat instead of its Info screen. the Info screen must
+show at least the server that stores these notes.
+
+proposed fix: route the Saved messages Info action to its own information
+screen, with the server identity visible. preserve the source chat when
+opening from the list. cause not yet investigated; recorded only.
+
+## iOS chat circles and header ellipsis circles differ in size
+
+owner report on 2026-12-18: the chat circle and the circular ellipsis menu
+button should have the same visible diameter. align their visual size while
+preserving accessible touch targets and large-text layout. exact locations
+and current dimensions still need verification. recorded only.
+
+## Saved messages is missing on each additional server
+
+owner report and required behavior on 2026-12-18: Saved messages must be
+available separately on every server, not only on the first server that the
+profile joined.
+
+current cause: the core keeps one saved chat per profile and creates it on
+the self-group server. dividing the list into server sections does not
+create saved chats on the other servers.
+
+proposed fix: design server-specific saved chats and let a person open
+Saved messages on each server. define compatibility for existing notes,
+own-device synchronization, history transfer, and server availability
+before changing storage or protocol behavior. preserve existing notes.
+recorded only; this is outside the header press-feedback repair.
+
+## iOS windows use inconsistent presentation and dismissal
+
+owner report on 2026-12-18: windows do not follow one presentation and
+dismissal model. Rename in a chat is one example. some windows use Cancel,
+others use a close cross, and tapping outside a small window does not
+consistently dismiss it.
+
+requested behavior:
+
+- a large window opens full screen with a slide transition and supports
+  swipe-back return;
+- a small window closes by tapping outside its bounds;
+- opening a text-entry form should activate its input and offer a clear
+  blue keyboard confirmation action, without making the person search for
+  another control;
+- consider removing a separate action button when keyboard confirmation
+  performs the same action. this remains a design question: consult Apple
+  guidance before choosing the final keyboard label and button policy.
+
+Apple guidance to use during design:
+[popovers](https://developer.apple.com/design/human-interface-guidelines/popovers)
+may dismiss on an outside tap, but must not silently discard entered work.
+[sheets](https://developer.apple.com/design/human-interface-guidelines/sheets)
+need a clear cancellation path alongside confirmation.
+[virtual keyboards](https://developer.apple.com/design/human-interface-guidelines/virtual-keyboards)
+allow an appropriate Return-key meaning; this does not establish a blanket
+rule to remove the primary form action.
+
+preserve validation, disabled and pending states, and protection against
+accidental loss of entered text. recorded only; no window redesign is part
+of the current header/search repair.
+
+## iOS connection status panel is not understandable
+
+owner report on 2026-12-18: the panel opened from the connection indicator
+makes it hard to understand what its contents are and what the information
+means. redesign the panel with clear sections, plain labels, and an
+explanation of the current state and any needed action. the exact layout
+remains to be designed. recorded for follow-up; the current installation
+does not change this panel.
 
 ## Settings shows unidentified duplicate chat-transfer statuses
 

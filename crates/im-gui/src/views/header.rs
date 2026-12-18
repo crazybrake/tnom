@@ -116,7 +116,9 @@ impl Shell {
         let progress = crate::mobile::is_phone(cx)
             .then(|| phone_connection(state, Some(chat)))
             .flatten();
-        if crate::mobile::is_phone(cx) {
+        if crate::mobile::is_phone(cx)
+            && (progress.is_some() || !subtitle.phone_text().is_empty())
+        {
             let color = if progress.as_ref().is_some_and(|p| p.warns())
                 || (progress.is_none() && subtitle.warns())
             {
@@ -184,7 +186,9 @@ impl Shell {
                             }))
                     }),
             );
-        } else if subtitle != Subtitle::None {
+        } else if !crate::mobile::is_phone(cx)
+            && subtitle != Subtitle::None
+        {
             let color = if subtitle.warns() { warn } else { muted };
             text = text.child(
                 div()
@@ -228,6 +232,8 @@ impl Shell {
             .when(phone, |button| {
                 button
                     .size(PHONE_CONTROL_SIZE)
+                    .rounded_full()
+                    .primary()
                     .accessibility_label("Chat actions")
             })
             .on_click(cx.listener(|this, _, window, cx| {

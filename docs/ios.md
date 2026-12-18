@@ -141,11 +141,21 @@ without adding a timer or I/O to typing.
 
 ## chats, invitations, and settings
 
+the Chats search field uses a native UISearchBar. pull down or tap Chats to
+open it. native text editing and the clear button update the shared
+chat-name filter. Search opens the first result; Cancel or Esc clears the
+filter and closes the field. the header actions remain available while
+search is open, including with the keyboard visible.
+
+
 the chat-list actions include Saved messages for a profile with server
 access. its first open creates the notes-to-self chat through the shared
 client; the worker reply opens it in the requesting window. Saved messages
-stays first in both GUI lists, before chats ordered by recent messages. the
-existing history retry in Devices uses the same phone-sized controls.
+stays first in the desktop list. the iOS list groups chats by server, with
+Saved messages first and newest chats next inside each server. section
+titles use server aliases when set. its scroll indicator appears only while
+scrolling overflowing content, then fades out. the existing history retry
+in Devices uses the same phone-sized controls.
 
 an open incoming server-access ask shows "N access request(s)" in its
 chat-list preview, including after the chat was read. the normal message
@@ -363,11 +373,20 @@ text. these paths have automated GPUI checks; a new live-device check is
 pending.
 
 tap the circular ellipsis in Chats to open a native menu beside the button.
-**Create group** and **Invite someone** are enabled when the profile has
-creation access on any server. **Saved messages**, **Paste the code**, and
-**Settings** are also available. tap outside or press Esc to close the
-menu. keyboard activation uses the same menu on iOS 17.4 or later, with a
-native action-sheet fallback on iOS 17.0 through 17.3.
+a private chat title is centered vertically when no subtitle or connection
+message is shown. groups and connection messages keep their second line.
+the chat header uses the same filled circular UIKit button and press
+feedback. both are standard system UIButton controls with a filled circular
+configuration and UIMenu as their primary action. UIKit owns highlighting,
+menu presentation, dismissal, and restoration. there is no custom button
+subclass, press animation, symbol resizing, or second menu anchor. both
+buttons use accent and text colors from the shared application theme,
+including during swipe navigation. **Create group** and **Invite someone**
+are enabled when the profile has creation access on any server.
+**Saved messages**, **Paste the code**, and **Settings** are also
+available. tap outside or press Esc to close the menu. keyboard activation
+uses the same menu on iOS 17.4 or later, with a native action-sheet
+fallback on iOS 17.0 through 17.3.
 
 menus stay bound to the visible header, current chat, and current
 permissions. navigation, lock, changed bounds, or a hidden source dismisses

@@ -2,12 +2,39 @@
 #import <UIKit/UIKit.h>
 
 #import "../../native/MessageMenu.h"
+bool im_ios_header_colors(ImHeaderColors *colors) {
+    *colors = (ImHeaderColors){{0.23, 0.51, 0.96, 1}, {1, 1, 1, 1}};
+    return true;
+}
 BOOL probeValid = YES;
 BOOL probeDelete = YES;
 uint32_t probeKind;
 uint32_t probeDisabled;
 uint64_t probeToken = 7;
 NSArray<UILabel *> *fixtureMessages;
+BOOL listSearchProbeVisible = NO;
+NSString *listSearchProbeText = @"";
+size_t im_ios_list_search(ImMessageTarget *target, uint8_t *text,
+                          size_t capacity) {
+    if (!listSearchProbeVisible) return 0;
+    *target = (ImMessageTarget){16, 130, 350, 56};
+    NSData *data = [listSearchProbeText
+        dataUsingEncoding:NSUTF8StringEncoding];
+    if (text && capacity >= data.length + 1) {
+        memcpy(text, data.bytes, data.length);
+        text[data.length] = 0;
+    }
+    return data.length + 1;
+}
+bool im_ios_list_search_edit(const uint8_t *text, size_t length,
+                             uint32_t command) {
+    if (!listSearchProbeVisible) return false;
+    if (command == 0)
+        listSearchProbeText = [[NSString alloc] initWithBytes:text
+            length:length encoding:NSUTF8StringEncoding];
+    else listSearchProbeVisible = NO;
+    return true;
+}
 BOOL headerProbeVisible = NO;
 uint64_t headerProbeToken = 9001;
 uint32_t headerProbeSlot = 1, headerProbeKind = 5;
@@ -157,8 +184,11 @@ void gpui_ios_hide_keyboard(void *window) {
         forControlEvents:UIControlEventTouchUpInside];
     [host addSubview:sender];
     NSArray *args = NSProcessInfo.processInfo.arguments;
-    if ([args containsObject:@"--header-list"] ||
+    if ([args containsObject:@"--header-search"] ||
+        [args containsObject:@"--header-list"] ||
         [args containsObject:@"--header-chat"]) {
+        listSearchProbeVisible =
+            [args containsObject:@"--header-search"];
         headerProbeVisible = YES;
         BOOL chat = [args containsObject:@"--header-chat"];
         headerProbeSlot = chat ? 2 : 1;
@@ -168,6 +198,9 @@ void gpui_ios_hide_keyboard(void *window) {
             CGRectMake(host.bounds.size.width - 64, 72, 44, 44);
         self.headers = [[ImHeaderMenus alloc] initWithView:host];
         [self.headers poll];
+        [NSTimer scheduledTimerWithTimeInterval:1.0 / 60.0
+            target:self selector:@selector(pollHeaders:)
+            userInfo:nil repeats:YES];
         UIButton *open = [UIButton buttonWithType:UIButtonTypeSystem];
         open.frame = CGRectMake(24, 610, 250, 44);
         [open setTitle:@"Open header menu" forState:UIControlStateNormal];
@@ -176,6 +209,7 @@ void gpui_ios_hide_keyboard(void *window) {
         [host addSubview:open];
     }
 }
+- (void)pollHeaders:(NSTimer *)timer { [self.headers poll]; }
 - (void)openHeader { [self.headers openToken:headerProbeToken]; }
 - (void)senderTapped { [self.menu presentMember:probeToken]; }
 @end

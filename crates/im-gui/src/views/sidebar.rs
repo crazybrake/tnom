@@ -24,11 +24,23 @@ use im_app::view::ViewId;
 use im_core::client::ChatId;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TAP_FEEDBACK: Duration = Duration::from_millis(90);
 pub(super) const HOLD_FEEDBACK: Duration = Duration::from_millis(90);
 const SCROLL_THUMB_INSET: f32 = 3.;
+const SCROLL_THUMB_HOLD: Duration = Duration::from_millis(600);
+const SCROLL_THUMB_FADE: Duration = Duration::from_millis(200);
+
+fn scroll_thumb_opacity(elapsed: Duration) -> f32 {
+    if elapsed <= SCROLL_THUMB_HOLD {
+        1.
+    } else {
+        (1. - (elapsed - SCROLL_THUMB_HOLD).as_secs_f32()
+            / SCROLL_THUMB_FADE.as_secs_f32())
+        .max(0.)
+    }
+}
 
 fn scroll_thumb(
     track: Bounds<Pixels>,
@@ -96,9 +108,12 @@ pub struct Sidebar {
     pub(crate) keyboard: bool,
     /// The place of the plus button, for the New menu.
     plus: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) native_search_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     list_focused: bool,
     rows: Rc<Vec<ChatRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
+    sections: Vec<Option<String>>,
+    scroll_activity: Rc<Cell<(Pixels, Option<Instant>)>>,
     active: Option<ChatId>,
     pub(crate) menu_target: Option<ChatId>,
     hold_menu: Option<Task<()>>,
@@ -149,9 +164,12 @@ impl Sidebar {
             cursor: None,
             keyboard: false,
             plus: Rc::default(),
+            native_search_bounds: Rc::default(),
             list_focused: false,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
+            sections: Vec::new(),
+            scroll_activity: Rc::new(Cell::new((px(0.), None))),
             active: None,
             menu_target: None,
             hold_menu: None,
@@ -214,11 +232,21 @@ impl Sidebar {
         } else {
             kept.or(on_active)
         };
+        self.sections = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                (crate::mobile::is_phone(cx)
+                    && (index == 0
+                        || rows[index - 1].server != row.server))
+                    .then(|| row.server_title.clone())
+            })
+            .collect();
         self.rows = Rc::new(rows);
         cx.notify();
     }
 
-    fn open_first(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_first(&mut self, cx: &mut Context<Self>) {
         if let Some(row) = self.rows.first() {
             let id = row.id.clone();
             self.select(id, cx);
@@ -426,7 +454,9 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         self.reveal_search(cx);
-        self.search.update(cx, |search, cx| search.focus(window, cx));
+        if !cfg!(target_os = "ios") {
+            self.search.update(cx, |search, cx| search.focus(window, cx));
+        }
     }
 
     pub(super) fn can_pull_search(&self, y: Pixels) -> bool {
@@ -855,11 +885,27 @@ impl Render for Sidebar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.native_rows.borrow_mut().clear();
-        let row = size(px(1.), theme::text_tokens(cx).row_height);
-        if self.rows.len() != self.sizes.len()
-            || self.sizes.first().is_some_and(|cached| *cached != row)
-        {
-            self.sizes = Rc::new(vec![row; self.rows.len()]);
+        self.native_search_bounds.set(None);
+        let t = theme::text_tokens(cx);
+        let section_height =
+            (t.text_title * 1.35 + t.space[2] * 2.).ceil();
+        let sizes: Vec<_> = self
+            .sections
+            .iter()
+            .map(|section| {
+                size(
+                    px(1.),
+                    t.row_height
+                        + if section.is_some() {
+                            section_height
+                        } else {
+                            px(0.)
+                        },
+                )
+            })
+            .collect();
+        if self.sizes.as_ref() != &sizes {
+            self.sizes = Rc::new(sizes);
         }
         let keyboard_focus = crate::mobile::focus_visible(window, cx);
         self.list_focused =
@@ -870,8 +916,38 @@ impl Render for Sidebar {
             cx.entity(),
             "chats",
             self.sizes.clone(),
-            |this, range, window, cx| {
-                range.map(|index| this.row(index, window, cx)).collect()
+            move |this, range, window, cx| {
+                range
+                    .map(|index| {
+                        let row = this.row(index, window, cx);
+                        if let Some(title) = &this.sections[index] {
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .debug_selector(move || {
+                                            format!("chat-server-{index}")
+                                        })
+                                        .h(section_height)
+                                        .flex_none()
+                                        .px(t.space[2])
+                                        .flex()
+                                        .items_center()
+                                        .text_size(t.text_title)
+                                        .font_weight(
+                                            gpui::FontWeight::SEMIBOLD,
+                                        )
+                                        .child(title.clone()),
+                                )
+                                .child(row)
+                                .into_any_element()
+                        } else {
+                            row
+                        }
+                    })
+                    .collect()
             },
         )
         .track_scroll(&self.scroll);
@@ -1095,6 +1171,20 @@ impl Render for Sidebar {
                             ),
                         )
                     });
+                let row = if phone && cfg!(target_os = "ios") {
+                    let place = self.native_search_bounds.clone();
+                    div().h(t.row_height).w_full().child(
+                        canvas(
+                            move |bounds, _, _| {
+                                place.set(Some(bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .size_full(),
+                    )
+                } else {
+                    row
+                };
                 let list = list.child(super::search::reveal_row(row, cx));
                 if phone && !self.search.read(cx).value().trim().is_empty()
                 {
@@ -1124,11 +1214,31 @@ impl Render for Sidebar {
                     .when(phone, |list| {
                         let scroll = self.scroll.clone();
                         let bounds = self.phone_scroll_bounds.clone();
-                        let color = theme.muted_foreground.opacity(0.72);
+                        let color = theme.muted_foreground;
+                        let activity = self.scroll_activity.clone();
                         list.child(
                             canvas(
                                 move |viewport, _, _| bounds.set(viewport),
                                 move |viewport, _, window, _| {
+                                    let now = Instant::now();
+                                    let offset = scroll.offset().y;
+                                    let (previous, last) = activity.get();
+                                    let last = if previous != offset {
+                                        activity.set((offset, Some(now)));
+                                        Some(now)
+                                    } else {
+                                        last
+                                    };
+                                    let opacity =
+                                        last.map_or(0., |last| {
+                                            scroll_thumb_opacity(
+                                                now - last,
+                                            )
+                                        });
+                                    if opacity <= 0. {
+                                        return;
+                                    }
+                                    window.request_animation_frame();
                                     let inset = px(SCROLL_THUMB_INSET);
                                     let track = Bounds::new(
                                         point(
@@ -1149,8 +1259,13 @@ impl Render for Sidebar {
                                         scroll.offset().y,
                                     ) {
                                         window.paint_quad(
-                                            fill(thumb, color)
-                                                .corner_radii(1.5),
+                                            fill(
+                                                thumb,
+                                                color.opacity(
+                                                    0.72 * opacity,
+                                                ),
+                                            )
+                                            .corner_radii(1.5),
                                         );
                                     }
                                 },
@@ -1348,6 +1463,17 @@ mod tests {
             assert!(cx.debug_bounds("chat-preview-1").is_none());
             assert!(cx.debug_bounds("chat-separator-2").is_none());
         }
+    }
+
+    #[test]
+    fn phone_scroll_indicator_fades_after_scroll_stops() {
+        assert_eq!(scroll_thumb_opacity(Duration::ZERO), 1.);
+        assert_eq!(scroll_thumb_opacity(SCROLL_THUMB_HOLD), 1.);
+        let halfway = SCROLL_THUMB_HOLD + SCROLL_THUMB_FADE / 2;
+        assert!((scroll_thumb_opacity(halfway) - 0.5).abs() < 0.001);
+        let end = SCROLL_THUMB_HOLD + SCROLL_THUMB_FADE;
+        assert_eq!(scroll_thumb_opacity(end), 0.);
+        assert_eq!(scroll_thumb_opacity(end * 2), 0.);
     }
 
     #[test]

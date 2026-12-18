@@ -5,26 +5,55 @@ commands from the active iOS worktree. keep generated files, caches, and
 signed builds in this worktree. keep device and signing details in ignored
 local files. update the installed app in place to keep its profile.
 
+## native iOS direction
+
+the owner chose a fully native UIKit interface over the shared Rust core.
+this is a settled project direction, not an open toolkit choice. do not
+repeat a UIKit-versus-GPUI comparison for each task. follow the
+[migration design][native-direction] and its staged boundary.
+
+use standard UIKit controls and their standard behavior first: buttons,
+menus, text input, focus, keyboard actions, lists, and navigation. inspect
+the existing native implementation and UIKit APIs before adding custom
+rendering, gesture handlers, press effects, or restoration animations. do
+not reproduce behavior that a standard native control already provides.
+reuse accepted native screens rather than replace them again.
+
+Rust continues to own the session, worker, network, Tor, encryption,
+profile storage, synchronization, and validation. UIKit owns presentation
+and interaction. keep one session and one open profile during migration; do
+not move messaging or security policy into the UI host.
+
+migrate in bounded stages: Settings and the session adapter, chat list and
+navigation, chat screen and search, remaining entry and device-link
+screens, then removal of GPUI from iOS. preserve existing profiles and
+behavior. keep the desktop and terminal interfaces intact. temporary GPUI
+bridges are transition code, not a reason to build more custom iOS
+controls.
+
 ## architecture and starting points
 
-iOS runs the shared Rust GPUI client in a UIKit scene. follow the path from
-UIKit through the Rust bridge to the shared GUI for platform behavior.
-follow the GUI through the app session and worker for chat operations. the
-host does not implement messaging or storage.
+the current client still runs parts of the shared Rust GPUI interface in a
+UIKit scene. this describes the migration starting point, not the target
+architecture. follow native controls through their Rust bridge to the
+shared session and worker. inspect the remaining shared GUI only where a
+screen or adapter still uses it. the host does not implement messaging or
+storage.
 
 | task | start here |
 | --- | --- |
 | app lifecycle, safe area, keyboard frame, native gestures | [UIKit scene][host], then [Rust bridge][ios-lib] and [phone geometry][mobile] |
 | password, Face ID, edit menu | [UIKit adapter][platform], [profile lifecycle][root], [input forms][onboarding] |
 | back, chat entry, Info transition | [navigation][shell], [layer order and gestures][shell-keys], [chat header][header] |
-| chat list, pull search, plus button | [sidebar][sidebar], [new chat actions][new-chat] |
+| chat list and native search | [native header/search controls](native/HeaderMenus.m), [sidebar][sidebar], [new chat actions][new-chat] |
+| header ellipsis buttons and native menus | [native controls](native/HeaderMenus.m), [Rust bridge][ios-lib], [source and action binding](../../crates/im-gui/src/views/header_menu.rs) |
 | create or join from a code | [new chat actions][new-chat], [session][session], [app state][state] and [worker][worker] |
 | chat actions, group title, member cards | [chat actions][chat-menu], [permissions][chat-model], [Info][info], [group Info][group-info] |
 | native participant profile, direct/group Info, and child pages | [UIKit flow](native/Participant.m), [Rust ABI](rust/src/participant.rs), and [bound session](../../crates/im-gui/src/views/root/participant.rs), and [group pages](native/GroupInfo.m) |
 | native message and chat-row menus | [UIKit menu](native/MessageMenu.m), then [feed][feed] and [Rust bridge][ios-lib] |
 | native message editor | [UIKit composer](native/Composer.m), [Rust ABI](rust/src/composer.rs), and [draft bridge][composer] |
 | message input, history, and find | [composer][composer], [feed][feed], [search][search] |
-| styles and sheet behavior | [shared controls][views], [theme][theme] |
+| styles and sheet behavior | existing UIKit screen, then [theme][theme] and remaining [shared controls][views] |
 | app and chat settings | [app settings][devices], [navigation][shell], [chat settings][info], [color controls][appearance] |
 
 the bridge calls `Session::tick` after work completes. when model selection
@@ -95,6 +124,7 @@ when a dated handoff differs from it.
 
 ## links and references
 
+- [native interface direction][native-direction]
 - [feature map](../../docs/features.md)
 - [iOS usage and build notes](../../docs/ios.md)
 - [live device defects](../../BUGS.md)
@@ -127,3 +157,5 @@ when a dated handoff differs from it.
 [appearance]: ../../crates/im-gui/src/views/appearance.rs
 [build]: ../../docs/ios.md#build-and-run
 [backend]: ../../docs/ios.md#native-boundary-and-backend
+
+[native-direction]: ../../docs/superpowers/specs/2026-12-18-ios-native-interface.md

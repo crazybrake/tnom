@@ -3,6 +3,38 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## iOS keeps doing interface work in the background
+
+owner requested a background CPU check on 2026-12-19. the owner confirmed
+that the app was in the background with Notifications enabled. the live
+check used an iPhone 13 on iOS 27.3; the installed source commit was not
+verified.
+
+Activity Monitor recorded about two minutes: mean CPU was 0.68% of one
+core, with a 2.78% peak. no clear once-per-minute spike appeared. a second
+Time Profiler recording lasted about 21 seconds: 270 of 291 sampled
+milliseconds (about 93%) were on the main thread. stacks included
+`-[ImApp poll]`, `-[ImComposer suspend:]`, and `-[UITextView setText:]`.
+these samples show repeated interface work; they do not prove battery
+impact or a continuous CPU cost while iOS suspends the process. Instruments
+reported the lifecycle state as Unknown because it attached to an existing
+process; background state came from the owner's confirmation.
+
+source inspection: the host poll timer runs every 50 ms. while inactive, it
+calls composer suspension; the clear path assigns empty text and clears the
+undo state on every call. the network pause stops watchers and gates sync,
+but does not stop the Tor runtime. no active Tor connection attempt was
+identified in the short CPU sample. neither CPU recording establishes
+whether Tor makes periodic network attempts.
+
+proposed fix: avoid repeated composer cleanup after it is already hidden
+and cleared, and pause interface polling outside the runtime that is needed
+for profile close or an allowed background check. separately verify Tor
+task and transport behavior on network pause and expiry of the 20-second
+background check. measure CPU and network activity across real background
+transitions without relying on profiler attachment alone. preserve drafts,
+unread counts, and notification delivery.
+
 ## iOS Tor needs a manual No bridge tap to recover
 
 owner report on 2026-12-17, installed source `923bc19`: Connecting appears,

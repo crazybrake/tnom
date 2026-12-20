@@ -585,6 +585,12 @@ current header-button defect remains an immediate repair. the
 defines stages and preservation requirements; no whole-client rewrite is
 claimed complete.
 
+the
+[Settings implementation plan](superpowers/plans/2026-12-20-ios-native-settings.md)
+was prepared on 2026-12-20. it covers the session adapter, native Settings
+and its children, request ownership, and actual-host verification. plan
+review is pending; implementation has not started.
+
 the owner tried the iOS client with the GUI toolkit on 2026-11-14 and found
 that the input does not behave as a native field:
 

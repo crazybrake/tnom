@@ -1150,7 +1150,6 @@ impl Render for Sidebar {
             .when(!phone || self.search_open, |list| {
                 let row = div()
                     .debug_selector(|| "chat-list-search".into())
-                    .px(t.space[1])
                     .when(!phone, |row| row.pb(t.space[1]))
                     .flex()
                     .when(phone, |row| row.items_center())
@@ -1190,6 +1189,9 @@ impl Render for Sidebar {
                 } else {
                     row
                 };
+                let row = div()
+                    .px(if phone { t.space[2] } else { t.space[1] })
+                    .child(row);
                 let list = list.child(super::search::reveal_row(row, cx));
                 if phone && !self.search.read(cx).value().trim().is_empty()
                 {

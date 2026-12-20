@@ -2702,6 +2702,8 @@ mod tests {
         };
         click(cx, "find-in-chat");
         assert!(cx.debug_bounds("chat-header").is_none());
+        let close = cx.debug_bounds("close-chat-search").unwrap();
+        assert_eq!(close.right(), px(378.));
         cx.simulate_input("find");
         cx.run_until_parked();
         let current = |cx: &mut gpui::VisualTestContext| {
@@ -2752,11 +2754,15 @@ mod tests {
             cx.run_until_parked();
             accepted
         };
+        let menu = cx.debug_bounds("new-chat").unwrap();
         assert!(pull(cx, false));
         assert!(cx.debug_bounds("chat-list-search").is_none());
         assert!(pull(cx, true));
         assert!(cx.debug_bounds("chat-list-search").is_some());
         assert!(cx.debug_bounds("new-chat").is_none());
+        let close = cx.debug_bounds("close-list-search").unwrap();
+        assert_eq!(close.right(), menu.right());
+        assert!(close.right() < px(390.));
         assert!(pull(cx, false));
         assert!(cx.debug_bounds("chat-list-search").is_some());
         assert!(pull(cx, true));

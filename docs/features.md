@@ -1184,12 +1184,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   text, and clear. Return opens the first result; the circular cross or Esc
   clears the filter and closes search. search replaces the header and
   ellipsis, as it does inside a chat. closing restores the header. the
-  close button and ellipsis have the same size. pull down at the top of the
-  rows or tap Chats to open search; another downward pull closes it. upward
-  close remains available. scrolling elsewhere is unchanged. matching title
-  text is highlighted, with a result count. server sections use aliases and
-  keep Saved messages first, then recency within each server. tests:
-  `phone_downward_pull_toggles_list_search`,
+  close button and ellipsis have the same size and right inset. the shared
+  row padding also contains the native search frame. pull down at the top
+  of the rows or tap Chats to open search; another downward pull closes it.
+  upward close remains available. scrolling elsewhere is unchanged.
+  matching title text is highlighted, with a result count. server sections
+  use aliases and keep Saved messages first, then recency within each
+  server. tests: `phone_downward_pull_toggles_list_search`,
   `native_list_menu_hides_during_search`,
   `testNativeSearchReplacesHeaderWithMatchingCloseButton`,
   `testSearchReplacesHeaderAndCloseRestoresMenu`,

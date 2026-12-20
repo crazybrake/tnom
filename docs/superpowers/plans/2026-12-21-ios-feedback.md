@@ -13,7 +13,8 @@ stage-5 work.
 - active search replaces the header and ellipsis in both Chats and a chat.
   this supersedes the earlier requirement to keep the menu visible during
   search. closing search restores the header.
-- the search close button has the same control size as the ellipsis.
+- the search close button has the same control size and right inset as the
+  ellipsis. shared padding also applies to the native search frame.
 - a repeated downward pull closes an open chat-list search, using the
   existing close/query policy and preserving ordinary scrolling.
 - Servers opens a list with text connection status below each name. color

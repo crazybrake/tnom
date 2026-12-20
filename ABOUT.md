@@ -15,7 +15,8 @@ tnom is still in development. its source code is public, but there is no
 release to install, and it is not ready for everyday use that you depend
 on. there is a Mac app, a terminal app for macOS and Linux, and an iPhone
 app. the iPhone app is part of the first release, but it is not in the App
-Store.
+Store. the local installation command keeps the installed iPhone profile
+and leaves the app closed.
 
 ## your conversations, on your terms
 

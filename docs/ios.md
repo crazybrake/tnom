@@ -646,14 +646,36 @@ selected SDK from `Local.xcconfig`; do not use a simulator library for a
 physical phone. regenerating the project resets signing selections made in
 the IDE; put your `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` in the
 ignored `Local.xcconfig` to keep them local across regeneration. after this
-setup, [install.sh][install-script] signs, installs, and launches an
-already compiled device build. the device argument is required; there is no
-default device. it uses Debug and writes to `build/signed`. example:
+setup, keep the chosen phone's device ID as the single line of ignored
+`apps/ios/Device.local`. the install scripts do not choose a device by list
+order. an explicit device ID overrides this local default. real device
+names, IDs, signing settings, and local absolute paths stay out of Git.
+
+from the checkout root, use:
 
 ```sh
-# Build the Rust device library, then renew the local installation.
-bash apps/ios/build.sh device
-bash apps/ios/install.sh YOUR-IPHONE-UDID
+# Compile and sign the device app, without installing or launching it.
+make ios-build
+# Install that signed app, without building or launching it.
+make ios-install
+```
+
+`make ios-sign` signs an existing Rust device build. for example, after
+`bash apps/ios/build.sh device`, use `make ios-sign ios-install`.
+`make ios-install` uses the signed Debug app under `apps/ios/build/signed`.
+it checks its signature and refuses a newer unsigned device executable; run
+`make ios-sign` in that case. an update keeps the app container.
+
+[install.sh][install-script] defaults to signing and installing, with no
+launch. `--prepare-only` signs without installation; `--install-only`
+installs without a build. both flags default to off and are mutually
+exclusive. the device argument defaults to `Device.local`; a missing or
+invalid local target fails instead of guessing. examples with an explicit
+placeholder device:
+
+```sh
+bash apps/ios/install.sh --prepare-only YOUR-IPHONE-UDID
+bash apps/ios/install.sh --install-only YOUR-IPHONE-UDID
 ```
 
 account enrollment, distribution, and App Store submission are separate.

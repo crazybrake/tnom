@@ -122,6 +122,11 @@ cargo --version
 
 the observed build platform is Apple Silicon.
 
+for an iPhone development build after local signing setup, run
+`make ios-build`, then `make ios-install`. installation uses a private
+local target and leaves the app closed. see
+[iOS build and run](docs/ios.md#build-and-run).
+
 for `tnom-gui` install Xcode (not only the command line tools) and the
 Metal Toolchain, because GPUI builds Metal shaders:
 

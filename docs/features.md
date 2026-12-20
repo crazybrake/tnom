@@ -613,6 +613,15 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- iPhone development installation: the root Make targets build/sign and
+  install separately. [install.sh](../apps/ios/install.sh) reads an ignored
+  local device default, supports an explicit override, verifies a signed
+  build, and never launches it. install-only rejects missing, unsigned, or
+  older signed output. tests:
+  [test_install.py](../apps/ios/tests/test_install.py) checks target
+  selection, no build/launch in install-only mode, invalid prerequisites,
+  and preparation without installation.
+
 - native Settings session adapter: `im-app/src/native_settings.rs` provides
   flow/generation-bound presentation and authorization over the existing
   session. worker replies are request-bound; secrets stay out of ordinary

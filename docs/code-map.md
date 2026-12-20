@@ -393,6 +393,11 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   check.
 - [`tools/gui-stand/`](../tools/gui-stand/README.md): the GUI check with
   live data.
+- [Makefile](../Makefile): separate iPhone build/sign/install commands.
+- [iPhone installer](../apps/ios/install.sh): private target selection,
+  signing preparation, and verified install-only operation without launch.
+- [installer tests](../apps/ios/tests/test_install.py): local target and
+  command-boundary checks without a device.
 - [iOS Rust bridge][ios-bridge]: presents the shared GUI and turns
   UIKit lifecycle and gesture callbacks into session and view actions.
 - [iOS Settings](../apps/ios/native/Settings.m) and

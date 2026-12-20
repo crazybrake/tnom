@@ -100,6 +100,15 @@ when changing a form, check its main action with the software Return key
 and an external keyboard. check focus navigation and Esc with the external
 keyboard.
 
+## local installation commands
+
+use `make ios-build` to compile and sign, then `make ios-install` to
+install without another build or launch. `make ios-sign` prepares an
+existing Rust device build. the private target is in ignored `Device.local`
+beside the scripts. never copy its real value into examples or tracked
+files. installer changes use the small Python checks in
+[test_install.py][install-tests].
+
 ## verification
 
 1. start with a named Rust test in the owning module. read existing
@@ -173,3 +182,4 @@ when a dated handoff differs from it.
 [native-direction]: ../../docs/superpowers/specs/2026-12-18-ios-native-interface.md
 
 [agent-start]: ../../docs/agent-start.md
+[install-tests]: tests/test_install.py

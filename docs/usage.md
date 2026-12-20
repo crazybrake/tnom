@@ -793,28 +793,34 @@ app with `bash apps/ios/build.sh` (default: `simulator`, Debug, arm64, iOS
 17 minimum), then use `bash apps/ios/run.sh` (default device: `booted`; it
 launches the bundle ID from the built app). `bash apps/ios/build.sh device`
 compiles for a physical phone; signing and installation can use a free
-Apple Personal Team (seven-day profile). after setup,
-`bash apps/ios/install.sh YOUR-IPHONE-UDID` signs and installs the Debug
-build; the device argument is required. see the iOS document for defaults,
-device selection, and verification limits. the iOS launcher shows the
-Matrix brushstroke icon under Trust No One. a failed first device link
-resumes setup after unlock instead of opening an empty client. setup errors
-distinguish local storage, server connection, server refusal, and known
-device-link failures. the GUI lists chats by their newest message, with the
-newest at the top and empty chats at the end. on iOS, the Chats list shows
-server sections, with Saved messages first and newest chats next within
-each server. section titles use the server alias when set. a scroll
-indicator appears while scrolling an overflowing list and fades after
-scrolling stops. tapping a chat briefly highlights its row before the chat
-opens. chats slide in from the right and back out over the list with Reduce
-Motion off. swipe right to close the top sheet or return from Info to a
-chat and from a chat to the list. with Reduce Motion off, Info and the chat
-follow the finger and reveal the previous screen. profile biometrics start
-only when the app is active and protected data is available. a
-protected-data lock blocks profile resume until iOS signals that the data
-is available. each iOS biometric unlock makes one request. a refusal leaves
-the profile locked and offers password entry. iOS text follows the system
-text-size setting, including in chats.
+Apple Personal Team (seven-day profile). after setup, `make ios-build`
+compiles and signs, then `make ios-install` installs the signed Debug app
+without building or launching it. the private default phone ID is the
+single line of ignored `apps/ios/Device.local`; there is no automatic
+fallback. `make ios-sign` signs an existing device build.
+`bash apps/ios/install.sh [DEVICE-ID]` signs and installs by default;
+`--prepare-only` signs only, and `--install-only` installs only. both flags
+default to off and cannot be combined. an explicit ID overrides the local
+default. for example, use `make ios-sign ios-install` after a raw device
+build. see the iOS document for setup and verification limits. the iOS
+launcher shows the Matrix brushstroke icon under Trust No One. a failed
+first device link resumes setup after unlock instead of opening an empty
+client. setup errors distinguish local storage, server connection, server
+refusal, and known device-link failures. the GUI lists chats by their
+newest message, with the newest at the top and empty chats at the end. on
+iOS, the Chats list shows server sections, with Saved messages first and
+newest chats next within each server. section titles use the server alias
+when set. a scroll indicator appears while scrolling an overflowing list
+and fades after scrolling stops. tapping a chat briefly highlights its row
+before the chat opens. chats slide in from the right and back out over the
+list with Reduce Motion off. swipe right to close the top sheet or return
+from Info to a chat and from a chat to the list. with Reduce Motion off,
+Info and the chat follow the finger and reveal the previous screen. profile
+biometrics start only when the app is active and protected data is
+available. a protected-data lock blocks profile resume until iOS signals
+that the data is available. each iOS biometric unlock makes one request. a
+refusal leaves the profile locked and offers password entry. iOS text
+follows the system text-size setting, including in chats.
 
 the iOS client uses Rust and GPUI with native UIKit input. the old
 standalone input experiment is retired; current checks use the production

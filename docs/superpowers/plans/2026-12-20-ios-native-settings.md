@@ -18,8 +18,11 @@ the adapter and its tests have no dependency on GPUI.
 ## status
 
 approved for inline execution on 2026-12-20 on `feat/ios-usability`. task 1
-is complete (351 app tests and scoped Clippy); task 2 is next. the branch
-contains the accepted native header controls and is not merged to `master`.
+is complete (351 app tests and scoped Clippy). task 2 is complete: 14
+adapter/codec tests, 544 GUI tests (one ignored), four native checks,
+scoped Clippy, and the unsigned Simulator app build passed. task 3 is next.
+the branch contains the accepted native header controls and is not merged
+to `master`.
 
 ## global constraints
 
@@ -159,16 +162,16 @@ transfer collections in groups of 64 with flow-bound cursors; never lose
 rows silently. passwords and link codes use dedicated transient storage,
 are absent from ordinary snapshots, and never enter logs or saved state.
 
-- [ ] add named Rust boundary cases for malformed input, insufficient
+- [x] add named Rust boundary cases for malformed input, insufficient
   output capacity, stale token, lock, pagination, and size overflow.
-- [ ] add native contract cases for grouped navigation and stable updates:
+- [x] add native contract cases for grouped navigation and stable updates:
   unchanged snapshots retain the current controller, edit, focus, and
   scroll; a lock clears and closes the flow immediately.
-- [ ] route Settings from the existing source-bound menu. suppress covered
+- [x] route Settings from the existing source-bound menu. suppress covered
   GPUI input and composer interaction while native navigation is shown;
   continue pumping the single session. restore the prior list/chat and
   draft on return, without marking hidden messages read.
-- [ ] run affected header/Root tests and the iOS bridge check. document the
+- [x] run affected header/Root tests and the iOS bridge check. document the
   transitional bridge explicitly; Settings logic must not import Root,
   Window, or GPUI into `im-app`.
 

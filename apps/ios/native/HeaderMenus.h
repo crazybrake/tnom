@@ -16,6 +16,7 @@ bool im_ios_list_search_edit(const uint8_t *text, size_t length,
                              uint32_t command);
 
 @interface ImHeaderMenus : NSObject
+@property(nonatomic, copy) void (^settingsOpen)(uint64_t);
 - (instancetype)initWithView:(UIView *)view;
 - (void)poll;
 - (void)suspend;

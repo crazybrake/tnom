@@ -1,4 +1,5 @@
 #import "Bridge.h"
+#import "Settings.h"
 #import "Background.h"
 #import "ScreenMask.h"
 #import "MessageMenu.h"
@@ -23,6 +24,7 @@ void im_native_member_menu(uint64_t token);
 @property(nonatomic, strong) ImMessageMenu *messageMenu;
 @property(nonatomic, strong) ImHeaderMenus *headerMenus;
 @property(nonatomic, strong) ImParticipant *participant;
+@property(nonatomic, strong) ImSettings *settings;
 @property(nonatomic, strong) ImComposer *composer;
 @property(nonatomic, assign) CGFloat searchStartY;
 @property(nonatomic, assign) BOOL backCommits;
@@ -62,7 +64,8 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
 }
 - (NSArray<UIKeyCommand *> *)keyCommands {
     ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
-    if (app.participant.isShowing) return [super keyCommands];
+    if (app.participant.isShowing || app.settings.isShowing)
+        return [super keyCommands];
     static NSArray<UIKeyCommand *> *commands;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -123,7 +126,8 @@ static UIKeyCommand *keyCommand(NSString *input, UIKeyboardHIDUsage key,
 }
 - (void)chatShortcut:(UIKeyCommand *)command {
     ImApp *app = (ImApp *)UIApplication.sharedApplication.delegate;
-    if (!app.active || !app.gpuiWindow || app.participant.isShowing) {
+    if (!app.active || !app.gpuiWindow || app.participant.isShowing ||
+        app.settings.isShowing) {
         return;
     }
     [app.composer flush];
@@ -221,6 +225,7 @@ static void wakeFrame(void *context) {
     self.window.rootViewController = navigation;
     self.participant = [[ImParticipant alloc]
         initWithNavigation:navigation];
+    self.settings = [[ImSettings alloc] initWithNavigation:navigation];
     self.background.presenter = navigation;
     self.window.backgroundColor = UIColor.systemBackgroundColor;
     self.editMenu = [[ImEditMenu alloc] initWithView:controller.view
@@ -230,6 +235,12 @@ static void wakeFrame(void *context) {
     self.messageMenu = [[ImMessageMenu alloc]
         initWithView:controller.view window:self.gpuiWindow];
     self.headerMenus = [[ImHeaderMenus alloc] initWithView:controller.view];
+    __weak ImApp *settingsApp = self;
+    self.headerMenus.settingsOpen = ^(uint64_t source) {
+        ImApp *app = settingsApp;
+        if (app.active && !app.participant.isShowing)
+            [app.settings openSource:source];
+    };
     self.messageMenu.participantOpen = ^(uint64_t source) {
         im_native_member_menu(source);
     };
@@ -404,8 +415,13 @@ static void wakeFrame(void *context) {
     [self.messageMenu validate];
     if (self.active && !locking) [self.headerMenus poll];
     else [self.headerMenus suspend];
-    if (locking) [self.participant close];
-    else if (self.active) [self.participant poll];
+    if (locking) {
+        [self.participant close];
+        [self.settings close];
+    } else if (self.active) {
+        [self.participant poll];
+        [self.settings poll];
+    }
     if (self.active && !locking) [self.composer poll];
     else [self.composer suspend:locking || !im_ios_session_open()];
     [self.background poll];

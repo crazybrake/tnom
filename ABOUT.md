@@ -88,6 +88,10 @@ the rest of the group sees. a group can have up to 300 members.
 
 ## using tnom on your devices
 
+the iOS Settings screen is being moved to standard iPhone navigation. this
+work is not finished; the appearance and device controls are still being
+connected.
+
 the welcome and password screens use the same icon as the app. your Saved
 messages keeps its name and its place; you can edit and delete individual
 notes. on iOS, deleted messages disappear from the conversation without a

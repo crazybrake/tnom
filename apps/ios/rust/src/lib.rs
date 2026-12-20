@@ -2,6 +2,7 @@
 #![cfg(target_os = "ios")]
 
 mod platform;
+mod settings;
 mod composer;
 
 mod participant;
@@ -39,6 +40,7 @@ thread_local! {
 }
 
 struct Shared {
+    settings: Option<im_app::native_settings::codec::SettingsPresentation>,
     bridge: Entity<Bridge>,
     screen: Entity<PhoneRoot>,
     window: AnyWindowHandle,
@@ -189,6 +191,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
                     status_dark: None,
                 });
                 cx.set_global(Shared {
+                    settings: None,
                     bridge,
                     screen: screen.clone(),
                     window: window.window_handle(),
@@ -633,8 +636,9 @@ pub extern "C" fn im_ios_active(active: bool) {
         if let Some(shared) = cx.try_global::<Shared>() {
             let (screen, bridge) =
                 (shared.screen.clone(), shared.bridge.clone());
+            let interface_active = active && shared.settings.is_none();
             bridge.update(cx, |bridge, _| {
-                bridge.session.set_interface_active(active);
+                bridge.session.set_interface_active(interface_active);
             });
             screen.update(cx, |screen, cx| {
                 screen.active = active;

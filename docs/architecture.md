@@ -162,7 +162,13 @@ profile generation. typed worker commands return a matching view/request
 result without completing unrelated actions. closing a flow removes its
 secret output; an outstanding command stays owned until its reply. lock
 invalidates the generation. ordinary snapshots contain no password or link
-code. the native Settings screen is not connected yet.
+code. the transitional iOS ABI reaches this adapter through the existing
+bridge; only that host layer still needs GPUI. native navigation covers
+shared input while session polling continues. the hidden main chat cannot
+mark incoming messages read. list pages carry the flow and collection
+revision, so a changed collection restarts its page and rejects an old
+cursor. snapshots do not notify GPUI observers just because UIKit read
+unchanged data.
 
 the worker sends `Event::Connecting(true)` before each `Client::sync` and
 `Event::Connecting(false)` after it, including cancelled or failed passes.

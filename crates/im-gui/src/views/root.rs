@@ -60,6 +60,64 @@ pub struct Root {
 }
 
 impl Root {
+    fn phone_native_covered(&self, cx: &App) -> bool {
+        self.participant.is_some()
+            || self.bridge.read(cx).native_settings_visible
+    }
+
+    pub fn phone_settings_context(
+        &self,
+        cx: &App,
+    ) -> im_app::native_settings::codec::UiContext {
+        let settings = self.flow.settings();
+        im_app::native_settings::codec::UiContext {
+            version: super::about::version_text(),
+            theme: match super::phone_theme::choice(cx) {
+                crate::model::settings::ThemePreference::System => 0,
+                crate::model::settings::ThemePreference::Light => 1,
+                crate::model::settings::ThemePreference::Dark => 2,
+            },
+            biometrics: settings.touch_id,
+            ..Default::default()
+        }
+    }
+
+    pub fn phone_settings_begin(
+        &mut self,
+        source: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.header_menus_allowed(cx) {
+            return false;
+        }
+        let Some(shell) = self.chats.as_ref() else {
+            return false;
+        };
+        if !shell.update(cx, |shell, cx| {
+            shell.take_settings_source(source, window, cx)
+        }) {
+            return false;
+        }
+        self.bridge.update(cx, |bridge, cx| {
+            bridge.native_settings_visible = true;
+            bridge.session.set_interface_active(false);
+            cx.notify();
+        });
+        true
+    }
+
+    pub fn phone_settings_end(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(shell) = &self.chats {
+            shell.update(cx, |shell, cx| shell.focus_default(window, cx));
+        }
+        cx.notify();
+    }
+
     /// Synthetic servers for a disposable visual probe, with no vault.
     #[cfg(feature = "ui-probe")]
     pub fn probe_servers(bridge: &mut Bridge) {
@@ -259,7 +317,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pending_url.is_none() || self.participant.is_some() {
+        if self.pending_url.is_none() || self.phone_native_covered(cx) {
             return;
         }
         if self.phase == Seen::Open && !self.flow.shows() {
@@ -299,7 +357,7 @@ impl Root {
     ) -> bool {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return false;
         }
@@ -318,7 +376,7 @@ impl Root {
     ) -> Option<super::NativeComposerSnapshot> {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return None;
         }
@@ -345,7 +403,7 @@ impl Root {
         let shell = shell.read(cx);
         let cleanup = !focused && (command == 4 || command == 2);
         if !cleanup
-            && (self.participant.is_some()
+            && (self.phone_native_covered(cx)
                 || !shell.native_message_allowed(window, cx))
         {
             return false;
@@ -357,7 +415,7 @@ impl Root {
     fn header_menus_allowed(&self, cx: &App) -> bool {
         self.phase == Seen::Open
             && !self.flow.shows()
-            && self.participant.is_none()
+            && !self.phone_native_covered(cx)
             && matches!(
                 self.bridge.read(cx).session.state.phase,
                 Phase::Open
@@ -409,7 +467,7 @@ impl Root {
             }),
             1 => list.hide_search(window, cx),
             2 => list.open_first(cx),
-            _ => return,
+            _ => (),
         });
         true
     }
@@ -466,7 +524,7 @@ impl Root {
     ) -> Option<super::PhoneMessageMenu> {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return None;
         }
@@ -527,7 +585,7 @@ impl Root {
     ) -> Option<super::PhoneMessageMenu> {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return None;
         }
@@ -558,7 +616,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.participant.is_some() && action != Some(0) {
+        if self.phone_native_covered(cx) && action != Some(0) {
             return false;
         }
         if let Some(result) =

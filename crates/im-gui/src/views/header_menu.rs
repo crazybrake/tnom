@@ -163,6 +163,30 @@ impl Shell {
         Some(menu)
     }
 
+    pub(super) fn take_settings_source(
+        &mut self,
+        token: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.header_menus[0].as_ref().is_some_and(|t| t.token == token)
+        {
+            return false;
+        }
+        let Some(current) = self.header_menu_snapshot(1, window, cx)
+        else {
+            return false;
+        };
+        if current.token != token
+            || current.disabled_actions & (1 << 5) != 0
+        {
+            return false;
+        }
+        self.header_menus[0] = None;
+        window.dismiss_virtual_keyboard();
+        true
+    }
+
     pub(super) fn header_menu_action(
         &mut self,
         token: u64,
@@ -273,6 +297,26 @@ mod tests {
         cx.simulate_resize(size(px(390.), px(700.)));
         cx.run_until_parked();
         (bridge, shell, cx)
+    }
+
+    #[gpui::test]
+    fn native_settings_source_is_consumed_without_opening_a_gpui_panel(
+        cx: &mut TestAppContext,
+    ) {
+        let (bridge, shell, cx) = scene(cx, false);
+        shell.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        let menu = shell.update_in(cx, |s, w, cx| {
+            s.header_menu_snapshot(1, w, cx).unwrap()
+        });
+        assert!(shell.update_in(cx, |s, w, cx| s
+            .take_settings_source(menu.token, w, cx)));
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::None
+        )));
+        assert!(!shell.update_in(cx, |s, w, cx| s
+            .take_settings_source(menu.token, w, cx)));
     }
 
     #[gpui::test]

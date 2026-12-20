@@ -616,10 +616,16 @@ change. the state is of 2026-11-21. the file of each module is in the
 - native Settings session adapter: `im-app/src/native_settings.rs` provides
   flow/generation-bound presentation and authorization over the existing
   session. worker replies are request-bound; secrets stay out of ordinary
-  snapshots. the screen is not connected yet. tests:
+  snapshots. the native navigation shell is connected; its preference and
+  device controls are still in progress. the bounded JSON codec pages
+  server/transfer rows and rejects foreign or changed cursors. tests:
   `native_settings::tests` in `im-app`, including late completion, lock,
   replaced confirmation, unrelated failure, and link-code retention across
-  a preference result.
+  a preference result. codec tests cover malformed input, partial buffers,
+  pagination, changed sources, and overflow. GUI
+  `native_settings_source_is_consumed_without_opening_a_gpui_panel` checks
+  entry. native Settings tests check grouped navigation, stable
+  controllers, lock during a push, and unchanged notification consent.
 
 - native iOS Invite someone:
   `im-gui/src/views/root/participant/invitation.rs` and

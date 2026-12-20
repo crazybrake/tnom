@@ -211,6 +211,8 @@ iOS). `im-app` uses `im-server` only in its tests.
 
 - [`native_settings.rs`](../crates/im-app/src/native_settings.rs): native
   Settings presentation, source-bound authorization, and worker results.
+- [`native_settings/codec.rs`](../crates/im-app/src/native_settings/codec.rs):
+  bounded JSON snapshots, request validation, and source-bound list pages.
 
 - [`lib.rs`](../crates/im-app/src/lib.rs): the application layer, with no
   terminal types.
@@ -389,6 +391,15 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   live data.
 - [iOS Rust bridge][ios-bridge]: presents the shared GUI and turns
   UIKit lifecycle and gesture callbacks into session and view actions.
+- [iOS Settings](../apps/ios/native/Settings.m) and
+  [interface](../apps/ios/native/Settings.h): grouped native navigation,
+  stable controller updates, and lock-time dismissal.
+- [Settings ABI](../apps/ios/rust/src/settings.rs): borrows the existing
+  session and gates inactive, locked, or stale native sources.
+- [Settings contract tests](../apps/ios/tests/settings/SettingsContractTests.m)
+  and [UI tests](../apps/ios/tests/settings/SettingsUITests.m): native
+  navigation, lock during a push, and passive notification consent.
+  [runner](../apps/ios/test-settings.sh).
 - [iOS platform adapter][ios-platform]: implements shared clipboard
   and Keychain calls through the native host.
 - [iOS view helpers][ios-mobile]: enable phone policy in the shared GUI.

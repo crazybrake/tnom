@@ -653,7 +653,18 @@ account enrollment, distribution, and App Store submission are separate.
 the native Settings migration starts with the independent
 [session adapter](../crates/im-app/src/native_settings.rs). it reads the
 existing session in memory and sends correlated commands to its worker; it
-opens no second profile. the UIKit Settings screen is not connected yet.
+opens no second profile. native grouped navigation is connected; appearance
+controls and device operations remain in progress. the Rust ABI bounds
+requests at 64 KiB and snapshots at 256 KiB. server and transfer lists use
+pages of 64 with source-bound cursors. ordinary snapshots contain no
+password or link code. unchanged data keeps the native controller, edit,
+focus, and scroll. closing during a push invalidates the flow at once and
+restores the stack after the transition. native Settings does not
+acknowledge the hidden chat.
+
+run the profile-free Settings contract and UI tests with
+`bash apps/ios/test-settings.sh SIMULATOR-UUID`. the fixture does not prove
+integration with the real profile or messaging worker.
 
 the iOS Home Screen shows Trust No One with the [Matrix icon][app-icon].
 the shared first-start and password screens embed this app icon instead of

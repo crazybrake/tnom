@@ -62,6 +62,11 @@
           slot:(uint32_t)slot {
     NSUInteger index = slot - 1;
     if (_tokens[index] != token) return;
+    if (slot == 1 && code == 5 && self.settingsOpen) {
+        self.settingsOpen(token);
+        [self clearSlot:index notify:NO];
+        return;
+    }
     BOOL applied = im_ios_header_action(token, code);
     [self clearSlot:index notify:NO];
     if (!applied && slot == 1 && code == 4) {

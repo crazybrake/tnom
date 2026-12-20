@@ -15,6 +15,11 @@ struct PhoneTheme {
 }
 impl Global for PhoneTheme {}
 
+pub(super) fn choice(cx: &App) -> ThemePreference {
+    cx.try_global::<PhoneTheme>()
+        .map_or(ThemePreference::System, |s| s.choice)
+}
+
 pub(super) fn initialize(
     choice: ThemePreference,
     window: &mut Window,

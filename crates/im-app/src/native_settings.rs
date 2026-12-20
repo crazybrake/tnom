@@ -1,4 +1,6 @@
 //! Session presentation for native Settings, independent of a UI toolkit.
+pub mod codec;
+
 use crate::{
     onboard, session::Session, state::Phase, sync_status,
     text::clean_text, view::ViewId,
@@ -456,7 +458,8 @@ mod tests {
         sync::mpsc::{self, Receiver, Sender},
     };
 
-    fn session() -> (Session, Receiver<Command>, Sender<Event>) {
+    pub(super) fn session() -> (Session, Receiver<Command>, Sender<Event>)
+    {
         let (commands, incoming) = mpsc::sync_channel(32);
         let (events, outgoing) = mpsc::channel();
         let mut session = Session::test_with_worker(

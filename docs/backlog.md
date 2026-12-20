@@ -1870,6 +1870,15 @@ script detect a stale runner rather than count an omitted test as a pass.
 XCTest entry of the public fixture password also needs a reliable input
 driver; this did not establish a production password defect.
 
+## iOS standalone dependency deprecation warnings
+
+the first native Settings Simulator build on 2026-12-20 passed but emitted
+five existing `im-net` deprecation warnings after resolving the separate
+iOS Cargo package. the warnings concern the `ring::default_provider`
+selection in TLS. the workspace build did not emit these warnings.
+reconcile the standalone and workspace dependency selections before a
+release; do not change the crypto provider as part of the UI migration.
+
 ## links and references
 
 - [project](../PROJECT.md), open question 3

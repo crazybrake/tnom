@@ -1,0 +1,456 @@
+//! Bounded native Settings presentation and input decoding.
+use super::{
+    AuthorizationKind, LinkConfirmation, SettingsFlow, SettingsReply,
+    SettingsRequest,
+};
+use crate::{session::Session, text::clean_text};
+use im_core::{client::Bridges, group::MemberId};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+};
+use zeroize::Zeroizing;
+
+pub const MAX_REQUEST: usize = 64 * 1024;
+pub const MAX_SNAPSHOT: usize = 256 * 1024;
+const PAGE: usize = 64;
+
+#[derive(Default)]
+pub struct UiContext {
+    pub version: String,
+    pub theme: u32,
+    pub notifications: bool,
+    pub biometrics: bool,
+    pub preference_pending: bool,
+    pub preference_error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Input {
+    CodeWarning {
+        on: bool,
+    },
+    Bridges {
+        mode: String,
+    },
+    AddBridge {
+        line: String,
+    },
+    Background {
+        color: Option<u32>,
+    },
+    HistoryRetry,
+    BeginLink,
+    BeginRemove {
+        leaf: MemberId,
+    },
+    CancelAuthorization,
+    ConfirmLink {
+        name: String,
+        sas: String,
+        expires_at: u64,
+        accept: bool,
+    },
+    Page {
+        collection: String,
+        cursor: String,
+    },
+}
+
+/// No partial writes, including between the size and copy calls.
+pub fn copy_snapshot(bytes: &[u8], output: &mut [u8]) -> usize {
+    if output.len() >= bytes.len() {
+        output[..bytes.len()].copy_from_slice(bytes);
+    }
+    bytes.len()
+}
+
+pub struct SettingsPresentation {
+    pub flow: SettingsFlow,
+    authorization: Option<(u64, AuthorizationKind)>,
+    pub last_request: u64,
+    error: Option<&'static str>,
+    servers: usize,
+    transfers: usize,
+    shown_revisions: Option<(u64, u64)>,
+}
+
+fn revision<T: Hash>(items: T) -> u64 {
+    let mut hash = DefaultHasher::new();
+    items.hash(&mut hash);
+    hash.finish()
+}
+fn cursor(
+    token: u64,
+    revision: u64,
+    offset: usize,
+    count: usize,
+) -> Value {
+    if offset < count {
+        json!(format!("{token}:{revision}:{offset}"))
+    } else {
+        Value::Null
+    }
+}
+
+impl SettingsPresentation {
+    pub fn open(session: &mut Session) -> Option<Self> {
+        Some(Self {
+            flow: SettingsFlow::open(session)?,
+            authorization: None,
+            last_request: 0,
+            error: None,
+            servers: 0,
+            transfers: 0,
+            shown_revisions: None,
+        })
+    }
+    pub fn token(&self) -> u64 {
+        self.flow.token()
+    }
+    fn revisions(&self, session: &Session) -> (u64, u64) {
+        let snapshot = &session.state.snapshot;
+        (
+            revision((
+                "servers",
+                snapshot
+                    .gateways
+                    .iter()
+                    .map(|g| g.key)
+                    .collect::<Vec<_>>(),
+            )),
+            revision((
+                "transfers",
+                snapshot
+                    .transfers
+                    .iter()
+                    .map(|t| &t.chat)
+                    .collect::<Vec<_>>(),
+            )),
+        )
+    }
+    fn reply(&mut self, reply: SettingsReply) -> bool {
+        match reply {
+            SettingsReply::Rejected(reason) => {
+                self.error = Some(reason);
+                false
+            }
+            SettingsReply::Accepted(request) => {
+                self.error = None;
+                self.last_request = request;
+                true
+            }
+            SettingsReply::Authorization { request, kind } => {
+                self.error = None;
+                self.authorization = Some((request, kind));
+                true
+            }
+        }
+    }
+    pub fn request(
+        &mut self,
+        session: &mut Session,
+        bytes: &[u8],
+    ) -> bool {
+        if self.flow.snapshot(session, 0).is_none() {
+            return false;
+        }
+        if bytes.len() > MAX_REQUEST {
+            self.error = Some("Settings request is too large");
+            return false;
+        }
+        let Ok(input) = serde_json::from_slice::<Input>(bytes) else {
+            self.error = Some("Invalid settings request");
+            return false;
+        };
+        let request = match input {
+            Input::CodeWarning { on } => SettingsRequest::CodeWarning(on),
+            Input::Bridges { mode } => match mode.as_str() {
+                "off" => SettingsRequest::Bridges(Bridges::Off),
+                "snowflake" => {
+                    SettingsRequest::Bridges(Bridges::Snowflake)
+                }
+                _ => {
+                    self.error = Some("Invalid bridge choice");
+                    return false;
+                }
+            },
+            Input::AddBridge { line } => SettingsRequest::AddBridge(line),
+            Input::Background { color } => {
+                SettingsRequest::Background(color)
+            }
+            Input::HistoryRetry => SettingsRequest::AskHistory,
+            Input::BeginLink => SettingsRequest::BeginLink,
+            Input::BeginRemove { leaf } => {
+                SettingsRequest::BeginRemove(leaf)
+            }
+            Input::CancelAuthorization => {
+                self.authorization = None;
+                SettingsRequest::CancelAuthorization
+            }
+            Input::ConfirmLink { name, sas, expires_at, accept } => {
+                SettingsRequest::ConfirmLink {
+                    expected: LinkConfirmation { name, sas, expires_at },
+                    accept,
+                }
+            }
+            Input::Page { collection, cursor: value } => {
+                let (servers_revision, transfers_revision) =
+                    self.revisions(session);
+                let (expected, count, current) = match collection.as_str()
+                {
+                    "servers" => (
+                        servers_revision,
+                        session.state.snapshot.gateways.len(),
+                        &mut self.servers,
+                    ),
+                    "transfers" => (
+                        transfers_revision,
+                        session.state.snapshot.transfers.len(),
+                        &mut self.transfers,
+                    ),
+                    _ => return false,
+                };
+                let parts: Vec<_> = value.split(':').collect();
+                if parts.len() != 3
+                    || parts[0].parse::<u64>().ok()
+                        != Some(self.flow.token())
+                    || parts[1].parse::<u64>().ok() != Some(expected)
+                {
+                    self.error =
+                        Some("The settings list changed; open it again");
+                    return false;
+                }
+                let Ok(offset) = parts[2].parse::<usize>() else {
+                    return false;
+                };
+                if !offset.is_multiple_of(PAGE)
+                    || (offset != 0 && offset >= count)
+                {
+                    return false;
+                }
+                *current = offset;
+                self.error = None;
+                return true;
+            }
+        };
+        let reply = self.flow.dispatch(session, request);
+        self.reply(reply)
+    }
+    pub fn password(
+        &mut self,
+        session: &mut Session,
+        request: u64,
+        password: Zeroizing<String>,
+    ) -> bool {
+        let reply = self.flow.dispatch(
+            session,
+            SettingsRequest::Password { request, password },
+        );
+        self.reply(reply)
+    }
+    pub fn join(
+        &mut self,
+        session: &mut Session,
+        code: Zeroizing<String>,
+        name: String,
+    ) -> bool {
+        let reply = self
+            .flow
+            .dispatch(session, SettingsRequest::Join { code, name });
+        self.reply(reply)
+    }
+    pub fn authorization(&self) -> Option<(u64, AuthorizationKind)> {
+        self.authorization.clone()
+    }
+    pub fn snapshot(
+        &mut self,
+        session: &Session,
+        now: u64,
+        ui: &UiContext,
+    ) -> Option<Vec<u8>> {
+        let shot = self.flow.snapshot(session, now)?;
+        let (server_revision, transfer_revision) = self.revisions(session);
+        if let Some((old_servers, old_transfers)) = self.shown_revisions {
+            if old_servers != server_revision {
+                self.servers = 0;
+            }
+            if old_transfers != transfer_revision {
+                self.transfers = 0;
+            }
+        }
+        self.shown_revisions = Some((server_revision, transfer_revision));
+        if self.servers >= shot.servers.len() {
+            self.servers = 0;
+        }
+        if self.transfers >= shot.transfers.len() {
+            self.transfers = 0;
+        }
+        let authorization = self.authorization.as_ref().map(|(request, kind)| match kind {
+            AuthorizationKind::Link => json!({"request": request, "kind":"link"}),
+            AuthorizationKind::Remove(leaf) => json!({"request":request, "kind":"remove", "leaf":leaf}),
+        });
+        let servers: Vec<_> = shot.servers.iter().skip(self.servers).take(PAGE)
+            .map(|g| json!({"key":g.key, "label":g.label, "status":g.status})).collect();
+        let transfers: Vec<_> = shot.transfers.iter().skip(self.transfers).take(PAGE)
+            .map(|t| json!({"chat":t.chat, "label":t.label, "status":t.status})).collect();
+        let devices: Vec<_> = shot
+            .devices
+            .iter()
+            .map(|d| {
+                json!({"leaf":d.leaf, "name":clean_text(&d.name),
+            "this":d.this, "primary":d.primary, "added_at":d.added_at})
+            })
+            .collect();
+        let confirmation = shot.confirmation.map(|c| json!({"name":c.name, "display_name":clean_text(&c.name), "sas":c.sas, "expires_at":c.expires_at}));
+        let value = json!({
+            "version":ui.version, "theme":ui.theme, "notifications":ui.notifications,
+            "biometrics":ui.biometrics, "preference_pending":ui.preference_pending,
+            "connection":shot.connection, "tor":shot.tor, "bridge_mode": match shot.bridges { Bridges::Off=>"off", Bridges::Snowflake=>"snowflake", Bridges::Lines(_)=>"lines" },
+            "code_warning":shot.code_warning, "background":shot.background,
+            "servers":servers, "devices":devices, "transfers":transfers,
+            "history":shot.history, "history_details":shot.history_details, "retry_history":shot.retry_history,
+            "link_problem":shot.link_problem, "can_join":shot.can_join, "busy":shot.busy,
+            "request":shot.request, "authorization":authorization, "has_code":shot.has_code,
+            "confirmation":confirmation, "sas":shot.sas, "expires_at":shot.expires_at,
+            "error":self.error.map(str::to_owned).or_else(|| shot.error.map(str::to_owned)).or_else(|| ui.preference_error.clone()),
+            "next_servers":cursor(self.token(),server_revision,self.servers+PAGE,shot.servers.len()),
+            "previous_servers": if self.servers == 0 { Value::Null } else { cursor(self.token(),server_revision,self.servers-PAGE,shot.servers.len()) },
+            "next_transfers":cursor(self.token(),transfer_revision,self.transfers+PAGE,shot.transfers.len()),
+            "previous_transfers": if self.transfers == 0 { Value::Null } else { cursor(self.token(),transfer_revision,self.transfers-PAGE,shot.transfers.len()) },
+        });
+        let bytes = serde_json::to_vec(&value).ok()?;
+        Some(if bytes.len() > MAX_SNAPSHOT {
+            br#"{"overflow":true,"error":"Settings data is too large to display. Try another page."}"#.to_vec()
+        } else {
+            bytes
+        })
+    }
+    pub fn close(self, session: &mut Session) {
+        self.flow.close(session);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_settings::tests::session;
+    use im_core::client::{GatewayView, ServerKey};
+    use serde_json::{json, Value};
+
+    fn server(n: u32) -> GatewayView {
+        let mut key = [0; 32];
+        key[..4].copy_from_slice(&n.to_le_bytes());
+        GatewayView {
+            confirmed: true,
+            key: ServerKey(key),
+            remove_problem: None,
+            alias: None,
+            id: n,
+            name: format!("Server {n}"),
+            endpoint: String::new(),
+            registered: true,
+            can_create: true,
+            chat_tokens: 0,
+            problem: None,
+            halted: None,
+            halted_chat: None,
+            invite_balance: None,
+            invite_delayed: false,
+            self_group: false,
+        }
+    }
+
+    #[test]
+    fn settings_codec_rejects_malformed_and_secret_json_input() {
+        let (mut session, _commands, _events) = session();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        for bytes in [
+            &b"not json"[..],
+            &b"\xff"[..],
+            &b"{\"op\":\"password\",\"password\":\"secret\"}"[..],
+            &vec![b'x'; 65537][..],
+        ] {
+            assert!(!ui.request(&mut session, bytes));
+            assert!(!ui.flow.snapshot(&session, 0).unwrap().busy);
+        }
+    }
+
+    #[test]
+    fn settings_codec_does_not_write_a_partial_snapshot() {
+        let mut output = [9u8; 2];
+        assert_eq!(copy_snapshot(b"hello", &mut output), 5);
+        assert_eq!(output, [9, 9]);
+        let mut output = [0u8; 5];
+        assert_eq!(copy_snapshot(b"hello", &mut output), 5);
+        assert_eq!(&output, b"hello");
+    }
+
+    #[test]
+    fn settings_codec_pages_all_servers_and_rejects_foreign_cursors() {
+        let (mut session, _commands, _events) = session();
+        session.state.snapshot.gateways = (0..65).map(server).collect();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let first: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(first["servers"].as_array().unwrap().len(), 64);
+        let cursor = first["next_servers"].as_str().unwrap();
+        let action = serde_json::to_vec(
+            &json!({"op":"page", "collection":"servers", "cursor":cursor}),
+        )
+        .unwrap();
+        assert!(ui.request(&mut session, &action));
+        let second: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(second["servers"].as_array().unwrap().len(), 1);
+        assert_eq!(second["servers"][0]["label"], "Server 64");
+        let mut other = SettingsPresentation::open(&mut session).unwrap();
+        assert!(!other.request(&mut session, &action));
+        ui.close(&mut session);
+        session.state.apply(crate::worker::Event::Locked);
+        assert!(other
+            .snapshot(&session, 0, &UiContext::default())
+            .is_none());
+    }
+
+    #[test]
+    fn settings_codec_resets_a_page_when_its_sources_change() {
+        let (mut session, _commands, _events) = session();
+        session.state.snapshot.gateways = (0..65).map(server).collect();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let first: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
+        )
+        .unwrap();
+        let action = serde_json::to_vec(&json!({"op":"page", "collection":"servers", "cursor":first["next_servers"]})).unwrap();
+        assert!(ui.request(&mut session, &action));
+        session.state.snapshot.gateways.insert(0, server(99));
+        let changed: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(changed["servers"][0]["label"], "Server 99");
+        assert!(!ui.request(&mut session, &action));
+    }
+
+    #[test]
+    fn settings_codec_reports_snapshot_overflow_without_private_data() {
+        let (mut session, _commands, _events) = session();
+        let mut gateway = server(1);
+        gateway.name = "x".repeat(270000);
+        session.state.snapshot.gateways.push(gateway);
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let bytes =
+            ui.snapshot(&session, 0, &UiContext::default()).unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["overflow"], true);
+        assert!(bytes.len() < 1024);
+    }
+}

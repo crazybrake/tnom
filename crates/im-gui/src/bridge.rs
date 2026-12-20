@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 /// Holds the app session. The root view calls `pump` from a timer task
 /// each 16 ms and redraws when it returns true.
 pub struct Bridge {
+    pub native_settings_visible: bool,
     pub session: Session,
     pub platform: Option<std::sync::Arc<dyn crate::platform::Platform>>,
     /// The names of the actions that the views performed.
@@ -23,6 +24,7 @@ impl Bridge {
         let mut session = Session::new(path, debug)?;
         session.state.set_auto_select(ViewId::MAIN, false);
         Ok(Self {
+            native_settings_visible: false,
             session,
             platform: None,
             #[cfg(test)]

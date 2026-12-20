@@ -398,8 +398,8 @@ turns the warning off.
 ## own devices
 
 the iOS native Settings migration keeps the existing device operations and
-password/biometric policy. its session adapter is in progress; it adds no
-new command or option. the current Settings panel remains in use.
+password/biometric policy. its native navigation is connected; preference
+and device controls remain in progress. it adds no new command or option.
 
 a leaf binds to a person with `im.device.v1`, and `/device link` (or
 "Devices..." in the GUI) links a new device with a link code and a 6-digit

@@ -54,6 +54,7 @@ storage.
 | native message editor | [UIKit composer](native/Composer.m), [Rust ABI](rust/src/composer.rs), and [draft bridge][composer] |
 | message input, history, and find | [composer][composer], [feed][feed], [search][search] |
 | styles and sheet behavior | existing UIKit screen, then [theme][theme] and remaining [shared controls][views] |
+| native app Settings | [UIKit navigation](native/Settings.m), [ABI](rust/src/settings.rs), and [session adapter](../../crates/im-app/src/native_settings.rs) |
 | app and chat settings | [app settings][devices], [navigation][shell], [chat settings][info], [color controls][appearance] |
 
 the bridge calls `Session::tick` after work completes. when model selection

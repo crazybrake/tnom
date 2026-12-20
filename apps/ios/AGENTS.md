@@ -5,6 +5,11 @@ commands from the active iOS worktree. keep generated files, caches, and
 signed builds in this worktree. keep device and signing details in ignored
 local files. update the installed app in place to keep its profile.
 
+for resumed work, read the active worktree's `.superpowers/CURRENT.md`
+before opening source or test logs. use [the entry index][agent-start] to
+find one relevant section. keep passed check evidence and pending live
+checks separate; a handoff does not require a rebuild or another stand.
+
 ## native iOS direction
 
 the owner chose a fully native UIKit interface over the shared Rust core.
@@ -125,6 +130,7 @@ when a dated handoff differs from it.
 
 ## links and references
 
+- [short agent entry index][agent-start]
 - [native interface direction][native-direction]
 - [feature map](../../docs/features.md)
 - [iOS usage and build notes](../../docs/ios.md)
@@ -160,3 +166,5 @@ when a dated handoff differs from it.
 [backend]: ../../docs/ios.md#native-boundary-and-backend
 
 [native-direction]: ../../docs/superpowers/specs/2026-12-18-ios-native-interface.md
+
+[agent-start]: ../../docs/agent-start.md

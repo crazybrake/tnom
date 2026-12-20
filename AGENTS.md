@@ -120,6 +120,10 @@ it): `git config core.hooksPath scripts/hooks` (it needs gitleaks).
 
 # navigation
 
+start with [the short agent entry index](docs/agent-start.md). when
+resuming work, read the local `.superpowers/CURRENT.md` checkpoint first,
+if it exists, and verify its worktree and HEAD before using its evidence.
+
 for iOS client work, start with [the iOS agent guide](apps/ios/AGENTS.md).
 
 do not read whole directories. read only the lines that the task needs.

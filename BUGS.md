@@ -3,6 +3,19 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
+## Appearance opens a jumping menu instead of a settings screen
+
+owner report on 2026-12-21: Appearance must open a dedicated settings
+screen or window. the current menu jumps when pressed. the exact entry and
+platform are awaiting clarification. inspect that entry before changing
+navigation, and keep the existing appearance options.
+
+## iPhone search close button and ellipsis have different sizes
+
+owner report on 2026-12-21: the button that closes chat-name search must
+have the same size as the ellipsis button. use the same standard control
+size and verify both resting frames and hit areas with search visible.
+
 ## iOS keeps doing interface work in the background
 
 owner requested a background CPU check on 2026-12-19. the owner confirmed

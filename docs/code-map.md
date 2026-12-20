@@ -209,6 +209,9 @@ iOS). `im-app` uses `im-server` only in its tests.
 
 ## im-app
 
+- [`native_settings.rs`](../crates/im-app/src/native_settings.rs): native
+  Settings presentation, source-bound authorization, and worker results.
+
 - [`lib.rs`](../crates/im-app/src/lib.rs): the application layer, with no
   terminal types.
 - [`state.rs`](../crates/im-app/src/state.rs): `State`, phases, panels,

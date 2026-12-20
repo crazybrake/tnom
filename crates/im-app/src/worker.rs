@@ -138,6 +138,11 @@ impl Start {
 }
 
 pub enum Command {
+    NativeSettings {
+        view: crate::view::ViewId,
+        request: u64,
+        operation: crate::native_settings::SettingsOperation,
+    },
     /// Retain the vault, but pause network work outside iOS runtime.
     NetworkActive(bool, u64),
     Unlock {
@@ -222,6 +227,12 @@ pub enum Command {
 }
 
 pub enum Event {
+    NativeSettings {
+        view: crate::view::ViewId,
+        request: u64,
+        result:
+            Result<crate::native_settings::SettingsApplied, &'static str>,
+    },
     GroupServerSaved(im_core::client::ServerKey, Result<(), &'static str>),
     ServerRemoved(im_core::client::ServerKey, Snapshot),
     AccessAnswerFailed(ChatId, &'static str),
@@ -817,6 +828,62 @@ fn keep_bridges(client: &mut Client, tor: &Tor) {
     }
 }
 
+fn apply_settings(
+    client: &mut Client,
+    operation: crate::native_settings::SettingsOperation,
+) -> Result<crate::native_settings::SettingsApplied> {
+    use crate::native_settings::{SettingsApplied, SettingsOperation};
+    let mut code = None;
+    let mut appearance = None;
+    let mut bridges = None;
+    match operation {
+        SettingsOperation::CodeWarning(on) => {
+            client.set_code_warning(on)?
+        }
+        SettingsOperation::Bridges(choice) => {
+            check_bridges(&choice)?;
+            client.set_bridges(&choice)?;
+            bridges = Some(choice);
+        }
+        SettingsOperation::Background(color) => {
+            client.set_appearance(
+                None,
+                AppearanceField::Background,
+                color,
+            )?;
+            appearance = Some(client.appearance_for_chats()?);
+        }
+        SettingsOperation::AskHistory => client.ask_history()?,
+        SettingsOperation::Link(password) => {
+            code = Some(Zeroizing::new(
+                client.link_device(password.as_bytes())?,
+            ));
+        }
+        SettingsOperation::Remove(leaf, password) => {
+            client.remove_device(&leaf, password.as_bytes())?;
+        }
+        SettingsOperation::Join { code, name } => {
+            client.join_device(&code, &name)?;
+        }
+        SettingsOperation::Confirm { expected, accept } => {
+            let current = client.snapshot()?.link;
+            anyhow::ensure!(
+                current.is_some_and(|l| l.expires_at
+                    == expected.expires_at
+                    && l.request == Some((expected.name, expected.sas))),
+                "device request changed"
+            );
+            client.confirm_link(accept)?;
+        }
+    }
+    Ok(SettingsApplied {
+        snapshot: client.snapshot()?,
+        appearance,
+        bridges,
+        code,
+    })
+}
+
 fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     let event = match command {
         Command::RememberGroupServer(id) => Event::GroupServerSaved(
@@ -1112,7 +1179,8 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::Quit => return Ok(Some(Event::Stopped)),
         // the run loop keeps the bridges; it needs the Tor of the worker
         Command::SetBridges(_) => return Ok(None),
-        Command::Unlock { .. }
+        Command::NativeSettings { .. }
+        | Command::Unlock { .. }
         | Command::Setup(_)
         | Command::Lock
         | Command::NetworkActive(..) => {
@@ -1412,6 +1480,29 @@ fn run(
                     }
                     last_sync = Instant::now() - HEARTBEAT;
                     asked = true;
+                }
+            }
+            Ok(Command::NativeSettings { view, request, operation }) => {
+                let result = client
+                    .as_mut()
+                    .ok_or("The profile is closed")
+                    .and_then(|client| {
+                        apply_settings(client, operation)
+                            .map_err(|e| action_failure_message(&e))
+                    });
+                if let Ok(applied) = &result {
+                    if let Some(bridges) = &applied.bridges {
+                        if !tor.applied_ahead(bridges) {
+                            tor.choose(bridges.clone());
+                        }
+                        tor.take_unsaved();
+                    }
+                }
+                if events
+                    .send(Event::NativeSettings { view, request, result })
+                    .is_err()
+                {
+                    return;
                 }
             }
             Ok(Command::SetBridges(bridges)) => {

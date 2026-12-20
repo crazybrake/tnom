@@ -156,6 +156,14 @@ no network revocation, thread, timer, or own-device sync record.
 
 ## the worker and the screens
 
+native iOS Settings uses a toolkit-independent `SettingsFlow` in `im-app`.
+it borrows the existing session and owns a separate view, flow token, and
+profile generation. typed worker commands return a matching view/request
+result without completing unrelated actions. closing a flow removes its
+secret output; an outstanding command stays owned until its reply. lock
+invalidates the generation. ordinary snapshots contain no password or link
+code. the native Settings screen is not connected yet.
+
 the worker sends `Event::Connecting(true)` before each `Client::sync` and
 `Event::Connecting(false)` after it, including cancelled or failed passes.
 `AppState::connecting` records this in-memory attempt boundary. a new open

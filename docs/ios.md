@@ -650,6 +650,11 @@ account enrollment, distribution, and App Store submission are separate.
 
 ## native boundary and backend
 
+the native Settings migration starts with the independent
+[session adapter](../crates/im-app/src/native_settings.rs). it reads the
+existing session in memory and sends correlated commands to its worker; it
+opens no second profile. the UIKit Settings screen is not connected yet.
+
 the iOS Home Screen shows Trust No One with the [Matrix icon][app-icon].
 the shared first-start and password screens embed this app icon instead of
 the old text in a circle.

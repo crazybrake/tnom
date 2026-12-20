@@ -17,9 +17,9 @@ the adapter and its tests have no dependency on GPUI.
 
 ## status
 
-prepared on 2026-12-20 on `feat/ios-usability`. implementation has not
-started. the current branch contains the accepted native header controls;
-it is not merged to `master`. review this bounded plan before code work.
+approved for inline execution on 2026-12-20 on `feat/ios-usability`. task 1
+is complete (351 app tests and scoped Clippy); task 2 is next. the branch
+contains the accepted native header controls and is not merged to `master`.
 
 ## global constraints
 
@@ -109,23 +109,23 @@ summary, key-bound server rows, Tor/bridge state, device rows, link phase,
 history/transfer rows, allowed actions with reasons, and flow-owned errors.
 theme, version, and notification consent are platform presentation inputs.
 
-- [ ] add `settings_requires_an_open_session`,
+- [x] add `settings_requires_an_open_session`,
       `settings_actions_keep_the_selected_chat`, and
       `settings_rejects_a_removed_leaf_and_reused_server_slot`. use the
       existing worker-channel test pattern; assert emitted commands and
       unchanged chat.
-- [ ] add `settings_link_result_cannot_reopen_a_closed_flow` and
+- [x] add `settings_link_result_cannot_reopen_a_closed_flow` and
       `settings_confirmation_rejects_a_replaced_request`. correlate
       completion to its flow and request; an unrelated error cannot release
       ownership.
-- [ ] implement the adapter using existing actions. reuse link results
+- [x] implement the adapter using existing actions. reuse link results
       already bound to `ViewId`. where an operation has only a generic
       worker result, add an explicitly correlated result before exposing it
       natively; do not infer completion from a global notice or a changed
       counter.
-- [ ] project status through `sync_status` and existing device eligibility
+- [x] project status through `sync_status` and existing device eligibility
   rules. read no file and start no timer, worker, or network call here.
-- [ ] run
+- [x] run
       `caffeinate -i cargo test -q -p im-app --lib native_settings::tests`.
       run each changed state/session unit module and the affected
       integration files named by the operation tests. update

@@ -613,6 +613,14 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- native Settings session adapter: `im-app/src/native_settings.rs` provides
+  flow/generation-bound presentation and authorization over the existing
+  session. worker replies are request-bound; secrets stay out of ordinary
+  snapshots. the screen is not connected yet. tests:
+  `native_settings::tests` in `im-app`, including late completion, lock,
+  replaced confirmation, unrelated failure, and link-code retention across
+  a preference result.
+
 - native iOS Invite someone:
   `im-gui/src/views/root/participant/invitation.rs` and
   `apps/ios/native/InviteSomeone.m` provide a chat-independent form,

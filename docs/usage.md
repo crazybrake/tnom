@@ -397,6 +397,10 @@ turns the warning off.
 
 ## own devices
 
+the iOS native Settings migration keeps the existing device operations and
+password/biometric policy. its session adapter is in progress; it adds no
+new command or option. the current Settings panel remains in use.
+
 a leaf binds to a person with `im.device.v1`, and `/device link` (or
 "Devices..." in the GUI) links a new device with a link code and a 6-digit
 compare. a new profile can start from the link code alone, with no server

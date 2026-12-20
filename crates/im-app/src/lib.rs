@@ -17,3 +17,5 @@ pub mod watcher;
 pub mod worker;
 
 pub mod servers;
+
+pub mod native_settings;

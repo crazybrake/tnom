@@ -32,6 +32,10 @@ built in, which hides where the people and the servers are. the
 
 ## current status
 
+the iOS interface is moving to native screens in stages, starting with
+Settings. this work is in progress; see
+[the plan](docs/superpowers/plans/2026-12-20-ios-native-settings.md).
+
 the source of tnom is public, and the programs work: a few people use them.
 version 0.1.0 has no release tag yet. the details are in other documents:
 the [release criteria](docs/release.md), the [known defects](BUGS.md), and

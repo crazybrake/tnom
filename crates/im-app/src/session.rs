@@ -106,6 +106,35 @@ impl Session {
         self.state.apply(Event::Bridges(bridges.clone()));
     }
 
+    pub(crate) fn submit_settings(
+        &mut self,
+        view: ViewId,
+        request: u64,
+        operation: crate::native_settings::SettingsOperation,
+    ) -> bool {
+        if self.locking
+            || !matches!(self.state.phase, Phase::Open)
+            || self.state.view_of(view).is_none()
+            || self.state.settings_pending.is_some()
+        {
+            return false;
+        }
+        if let crate::native_settings::SettingsOperation::Bridges(
+            bridges,
+        ) = &operation
+        {
+            self.choose_tor_now(&Command::SetBridges(bridges.clone()));
+        }
+        self.state.settings_pending = Some((view, request));
+        self.outbox.push_back(Command::NativeSettings {
+            view,
+            request,
+            operation,
+        });
+        self.flush();
+        true
+    }
+
     /// Save a phone navigation step before the profile can be closed.
     pub fn set_main_chat_visible(&mut self, visible: bool) {
         if self.locking {

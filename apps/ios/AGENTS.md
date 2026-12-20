@@ -5,6 +5,11 @@ commands from the active iOS worktree. keep generated files, caches, and
 signed builds in this worktree. keep device and signing details in ignored
 local files. update the installed app in place to keep its profile.
 
+keep real device names, identifiers, signing details, and local absolute
+paths out of tracked project files and commits. use generic placeholders
+and repository-relative paths. keep private target details in memory
+outside the repository or in ignored local state.
+
 for resumed work, read the active worktree's `.superpowers/CURRENT.md`
 before opening source or test logs. use [the entry index][agent-start] to
 find one relevant section. keep passed check evidence and pending live

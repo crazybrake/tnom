@@ -1140,8 +1140,13 @@ impl Render for Sidebar {
                 theme.sidebar,
                 cx,
             ))
-            .child(header)
-            .child(super::sync_status::strip(&self.bridge, self.view, cx))
+            .when(!phone || !self.search_open, |list| {
+                list.child(header).child(super::sync_status::strip(
+                    &self.bridge,
+                    self.view,
+                    cx,
+                ))
+            })
             .when(!phone || self.search_open, |list| {
                 let row = div()
                     .debug_selector(|| "chat-list-search".into())
@@ -1173,7 +1178,7 @@ impl Render for Sidebar {
                     });
                 let row = if phone && cfg!(target_os = "ios") {
                     let place = self.native_search_bounds.clone();
-                    div().h(t.row_height).w_full().child(
+                    div().h(theme::PHONE_CONTROL_SIZE).w_full().child(
                         canvas(
                             move |bounds, _, _| {
                                 place.set(Some(bounds));

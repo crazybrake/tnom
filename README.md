@@ -60,9 +60,10 @@ the iOS client shows Connecting in its header, with details on tap, and
 restarts Tor when returning to a retained open profile. Invite someone uses
 a full-screen native page with an explicit server choice, a visible error
 on failure, and a plain QR result page. header menus open beside circular
-ellipsis buttons, including with larger system text. iOS group Info omits
-forbidden role actions, and saved notes use Delete with an explanation of
-the effect on your own devices. see the
+ellipsis buttons, including with larger system text. search replaces the
+header and ellipsis in Chats and inside a chat; closing search restores
+them. iOS group Info omits forbidden role actions, and saved notes use
+Delete with an explanation of the effect on your own devices. see the
 [usage reference](docs/usage.md#connection-and-history-status).
 
 ### known limitations

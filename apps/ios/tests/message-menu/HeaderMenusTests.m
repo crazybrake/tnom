@@ -102,19 +102,28 @@ extern CGRect headerProbeFrame;
         [menus suspend];
     }
 }
-- (void)testNativeSearchEditsAndCancelKeepHeaderAvailable {
+- (void)testNativeSearchReplacesHeaderWithMatchingCloseButton {
+    ImHeaderMenus *baseline = [[ImHeaderMenus alloc]
+        initWithView:self.host];
+    [baseline poll];
+    CGSize menuSize = [self button:@"header-menu-list"].frame.size;
+    [baseline suspend];
     listSearchProbeVisible = YES;
     listSearchProbeText = @"";
     ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
     [menus poll];
     UISearchBar *bar = [menus valueForKey:@"searchBar"];
     XCTAssertNotNil(bar);
-    XCTAssertNotNil([self button:@"header-menu-list"]);
+    XCTAssertNil([self button:@"header-menu-list"]);
+    UIButton *close = [self button:@"close-list-search"];
+    XCTAssertTrue(CGSizeEqualToSize(close.frame.size, menuSize));
     [bar.delegate searchBar:bar textDidChange:@"שלום" ];
     XCTAssertEqualObjects(listSearchProbeText, @"שלום");
-    [bar.delegate searchBarCancelButtonClicked:bar];
+    [close sendActionsForControlEvents:UIControlEventTouchUpInside];
     XCTAssertFalse(listSearchProbeVisible);
     XCTAssertNil(bar.superview);
+    [menus poll];
+    XCTAssertNotNil([self button:@"header-menu-list"]);
     [menus suspend];
 }
 - (void)testHeaderRejectsAnOffscreenSource {

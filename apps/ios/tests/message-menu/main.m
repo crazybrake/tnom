@@ -17,7 +17,7 @@ NSString *listSearchProbeText = @"";
 size_t im_ios_list_search(ImMessageTarget *target, uint8_t *text,
                           size_t capacity) {
     if (!listSearchProbeVisible) return 0;
-    *target = (ImMessageTarget){16, 130, 350, 56};
+    *target = (ImMessageTarget){16, 80, 350, 44};
     NSData *data = [listSearchProbeText
         dataUsingEncoding:NSUTF8StringEncoding];
     if (text && capacity >= data.length + 1) {
@@ -53,7 +53,7 @@ size_t im_ios_header_menu(uint32_t slot, ImMessageTarget *target,
 }
 bool im_ios_header_action(uint64_t token, uint32_t action) {
     if (!headerProbeVisible || token != headerProbeToken) return false;
-    if (action == 0) { headerProbeVisible = NO; return true; }
+    if (action == 0) return true;
     if (action > 7 || !(headerProbeActions & (1u << action)) || (headerProbeDisabled & (1u << action))) return false;
     fixtureMessages.firstObject.accessibilityValue = [NSString stringWithFormat:@"header chosen %u", action];
     headerProbeVisible = NO;

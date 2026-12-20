@@ -24,7 +24,7 @@ final class MessageMenuUITests: XCTestCase {
         }
     }
 
-    func testHeaderMenuWorksWhileNativeSearchHasKeyboard() {
+    func testSearchReplacesHeaderAndCloseRestoresMenu() {
         let app = XCUIApplication()
         app.launchArguments = ["--header-search"]
         app.launch()
@@ -32,7 +32,13 @@ final class MessageMenuUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("Alpha")
-        app.buttons["header-menu-list"].tap()
+        XCTAssertFalse(app.buttons["header-menu-list"].exists)
+        let close = app.buttons["close-list-search"]
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        let menu = app.buttons["header-menu-list"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        menu.tap()
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
         settings.tap()

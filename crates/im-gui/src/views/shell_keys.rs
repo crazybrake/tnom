@@ -493,13 +493,18 @@ impl Shell {
                 self.close_layer(Layer::Search, window, cx);
             }
         } else {
-            if !layers.is_empty()
+            if (!layers.is_empty() && layers != [Layer::Search])
                 || !self.sidebar.read(cx).can_pull_search(px(y))
             {
                 return false;
             }
             if finish {
-                self.sidebar.update(cx, |list, cx| list.reveal_search(cx));
+                if self.sidebar.read(cx).search_open {
+                    self.close_layer(Layer::Search, window, cx);
+                } else {
+                    self.sidebar
+                        .update(cx, |list, cx| list.reveal_search(cx));
+                }
             }
         }
         true

@@ -1181,22 +1181,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   over the list. the shell view tests check the layer positions and back
   order.
 - iOS list search: UIKit UISearchBar owns phone input, selection, marked
-  text, clear, and Cancel; Return opens the first result and Esc closes
-  search. header actions remain available with search and its keyboard
-  open. desktop input is unchanged. tests include
-  `native_list_menu_stays_available_during_search`, native
-  `testNativeSearchEditsAndCancelKeepHeaderAvailable`, and
-  `testHeaderMenuWorksWhileNativeSearchHasKeyboard`. pull down at the top
-  of the rows or tap Chats. the native search recognizer keeps the same
-  touch available to scrolling. the list viewport stays below the header.
-  its right-edge indicator shows the position while scrolling when the chat
-  rows overflow, then fades out. server sections use aliases when set and
-  keep Saved messages first and recency order within each server. tests:
-  `phone_sections_keep_servers_separate_and_recency_inside`,
-  `phone_scroll_indicator_fades_after_scroll_stops`, and sidebar layout
-  tests. the field expands and filters by name when the user types.
-  matching title text is highlighted and the count shows matching chats.
-  swipe up across the field or tap the cross to close it.
+  text, and clear. Return opens the first result; the circular cross or Esc
+  clears the filter and closes search. search replaces the header and
+  ellipsis, as it does inside a chat. closing restores the header. the
+  close button and ellipsis have the same size. pull down at the top of the
+  rows or tap Chats to open search; another downward pull closes it. upward
+  close remains available. scrolling elsewhere is unchanged. matching title
+  text is highlighted, with a result count. server sections use aliases and
+  keep Saved messages first, then recency within each server. tests:
+  `phone_downward_pull_toggles_list_search`,
+  `native_list_menu_hides_during_search`,
+  `testNativeSearchReplacesHeaderWithMatchingCloseButton`,
+  `testSearchReplacesHeaderAndCloseRestoresMenu`,
+  `phone_sections_keep_servers_separate_and_recency_inside`, and
+  `phone_scroll_indicator_fades_after_scroll_stops`.
 - iOS message search: the magnifying glass opens the search header. the
   query runs as the user types and selects its first hit. round outlined
   arrows move among hits and keep the keyboard open. Results shows snippets

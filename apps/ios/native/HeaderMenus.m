@@ -20,6 +20,7 @@
 }
 @property(nonatomic, weak) UIView *host;
 @property(nonatomic, strong) UISearchBar *searchBar;
+@property(nonatomic, strong) UIButton *searchClose;
 @end
 
 @implementation ImHeaderMenus
@@ -129,6 +130,8 @@
     [self.searchBar resignFirstResponder];
     [self.searchBar removeFromSuperview];
     self.searchBar = nil;
+    [self.searchClose removeFromSuperview];
+    self.searchClose = nil;
 }
 - (void)pollSearch {
     ImMessageTarget target = {0};
@@ -148,19 +151,39 @@
         UISearchBar *bar = [ImListSearchBar new];
         bar.searchBarStyle = UISearchBarStyleMinimal;
         bar.placeholder = @"Search chats";
-        bar.showsCancelButton = YES;
+        bar.showsCancelButton = NO;
         bar.delegate = self;
         bar.accessibilityIdentifier = @"native-chat-list-search";
         bar.searchTextField.returnKeyType = UIReturnKeySearch;
         self.searchBar = bar;
         [self.host addSubview:bar];
+        UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIButtonConfiguration *style =
+            [UIButtonConfiguration filledButtonConfiguration];
+        style.image = [UIImage systemImageNamed:@"xmark"];
+        style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        style.contentInsets = NSDirectionalEdgeInsetsZero;
+        close.configuration = style;
+        close.accessibilityIdentifier = @"close-list-search";
+        close.accessibilityLabel = @"Close search";
+        [close addTarget:self action:@selector(closeSearchPressed:)
+            forControlEvents:UIControlEventTouchUpInside];
+        self.searchClose = close;
+        [self.host addSubview:close];
     }
+    CGFloat diameter = target.height;
     self.searchBar.frame = CGRectMake(target.x, target.y,
-        target.width, target.height);
+        MAX(0, target.width - diameter - 8), target.height);
+    self.searchClose.frame = CGRectMake(
+        target.x + target.width - diameter, target.y,
+        diameter, diameter);
     if (![self.searchBar.text isEqual:text]
         && !self.searchBar.searchTextField.markedTextRange)
         self.searchBar.text = text;
     if (created) [self.searchBar becomeFirstResponder];
+}
+- (void)closeSearchPressed:(UIButton *)sender {
+    [self searchBarCancelButtonClicked:self.searchBar];
 }
 - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
     if (bar.searchTextField.markedTextRange) return;
@@ -189,7 +212,8 @@
         NSUInteger index = slot - 1;
         ImMessageTarget target = {0};
         NSString *title;
-        if (![self readSlot:slot target:&target title:&title]) {
+        if (self.searchBar ||
+            ![self readSlot:slot target:&target title:&title]) {
             [self clearSlot:index notify:YES];
             continue;
         }

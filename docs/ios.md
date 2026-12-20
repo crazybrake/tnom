@@ -84,10 +84,12 @@ pull down on the chat rows at the top of the list, or tap Chats, to reveal
 the list search. it expands without focusing the field. tap the field to
 filter chat titles as you type. matching title text is highlighted, and the
 count shows the number of chats. swipe up on the search row or tap the
-cross to close the filter. a pull elsewhere in a scrolled list scrolls it.
-swipe up from the top to scroll toward later chats. the indicator on the
-right shows the position within a long list. the search gesture leaves
-scroll touches available to the list.
+cross to close the filter. another downward pull at the top closes it too.
+search replaces the header and ellipsis; closing restores them in both the
+list and chat. its close button has the same size as the ellipsis. a pull
+elsewhere in a scrolled list scrolls it. swipe up from the top to scroll
+toward later chats. the indicator on the right shows the position within a
+long list. the search gesture leaves scroll touches available to the list.
 
 the iOS interface follows the Dynamic Type setting in Settings and Control
 Center. the chat feed, composer, titles, and captions use the system text
@@ -144,9 +146,9 @@ without adding a timer or I/O to typing.
 
 the Chats search field uses a native UISearchBar. pull down or tap Chats to
 open it. native text editing and the clear button update the shared
-chat-name filter. Search opens the first result; Cancel or Esc clears the
-filter and closes the field. the header actions remain available while
-search is open, including with the keyboard visible.
+chat-name filter. Search opens the first result; the circular cross or Esc
+clears the filter and closes the field. search replaces the whole header,
+including its ellipsis. closing search restores them.
 
 
 the chat-list actions include Saved messages for a profile with server

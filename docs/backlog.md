@@ -11,18 +11,6 @@ remove the done items, and name to the owner each item that is a defect or
 that the current work touches. an item that nobody reads is lost.
 
 
-## iPhone search pull-down toggle
-
-owner request on 2026-12-21: the same downward pull that opens the
-chat-list search must close it when it is already open. reuse the existing
-close action and its query policy. keep ordinary scrolling and chat
-selection separate from this toggle.
-
-the owner clarified that active search replaces the header, including the
-ellipsis button. closing search restores that header. use the same behavior
-in the chat list and inside a chat; covered controls must not remain active
-underneath the search field.
-
 ## Settings server list and server details
 
 owner request on 2026-12-21: Servers opens a list of servers. each row

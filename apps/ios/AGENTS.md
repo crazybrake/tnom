@@ -73,6 +73,14 @@ updates already show the right chat ID, check the phone's `Narrow` state in
 behavior in GPUI tests. the phone code paths should preserve existing
 desktop and terminal behavior.
 
+## search header replacement
+
+on iPhone, active search replaces the complete header, including the
+ellipsis, in both the list and chat. closing restores it. a repeated
+chat-list downward pull closes search. use the shared ellipsis size for its
+close button. tests and current behavior are in the feature map; do not
+restore the older menu-during-search rule.
+
 ## panel transitions
 
 when a panel takes most of the screen, such as chat Settings, open it with

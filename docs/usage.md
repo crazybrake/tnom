@@ -928,86 +928,87 @@ iOS chat focus indicators appear for keyboard navigation and disappear
 after a touch. the text caret and draft remain available.
 
 pull down on the chat list at its top or tap Chats to reveal the list
-search. use the magnifying glass inside a chat to search messages and move
-between matches with the outlined round arrow buttons. the keyboard stays
-open when you tap a match arrow or jump to the newest message. the message
-field and search use the same rounded outline and focus ring. on iOS, a
-message appears when you press Send. its status updates as it goes from the
-local outbox to the server. the worker starts sync after local writes, and
-you can send the next message while a write is pending. the action panel
-opens in the center from `+` in Chats for groups, invitations, entering a
-code, and **Settings**. tap outside the panel to close it. Settings opens
-in the center and scrolls if it is too tall. it shows the app version,
-device linking, and the app background color. saved colors are available on
-the first chat screen after unlock, even offline. chat circles get
-automatic colors and can be customized per chat. swipe the panel handle
-down or tap outside to close it. the iOS Chats header displays the
-connection state. chat rows keep titles and last messages together, omit an
-empty preview, and use a thin inset separator. other app-owned menus and
-dialogs open in the center of the available phone area, including above the
-keyboard. long content scrolls within the panel. hold a chat in the iOS
-list to lift the row and open native actions next to it, in the same style
-as a message menu. the preview keeps its title, circle, and text at their
-normal size. opening this menu does not open or mark the chat read. swipe a
-row left to reveal a red trash button; tap it to ask for deletion or leave.
-Rename edits the shared title for a group owner and the local name for
-other members. non-owners can only read the shared title. Delete chat and
-Leave group ask for confirmation. all actions except Info open directly
-over the current screen. cancel keeps the selected chat and list position.
-a drag scrolls without opening the menu. Shift-F10 opens the same actions
-with an external keyboard. verification opens above Info and chat Settings;
-the participant card closes first. Esc or Not now closes verification while
-the underlying page stays open. after accepting a direct invitation, setup
-waits for the other person to open the app. the chat explains this wait;
-phone Info keeps Verify disabled with an explanation until the connection
-is ready. new-chat notifications show the chat name; terminal keyboard
-hints stay in the terminal. after unlocking, iOS returns to the list or
-chat that was open before the app closed. tap the chat header to slide into
-Info. the first chat opened after startup has the same slide as later
-entries. chat Info shows the full server endpoint on a separate line from
-the invitation limit. a missing limit is reported as not received, without
-implying zero invitations. after a successful group leave, iOS returns to
-Chats. sending to the group pauses while the leave is pending. when other
-members remain, Info tells the owner to transfer ownership before leaving.
-the ellipsis opens a native menu beside its button when chat actions are
-available. the circular ellipsis in Chats stays available while the native
-chat-list search field and keyboard are open. native Search opens the first
-result; Cancel or Esc clears and closes the field. the circular ellipsis
-replaces the plus button and opens Create group, Invite someone, Saved
-messages, Paste the code, and Settings. these menu buttons remain available
-with larger system text. actions follow the current chat and role
-permissions. Create group opens the keyboard. Return submits the title and
-opens the new group after creation if you are still in the chat list. if
-you open another chat while creation is pending, the new group appears in
-the list and your current chat stays open. the chat list springs back at
-its scroll limits. the native navigation bar keeps Create above the
-keyboard. Invite someone opens a native page like chat Info. choose the
-server first; a sole eligible server is selected visibly, while several
-require a choice. Private chat is the default kind; Server access also
-gives access and uses one invitation. enter a name (up to 64 UTF-8 bytes)
-and an optional recipient note (up to 32 UTF-8 bytes). the fields stay on
-the page after a failed request; its error appears above the form and
-keyboard without scrolling. the ready code opens a plain page with a square
-QR sized to the available area, plus Copy and Share controls. the rename
-forms open the keyboard for the name. **Rename** opens over the current
-screen and shows the new title locally once saved. in the Chats menu,
-choose **Paste the code** to use a code from the clipboard. a group link
-offers an optional note before joining. on iOS, invitation and device-link
-codes use the system font and can be copied or scanned as QR codes. tap
-outside an input sheet to dismiss it. the password screen has a switch for
-biometric unlock on future opens. open Info from the chat header or the
-**Info** action in the chat sheet. tap outside a member card or press Esc
-to close it. the phone group header shows the member count; your group name
-is in Info. the code-warning switch confirms its state with its check mark,
-without a success toast. use **Settings** there to choose chat colors and
-edit the chat name. the owner edits one shared group name; other members
-edit their local name and see the shared name as read-only. admin rights
-controls follow role permissions. **Invite** opens a centered sheet over
-the chat. tap outside to close it. phone keyboard dismissal covers taps in
-empty chat space as well as messages. targeted view tests pass, and the
-owner confirmed dismissal. on an external keyboard, Esc goes back one step.
-in the message field, Enter inserts a line break and Cmd-Enter sends. in
-text fields, use arrow keys to move the cursor and Shift to select. hold
+search. pull down again to close it. search replaces the header and its
+ellipsis; closing search restores both. use the magnifying glass inside a
+chat to search messages and move between matches with the outlined round
+arrow buttons. the keyboard stays open when you tap a match arrow or jump
+to the newest message. the message field and search use the same rounded
+outline and focus ring. on iOS, a message appears when you press Send. its
+status updates as it goes from the local outbox to the server. the worker
+starts sync after local writes, and you can send the next message while a
+write is pending. the action panel opens in the center from `+` in Chats
+for groups, invitations, entering a code, and **Settings**. tap outside the
+panel to close it. Settings opens in the center and scrolls if it is too
+tall. it shows the app version, device linking, and the app background
+color. saved colors are available on the first chat screen after unlock,
+even offline. chat circles get automatic colors and can be customized per
+chat. swipe the panel handle down or tap outside to close it. the iOS Chats
+header displays the connection state. chat rows keep titles and last
+messages together, omit an empty preview, and use a thin inset separator.
+other app-owned menus and dialogs open in the center of the available phone
+area, including above the keyboard. long content scrolls within the panel.
+hold a chat in the iOS list to lift the row and open native actions next to
+it, in the same style as a message menu. the preview keeps its title,
+circle, and text at their normal size. opening this menu does not open or
+mark the chat read. swipe a row left to reveal a red trash button; tap it
+to ask for deletion or leave. Rename edits the shared title for a group
+owner and the local name for other members. non-owners can only read the
+shared title. Delete chat and Leave group ask for confirmation. all actions
+except Info open directly over the current screen. cancel keeps the
+selected chat and list position. a drag scrolls without opening the menu.
+Shift-F10 opens the same actions with an external keyboard. verification
+opens above Info and chat Settings; the participant card closes first. Esc
+or Not now closes verification while the underlying page stays open. after
+accepting a direct invitation, setup waits for the other person to open the
+app. the chat explains this wait; phone Info keeps Verify disabled with an
+explanation until the connection is ready. new-chat notifications show the
+chat name; terminal keyboard hints stay in the terminal. after unlocking,
+iOS returns to the list or chat that was open before the app closed. tap
+the chat header to slide into Info. the first chat opened after startup has
+the same slide as later entries. chat Info shows the full server endpoint
+on a separate line from the invitation limit. a missing limit is reported
+as not received, without implying zero invitations. after a successful
+group leave, iOS returns to Chats. sending to the group pauses while the
+leave is pending. when other members remain, Info tells the owner to
+transfer ownership before leaving. the ellipsis opens a native menu beside
+its button when chat actions are available. active search covers the header
+and ellipsis in Chats and in a chat. native Search opens the first result;
+the circular cross or Esc clears and closes the field. its close button has
+the ellipsis size. the circular ellipsis replaces the plus button and opens
+Create group, Invite someone, Saved messages, Paste the code, and Settings.
+these menu buttons remain available with larger system text. actions follow
+the current chat and role permissions. Create group opens the keyboard.
+Return submits the title and opens the new group after creation if you are
+still in the chat list. if you open another chat while creation is pending,
+the new group appears in the list and your current chat stays open. the
+chat list springs back at its scroll limits. the native navigation bar
+keeps Create above the keyboard. Invite someone opens a native page like
+chat Info. choose the server first; a sole eligible server is selected
+visibly, while several require a choice. Private chat is the default kind;
+Server access also gives access and uses one invitation. enter a name (up
+to 64 UTF-8 bytes) and an optional recipient note (up to 32 UTF-8 bytes).
+the fields stay on the page after a failed request; its error appears above
+the form and keyboard without scrolling. the ready code opens a plain page
+with a square QR sized to the available area, plus Copy and Share controls.
+the rename forms open the keyboard for the name. **Rename** opens over the
+current screen and shows the new title locally once saved. in the Chats
+menu, choose **Paste the code** to use a code from the clipboard. a group
+link offers an optional note before joining. on iOS, invitation and
+device-link codes use the system font and can be copied or scanned as QR
+codes. tap outside an input sheet to dismiss it. the password screen has a
+switch for biometric unlock on future opens. open Info from the chat header
+or the **Info** action in the chat sheet. tap outside a member card or
+press Esc to close it. the phone group header shows the member count; your
+group name is in Info. the code-warning switch confirms its state with its
+check mark, without a success toast. use **Settings** there to choose chat
+colors and edit the chat name. the owner edits one shared group name; other
+members edit their local name and see the shared name as read-only. admin
+rights controls follow role permissions. **Invite** opens a centered sheet
+over the chat. tap outside to close it. phone keyboard dismissal covers
+taps in empty chat space as well as messages. targeted view tests pass, and
+the owner confirmed dismissal. on an external keyboard, Esc goes back one
+step. in the message field, Enter inserts a line break and Cmd-Enter sends.
+in text fields, use arrow keys to move the cursor and Shift to select. hold
 the software keyboard space bar and slide to move the cursor. drags that
 start in the message input or on a focused field's selection handles stay
 with text editing. password and ordinary text use separate native input

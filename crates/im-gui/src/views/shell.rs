@@ -2701,6 +2701,7 @@ mod tests {
             cx.run_until_parked();
         };
         click(cx, "find-in-chat");
+        assert!(cx.debug_bounds("chat-header").is_none());
         cx.simulate_input("find");
         cx.run_until_parked();
         let current = |cx: &mut gpui::VisualTestContext| {
@@ -2727,8 +2728,40 @@ mod tests {
         assert!(cx.debug_bounds("message-feed").is_some());
 
         click(cx, "close-chat-search");
+        assert!(cx.debug_bounds("chat-header").is_some());
         assert!(cx.debug_bounds("chat-text-search").is_none());
         assert!(cx.debug_bounds("message-feed").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_downward_pull_toggles_list_search(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        screen.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        let pull = |cx: &mut gpui::VisualTestContext, finish| {
+            let accepted = cx.update(|window, cx| {
+                screen.update(cx, |s, cx| {
+                    s.phone_pull_search(window, cx, 150., false, finish)
+                })
+            });
+            cx.run_until_parked();
+            accepted
+        };
+        assert!(pull(cx, false));
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        assert!(pull(cx, true));
+        assert!(cx.debug_bounds("chat-list-search").is_some());
+        assert!(cx.debug_bounds("new-chat").is_none());
+        assert!(pull(cx, false));
+        assert!(cx.debug_bounds("chat-list-search").is_some());
+        assert!(pull(cx, true));
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        assert!(cx.debug_bounds("new-chat").is_some());
     }
 
     #[gpui::test]

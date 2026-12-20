@@ -30,6 +30,12 @@ a narrow question. retain only the evidence needed for the next decision.
 
 ## keep a small checkpoint
 
+each change updates or removes its relevant agent information in the same
+change. this includes guidance, module and feature indexes, and the local
+checkpoint. remove obsolete paths, responsibilities, test names, status,
+and next actions. do not leave conflicting versions for the next session to
+resolve by scanning the whole codebase.
+
 keep `.superpowers/CURRENT.md` within about 80 lines. replace stale summary
 text instead of appending the whole history. include the active worktree,
 branch and commit; current request; dirty work; the next bounded action;

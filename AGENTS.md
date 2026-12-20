@@ -22,6 +22,13 @@
    read the "current status" of README.md and ABOUT.md against the work of
    the branch. a stale text that the agent finds out of the task goes into
    the same branch as a separate commit, or into the backlog.
+1. agent information: each change updates or removes the matching agent
+   guidance, index entries, and local handoff in the same change. keep
+   paths, module responsibilities, test names, status, and next actions
+   current. remove obsolete information instead of appending a second,
+   conflicting version. the next session must be able to find the changed
+   area without scanning the whole codebase. see
+   [the agent entry index](docs/agent-start.md).
 1. plans: [`docs/superpowers/README.md`](docs/superpowers/README.md) is the
    start point: the order of the stages, the state of each, and the next
    step. update its table when a stage starts, ends, or merges.

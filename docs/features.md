@@ -616,7 +616,7 @@ change. the state is of 2026-11-21. the file of each module is in the
 - native Settings session adapter: `im-app/src/native_settings.rs` provides
   flow/generation-bound presentation and authorization over the existing
   session. worker replies are request-bound; secrets stay out of ordinary
-  snapshots. the native navigation shell is connected; its preference and
+  snapshots. native navigation, Appearance, and Connection are connected;
   device controls are still in progress. the bounded JSON codec pages
   server/transfer rows and rejects foreign or changed cursors. tests:
   `native_settings::tests` in `im-app`, including late completion, lock,
@@ -1247,27 +1247,36 @@ change. the state is of 2026-11-21. the file of each module is in the
   shows locally once the pending group change is saved. tap a member row
   for details or hold it for its context menu. the Info panel keeps leave
   and delete confirmations.
-- iOS Settings: [devices.rs][ios-views-devices-rs] shows the version and
-  device linking. [appearance.rs][ios-views-appearance-rs] supplies app
-  background tint and per-chat overrides. the encrypted appearance record
-  keeps an automatic circle color for each chat on this device. the worker
-  loads this record at unlock, before the chat screen opens or the first
-  network sync starts. chats choose a least-used color. only a per-chat
-  choice overrides it. chat Settings also holds the local name, the shared
-  group title for members with the edit right, and admin rights for the
-  group owner. settings sheets open in the center, scroll inside, and close
-  on a downward swipe on the handle or a tap outside. a view test checks
-  scrolling and both ways to dismiss in a short viewport. the phone uses
-  shared pill buttons and fields from [mod.rs][ios-views-mod-rs]. the app
-  state previews color changes immediately and retains the latest choice
-  while the worker saves earlier changes. tests cover a failed save,
-  reopening the profile, and resetting to the inherited color. the composer
-  and search share the phone field style with a focus ring. a GUI test
-  checks composer and Send height.
+- iOS app Settings uses [native navigation](../apps/ios/native/Settings.m)
+  for Appearance, Connection, Notifications, and code warning. device
+  operations are still in progress. native theme writes use
+  [the serial writer](../crates/im-gui/src/model/preferences.rs), with
+  completion before selection changes. the same writer owns iOS identity
+  preference updates. tests: `model::preferences::tests`, Settings native
+  contract/UI tests, and
+  `settings_connection_does_not_confirm_old_health_after_resume`.
+  independent bridge ownership keeps choices available during another
+  settings operation. `native_bridge_failure_consumes_its_ahead_ticket`
+  checks error cleanup. [appearance.rs][ios-views-appearance-rs] supplies
+  the shared palette and per-chat overrides. the encrypted appearance
+  record keeps an automatic circle color for each chat on this device. the
+  worker loads this record at unlock, before the chat screen opens or the
+  first network sync starts. chats choose a least-used color. only a
+  per-chat choice overrides it. chat Settings also holds the local name,
+  the shared group title for members with the edit right, and admin rights
+  for the group owner. chat Settings sheets open in the center, scroll
+  inside, and close on a downward swipe on the handle or a tap outside. a
+  view test checks scrolling and both ways to dismiss in a short viewport.
+  the phone uses shared pill buttons and fields from
+  [mod.rs][ios-views-mod-rs]. the app state previews color changes
+  immediately and retains the latest choice while the worker saves earlier
+  changes. tests cover a failed save, reopening the profile, and resetting
+  to the inherited color. the composer and search share the phone field
+  style with a focus ring. a GUI test checks composer and Send height.
 - iOS sheet dismissal: [mod.rs][ios-views-mod-rs] places the close cross in
-  the title row. settings fade in and out at the center and keep the title
-  row visible while the content scrolls. the Info back button and swipe
-  share the rightward exit animation.
+  the title row. chat Settings fades in and out at the center and keeps the
+  title row visible while the content scrolls. the Info back button and
+  swipe share the rightward exit animation.
 - successful profile unlock opens the chat view without a notice. unlock
   failures still show their error.
 - iOS biometric lifecycle: the password screen has a switch for future

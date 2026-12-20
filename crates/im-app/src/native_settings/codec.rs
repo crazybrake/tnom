@@ -21,6 +21,8 @@ const PAGE: usize = 64;
 pub struct UiContext {
     pub version: String,
     pub theme: u32,
+    pub palette: Vec<(String, u32)>,
+    pub tor_hint: String,
     pub notifications: bool,
     pub biometrics: bool,
     pub preference_pending: bool,
@@ -30,6 +32,9 @@ pub struct UiContext {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
+    Theme {
+        choice: u32,
+    },
     CodeWarning {
         on: bool,
     },
@@ -58,6 +63,20 @@ enum Input {
         collection: String,
         cursor: String,
     },
+}
+
+/// Platform preferences use a separate serial writer, not the core worker.
+pub fn theme_request(bytes: &[u8]) -> Result<Option<u32>, &'static str> {
+    if bytes.len() > MAX_REQUEST {
+        return Err("Settings request is too large");
+    }
+    let input: Input = serde_json::from_slice(bytes)
+        .map_err(|_| "Invalid settings request")?;
+    match input {
+        Input::Theme { choice } if choice <= 2 => Ok(Some(choice)),
+        Input::Theme { .. } => Err("Invalid theme choice"),
+        _ => Ok(None),
+    }
 }
 
 /// No partial writes, including between the size and copy calls.
@@ -107,6 +126,11 @@ impl SettingsPresentation {
             transfers: 0,
             shown_revisions: None,
         })
+    }
+    pub fn begin_preference(&mut self) -> u64 {
+        self.error = None;
+        self.last_request = super::token();
+        self.last_request
     }
     pub fn token(&self) -> u64 {
         self.flow.token()
@@ -167,6 +191,10 @@ impl SettingsPresentation {
             return false;
         };
         let request = match input {
+            Input::Theme { .. } => {
+                self.error = Some("Invalid native theme request");
+                return false;
+            }
             Input::CodeWarning { on } => SettingsRequest::CodeWarning(on),
             Input::Bridges { mode } => match mode.as_str() {
                 "off" => SettingsRequest::Bridges(Bridges::Off),
@@ -289,42 +317,151 @@ impl SettingsPresentation {
         if self.transfers >= shot.transfers.len() {
             self.transfers = 0;
         }
-        let authorization = self.authorization.as_ref().map(|(request, kind)| match kind {
-            AuthorizationKind::Link => json!({"request": request, "kind":"link"}),
-            AuthorizationKind::Remove(leaf) => json!({"request":request, "kind":"remove", "leaf":leaf}),
-        });
-        let servers: Vec<_> = shot.servers.iter().skip(self.servers).take(PAGE)
-            .map(|g| json!({"key":g.key, "label":g.label, "status":g.status})).collect();
-        let transfers: Vec<_> = shot.transfers.iter().skip(self.transfers).take(PAGE)
-            .map(|t| json!({"chat":t.chat, "label":t.label, "status":t.status})).collect();
+        let authorization = self.authorization.as_ref().map(
+            |(request, kind)| match kind {
+                AuthorizationKind::Link => json!({
+                    "request": request, "kind": "link"
+                }),
+                AuthorizationKind::Remove(leaf) => json!({
+                    "request": request, "kind": "remove", "leaf": leaf
+                }),
+            },
+        );
+        let servers: Vec<_> = shot
+            .servers
+            .iter()
+            .skip(self.servers)
+            .take(PAGE)
+            .map(|g| {
+                json!({
+                    "key": g.key, "label": g.label, "status": g.status
+                })
+            })
+            .collect();
+        let transfers: Vec<_> = shot
+            .transfers
+            .iter()
+            .skip(self.transfers)
+            .take(PAGE)
+            .map(|t| {
+                json!({
+                    "chat": t.chat, "label": t.label, "status": t.status
+                })
+            })
+            .collect();
         let devices: Vec<_> = shot
             .devices
             .iter()
             .map(|d| {
-                json!({"leaf":d.leaf, "name":clean_text(&d.name),
-            "this":d.this, "primary":d.primary, "added_at":d.added_at})
+                json!({
+                    "leaf": d.leaf,
+                    "name": clean_text(&d.name),
+                    "this": d.this,
+                    "primary": d.primary,
+                    "added_at": d.added_at
+                })
             })
             .collect();
-        let confirmation = shot.confirmation.map(|c| json!({"name":c.name, "display_name":clean_text(&c.name), "sas":c.sas, "expires_at":c.expires_at}));
+        let confirmation = shot.confirmation.map(|c| {
+            json!({
+                "name": c.name,
+                "display_name": clean_text(&c.name),
+                "sas": c.sas,
+                "expires_at": c.expires_at
+            })
+        });
+        let palette: Vec<_> = ui
+            .palette
+            .iter()
+            .map(|(name, color)| json!({"name":name, "color":color}))
+            .collect();
+        let bridge_mode = match shot.bridges {
+            Bridges::Off => "off",
+            Bridges::Snowflake => "snowflake",
+            Bridges::Lines(_) => "lines",
+        };
+        let error = self
+            .error
+            .map(str::to_owned)
+            .or_else(|| shot.error.map(str::to_owned))
+            .or_else(|| ui.preference_error.clone());
+        let previous_servers = self
+            .servers
+            .checked_sub(PAGE)
+            .map(|offset| {
+                cursor(
+                    self.token(),
+                    server_revision,
+                    offset,
+                    shot.servers.len(),
+                )
+            })
+            .unwrap_or(Value::Null);
+        let previous_transfers = self
+            .transfers
+            .checked_sub(PAGE)
+            .map(|offset| {
+                cursor(
+                    self.token(),
+                    transfer_revision,
+                    offset,
+                    shot.transfers.len(),
+                )
+            })
+            .unwrap_or(Value::Null);
+        let next_servers = cursor(
+            self.token(),
+            server_revision,
+            self.servers + PAGE,
+            shot.servers.len(),
+        );
+        let next_transfers = cursor(
+            self.token(),
+            transfer_revision,
+            self.transfers + PAGE,
+            shot.transfers.len(),
+        );
         let value = json!({
-            "version":ui.version, "theme":ui.theme, "notifications":ui.notifications,
-            "biometrics":ui.biometrics, "preference_pending":ui.preference_pending,
-            "connection":shot.connection, "tor":shot.tor, "bridge_mode": match shot.bridges { Bridges::Off=>"off", Bridges::Snowflake=>"snowflake", Bridges::Lines(_)=>"lines" },
-            "code_warning":shot.code_warning, "background":shot.background,
-            "servers":servers, "devices":devices, "transfers":transfers,
-            "history":shot.history, "history_details":shot.history_details, "retry_history":shot.retry_history,
-            "link_problem":shot.link_problem, "can_join":shot.can_join, "busy":shot.busy,
-            "request":shot.request, "authorization":authorization, "has_code":shot.has_code,
-            "confirmation":confirmation, "sas":shot.sas, "expires_at":shot.expires_at,
-            "error":self.error.map(str::to_owned).or_else(|| shot.error.map(str::to_owned)).or_else(|| ui.preference_error.clone()),
-            "next_servers":cursor(self.token(),server_revision,self.servers+PAGE,shot.servers.len()),
-            "previous_servers": if self.servers == 0 { Value::Null } else { cursor(self.token(),server_revision,self.servers-PAGE,shot.servers.len()) },
-            "next_transfers":cursor(self.token(),transfer_revision,self.transfers+PAGE,shot.transfers.len()),
-            "previous_transfers": if self.transfers == 0 { Value::Null } else { cursor(self.token(),transfer_revision,self.transfers-PAGE,shot.transfers.len()) },
+            "version": ui.version,
+            "theme": ui.theme,
+            "palette": palette,
+            "tor_hint": ui.tor_hint,
+            "notifications": ui.notifications,
+            "biometrics": ui.biometrics,
+            "preference_pending": ui.preference_pending,
+            "connection": shot.connection,
+            "tor": shot.tor,
+            "bridge_mode": bridge_mode,
+            "code_warning": shot.code_warning,
+            "background": shot.background,
+            "servers": servers,
+            "devices": devices,
+            "transfers": transfers,
+            "history": shot.history,
+            "history_details": shot.history_details,
+            "retry_history": shot.retry_history,
+            "link_problem": shot.link_problem,
+            "can_join": shot.can_join,
+            "busy": shot.busy,
+            "request": shot.request,
+            "authorization": authorization,
+            "has_code": shot.has_code,
+            "confirmation": confirmation,
+            "sas": shot.sas,
+            "expires_at": shot.expires_at,
+            "error": error,
+            "next_servers": next_servers,
+            "previous_servers": previous_servers,
+            "next_transfers": next_transfers,
+            "previous_transfers": previous_transfers
         });
         let bytes = serde_json::to_vec(&value).ok()?;
         Some(if bytes.len() > MAX_SNAPSHOT {
-            br#"{"overflow":true,"error":"Settings data is too large to display. Try another page."}"#.to_vec()
+            serde_json::to_vec(&json!({
+                "overflow": true,
+                "error": "Settings data is too large. Try another page."
+            }))
+            .ok()?
         } else {
             bytes
         })
@@ -380,6 +517,23 @@ mod tests {
     }
 
     #[test]
+    fn settings_codec_accepts_only_three_platform_theme_choices() {
+        for choice in 0..=2 {
+            let bytes = serde_json::to_vec(
+                &json!({"op":"theme", "choice":choice}),
+            )
+            .unwrap();
+            assert_eq!(theme_request(&bytes).unwrap(), Some(choice));
+        }
+        assert!(theme_request(br#"{"op":"theme","choice":3}"#).is_err());
+        assert!(theme_request(&vec![b'x'; 65537]).is_err());
+        assert_eq!(
+            theme_request(br#"{"op":"history_retry"}"#).unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn settings_codec_does_not_write_a_partial_snapshot() {
         let mut output = [9u8; 2];
         assert_eq!(copy_snapshot(b"hello", &mut output), 5);
@@ -429,7 +583,11 @@ mod tests {
             &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
         )
         .unwrap();
-        let action = serde_json::to_vec(&json!({"op":"page", "collection":"servers", "cursor":first["next_servers"]})).unwrap();
+        let action = serde_json::to_vec(&json!({
+            "op":"page", "collection":"servers",
+            "cursor":first["next_servers"]
+        }))
+        .unwrap();
         assert!(ui.request(&mut session, &action));
         session.state.snapshot.gateways.insert(0, server(99));
         let changed: Value = serde_json::from_slice(

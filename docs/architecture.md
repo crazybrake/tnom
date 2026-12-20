@@ -170,6 +170,14 @@ revision, so a changed collection restarts its page and rejects an old
 cursor. snapshots do not notify GPUI observers just because UIKit read
 unchanged data.
 
+native iOS theme persistence runs on one serial preference writer beside
+`GuiSettings`. iOS identity preference writes use that writer too; no lock
+is held during disk work. each submission has its own reply channel. the
+host polls completion without waiting and applies a theme only after a
+successful save. closed flows do not receive late errors. bridge choices
+have a separate latest-request owner, so a waiting device operation does
+not block the independent Tor control path or lose its own completion.
+
 the worker sends `Event::Connecting(true)` before each `Client::sync` and
 `Event::Connecting(false)` after it, including cancelled or failed passes.
 `AppState::connecting` records this in-memory attempt boundary. a new open

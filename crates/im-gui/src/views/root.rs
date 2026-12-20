@@ -72,6 +72,10 @@ impl Root {
         let settings = self.flow.settings();
         im_app::native_settings::codec::UiContext {
             version: super::about::version_text(),
+            palette: super::appearance::PALETTE
+                .map(|(name, color)| (name.to_owned(), color))
+                .to_vec(),
+            tor_hint: super::tor::TOR_HINT.to_owned(),
             theme: match super::phone_theme::choice(cx) {
                 crate::model::settings::ThemePreference::System => 0,
                 crate::model::settings::ThemePreference::Light => 1,
@@ -787,21 +791,21 @@ impl Root {
                 };
                 let platform = self.platform.clone();
                 let profile = self.profile.clone();
-                let keychain_profile = profile.clone();
+                let preferences = self.bridge.read(cx).preferences.clone();
                 let save = cx.background_spawn(async move {
-                    platform.save_password(&keychain_profile, &password)
+                    platform.save_password(&profile, &password)
+                        .map_err(|_| "Keychain entry not saved")?;
+                    if let Some(writer) = preferences {
+                        writer.write(crate::model::preferences::PreferenceChange::TouchId(true))?
+                            .recv().unwrap_or(Err("Preference writer stopped"))
+                    } else {
+                        GuiSettings::update(&profile, |settings| settings.touch_id = true)
+                            .map_err(|_| "gui.json not saved")
+                    }
                 });
                 cx.spawn(async move |this, cx| {
-                    if let Err(error) = save.await {
-                        tracing::warn!(?error, "Keychain entry not saved");
-                        return;
-                    }
-                    let saved =
-                        GuiSettings::update(&profile, |settings| {
-                            settings.touch_id = true;
-                        });
-                    if saved.is_err() {
-                        tracing::warn!("gui.json not saved");
+                    if let Err(reason) = save.await {
+                        tracing::warn!(reason);
                         return;
                     }
                     let _ = this.update(cx, |root, cx| {
@@ -821,12 +825,31 @@ impl Root {
             }
             Step::SaveSettings => {
                 let flow = self.flow.settings();
-                let saved = GuiSettings::update(&self.profile, |s| {
-                    s.touch_id = flow.touch_id;
-                    s.show_text = flow.show_text;
-                });
-                if saved.is_err() {
-                    tracing::warn!("gui.json not saved");
+                if let Some(writer) =
+                    self.bridge.read(cx).preferences.clone()
+                {
+                    let reply = writer.write(crate::model::preferences::PreferenceChange::Identity {
+                        touch_id: flow.touch_id, show_text: flow.show_text,
+                    });
+                    cx.background_spawn(async move {
+                        let saved = reply.and_then(|reply| {
+                            reply.recv().unwrap_or(Err(
+                                "Preference writer stopped",
+                            ))
+                        });
+                        if let Err(reason) = saved {
+                            tracing::warn!(reason);
+                        }
+                    })
+                    .detach();
+                } else {
+                    let saved = GuiSettings::update(&self.profile, |s| {
+                        s.touch_id = flow.touch_id;
+                        s.show_text = flow.show_text;
+                    });
+                    if saved.is_err() {
+                        tracing::warn!("gui.json not saved");
+                    }
                 }
             }
         }

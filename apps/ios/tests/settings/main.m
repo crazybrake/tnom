@@ -27,6 +27,14 @@ bool im_ios_settings_action(uint64_t token, const uint8_t *input,
         [NSData dataWithBytes:input length:length] options:0 error:nil];
     if ([request[@"op"] isEqual:@"code_warning"])
         fixtureData[@"code_warning"] = request[@"on"];
+    if ([request[@"op"] isEqual:@"theme"])
+        fixtureData[@"theme"] = request[@"choice"];
+    if ([request[@"op"] isEqual:@"bridges"])
+        fixtureData[@"bridge_mode"] = request[@"mode"];
+    if ([request[@"op"] isEqual:@"background"])
+        fixtureData[@"background"] = request[@"color"];
+    if ([request[@"op"] isEqual:@"add_bridge"])
+        fixtureData[@"tor"] = @[@"Bridge line added"];
     return request != nil;
 }
 void im_ios_settings_close(uint64_t token) {

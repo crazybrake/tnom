@@ -3,7 +3,8 @@
 
 @interface ImSettings ()
 @property(nonatomic, weak) UINavigationController *navigation;
-@property(nonatomic, weak) id<UINavigationControllerDelegate> previousDelegate;
+@property(nonatomic, weak)
+    id<UINavigationControllerDelegate> previousDelegate;
 @property(nonatomic) BOOL previousBarHidden;
 @property(nonatomic) uint64_t token;
 @property(nonatomic) BOOL closing;
@@ -34,7 +35,8 @@ static id Value(NSDictionary *data, NSString *key) {
     return [result isKindOfClass:NSDictionary.class] ? result : nil;
 }
 - (void)openSource:(uint64_t)source {
-    if (self.isShowing || self.closing || self.navigation.transitionCoordinator ||
+    if (self.isShowing || self.closing ||
+        self.navigation.transitionCoordinator ||
         self.navigation.viewControllers.count != 1) return;
     self.token = im_ios_settings_open(source);
     if (!self.token) return;
@@ -102,7 +104,8 @@ static id Value(NSDictionary *data, NSString *key) {
         if (!owner || owner.isShowing) return;
         UIViewController *root =
             owner.navigation.viewControllers.firstObject;
-        if (root) [owner.navigation setViewControllers:@[root] animated:NO];
+        if (root) [owner.navigation setViewControllers:@[root]
+            animated:NO];
         owner.closing = NO;
     };
     if (transition) [transition animateAlongsideTransition:nil
@@ -115,18 +118,37 @@ static id Value(NSDictionary *data, NSString *key) {
     willShowViewController:(UIViewController *)controller
                   animated:(BOOL)animated {
     [navigation setNavigationBarHidden:
-        ![controller isKindOfClass:ImSettingsPage.class] animated:animated];
+        ![controller isKindOfClass:ImSettingsPage.class]
+        animated:animated];
 }
 - (void)navigationController:(UINavigationController *)navigation
     didShowViewController:(UIViewController *)controller
                  animated:(BOOL)animated {
-    if (![controller isKindOfClass:ImSettingsPage.class]) [self finish];
+    if (![controller isKindOfClass:ImSettingsPage.class])
+        [self finish];
+}
+@end
+
+@interface ImSettingsField : UITextField
+@property(nonatomic, weak) ImSettingsPage *page;
+@end
+@implementation ImSettingsField
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    UIKeyCommand *back = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape
+        modifierFlags:0 action:@selector(settingsBack:)];
+    back.wantsPriorityOverSystemBehavior = YES;
+    return [(super.keyCommands ?: @[]) arrayByAddingObject:back];
+}
+- (void)settingsBack:(UIKeyCommand *)command {
+    [self.page.navigationController popViewControllerAnimated:
+        !UIAccessibilityIsReduceMotionEnabled()];
 }
 @end
 
 @interface ImSettingsPage ()
 @property(nonatomic, strong) NSArray<NSDictionary *> *shownRows;
 @property(nonatomic, strong) UILabel *errorLabel;
+@property(nonatomic, strong) UISwitch *codeWarning;
 @end
 
 @implementation ImSettingsPage
@@ -146,7 +168,26 @@ static id Value(NSDictionary *data, NSString *key) {
     self.errorLabel.numberOfLines = 0;
     self.errorLabel.textColor = UIColor.systemRedColor;
     self.errorLabel.accessibilityIdentifier = @"settings-error";
+    if ([self.kind isEqual:@"connection"])
+        self.bridgeLine = [self field:@"settings-bridge-input"
+            placeholder:@"obfs4 ... or webtunnel ..." secure:NO];
     [self refresh];
+}
+- (UITextField *)field:(NSString *)identifier
+           placeholder:(NSString *)placeholder secure:(BOOL)secure {
+    ImSettingsField *field = [ImSettingsField new];
+    field.page = self;
+    field.delegate = self;
+    field.placeholder = placeholder;
+    field.accessibilityIdentifier = identifier;
+    field.accessibilityLabel = placeholder;
+    field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    field.adjustsFontForContentSizeCategory = YES;
+    field.secureTextEntry = secure;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.returnKeyType = UIReturnKeyDone;
+    return field;
 }
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (NSArray<UIKeyCommand *> *)keyCommands {
@@ -167,14 +208,43 @@ static id Value(NSDictionary *data, NSString *key) {
           @"push":@"appearance"},
         @{@"id":@"settings-notifications", @"title":@"Notifications"},
         @{@"id":@"settings-connection", @"title":@"Connection",
-          @"detail":Value(data, @"connection") ?: @"", @"push":@"connection"},
+          @"detail":Value(data, @"connection") ?: @"",
+          @"push":@"connection"},
         @{@"id":@"settings-devices", @"title":@"Devices",
           @"push":@"devices"},
         @{@"id":@"settings-code-warning",
           @"title":@"Warn before a code goes into a chat"}
     ];
     NSMutableArray *rows = [NSMutableArray new];
+    if ([self.kind isEqual:@"appearance"]) {
+        NSArray *names = @[@"System", @"Light", @"Dark"];
+        NSArray *ids = @[@"system", @"light", @"dark"];
+        for (NSUInteger n = 0; n < names.count; ++n)
+            [rows addObject:@{@"id":[@"settings-theme-"
+                stringByAppendingString:ids[n]], @"title":names[n],
+                @"theme":@(n), @"detail":@"Appearance"}];
+        [rows addObject:@{@"id":@"settings-background-default",
+            @"title":@"Default background", @"color":NSNull.null}];
+        for (NSDictionary *color in data[@"palette"])
+            [rows addObject:@{@"id":[@"settings-background-"
+                stringByAppendingString:color[@"name"]],
+                @"title":[color[@"name"] stringByAppendingString:
+                    @" background"], @"color":color[@"color"]}];
+    }
     if ([self.kind isEqual:@"connection"]) {
+        [rows addObject:@{@"id":@"settings-connection-summary",
+            @"title":@"Servers",
+            @"detail":Value(data,@"connection") ?: @""}];
+        [rows addObject:@{@"id":@"settings-bridge-off",
+            @"title":@"No bridge", @"bridge":@"off"}];
+        [rows addObject:@{@"id":@"settings-bridge-snowflake",
+            @"title":@"Snowflake", @"bridge":@"snowflake"}];
+        [rows addObject:@{@"id":@"settings-bridge-line", @"title":@"",
+            @"field":self.bridgeLine}];
+        [rows addObject:@{@"id":@"settings-add-bridge",
+            @"title":@"Add bridge line"}];
+        if (Value(data,@"tor_hint")) [rows addObject:@{
+            @"id":@"settings-tor-hint", @"title":data[@"tor_hint"]}];
         NSUInteger n = 0;
         for (NSString *line in data[@"tor"])
             [rows addObject:@{@"id":[NSString stringWithFormat:
@@ -184,7 +254,8 @@ static id Value(NSDictionary *data, NSString *key) {
                 server[@"key"]], @"title":server[@"label"],
                 @"detail":server[@"status"]}];
         for (NSString *direction in @[@"previous", @"next"]) {
-            NSString *key = [direction stringByAppendingString:@"_servers"];
+            NSString *key = [direction
+                stringByAppendingString:@"_servers"];
             if (Value(data, key)) [rows addObject:@{@"id":key,
                 @"title":[direction isEqual:@"next"]
                     ? @"Next servers" : @"Previous servers",
@@ -194,7 +265,8 @@ static id Value(NSDictionary *data, NSString *key) {
     if ([self.kind isEqual:@"devices"])
         for (NSDictionary *device in data[@"devices"])
             [rows addObject:@{@"id":device[@"leaf"],
-                @"title":device[@"name"], @"detail":[device[@"this"] boolValue]
+                @"title":device[@"name"],
+                @"detail":[device[@"this"] boolValue]
                     ? @"This device" : @"Linked device"}];
     return rows;
 }
@@ -237,9 +309,85 @@ static id Value(NSDictionary *data, NSString *key) {
         UITableViewCellAccessoryDisclosureIndicator :
         UITableViewCellAccessoryNone;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    cell.userInteractionEnabled = YES;
+    cell.accessibilityTraits = UIAccessibilityTraitNone;
+    cell.isAccessibilityElement = YES;
+    if (row[@"field"]) {
+        UITextField *field = row[@"field"];
+        field.frame = CGRectMake(0, 0,
+            MAX(80, self.tableView.bounds.size.width - 72),
+            MAX(44, field.font.lineHeight + 16));
+        if (cell.accessoryView != field) cell.accessoryView = field;
+        cell.isAccessibilityElement = NO;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return;
+    }
+    if ([row[@"id"] isEqual:@"settings-code-warning"]) {
+        if (!self.codeWarning) {
+            self.codeWarning = [UISwitch new];
+            self.codeWarning.accessibilityIdentifier =
+                @"settings-code-warning-switch";
+            self.codeWarning.accessibilityLabel = row[@"title"];
+            [self.codeWarning addTarget:self action:@selector(warning:)
+                forControlEvents:UIControlEventValueChanged];
+        }
+        self.codeWarning.enabled = ![self.owner.data[@"busy"] boolValue];
+        if (self.codeWarning.enabled)
+            self.codeWarning.on =
+                [self.owner.data[@"code_warning"] boolValue];
+        cell.accessoryView = self.codeWarning;
+        cell.isAccessibilityElement = NO;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return;
+    }
+    cell.accessoryView = nil;
+    BOOL chosen = NO;
+    if (row[@"theme"]) {
+        chosen = [row[@"theme"] isEqual:self.owner.data[@"theme"]];
+        cell.userInteractionEnabled =
+            ![self.owner.data[@"preference_pending"] boolValue];
+        if (!cell.userInteractionEnabled)
+            cell.detailTextLabel.text = @"Saving appearance…";
+    }
+    if (row[@"color"]) {
+        chosen = [row[@"color"] isEqual:
+            self.owner.data[@"background"] ?: NSNull.null];
+        if ([self.owner.data[@"busy"] boolValue]) {
+            cell.userInteractionEnabled = NO;
+            cell.detailTextLabel.text = @"Waiting for the current operation…";
+        }
+    }
+    if (row[@"bridge"]) chosen = [row[@"bridge"] isEqual:
+        self.owner.data[@"bridge_mode"]];
+    if (chosen) {
+        cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        cell.accessibilityTraits |= UIAccessibilityTraitSelected;
+    }
+    if (!cell.userInteractionEnabled)
+        cell.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
+}
+- (CGFloat)tableView:(UITableView *)tableView
+    heightForRowAtIndexPath:(NSIndexPath *)path {
+    UITextField *field = self.shownRows[path.row][@"field"];
+    return field ? MAX(44, field.font.lineHeight + 24)
+        : UITableViewAutomaticDimension;
+}
+- (void)warning:(UISwitch *)control {
+    if (![self.owner run:@{@"op":@"code_warning", @"on":@(control.on)}])
+        [self refresh];
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    if (field == self.bridgeLine) [self addBridge];
+    return NO;
+}
+- (void)addBridge {
+    if ([self.owner run:@{@"op":@"add_bridge",
+        @"line":self.bridgeLine.text ?: @""}]) self.bridgeLine.text = @"";
 }
 - (NSInteger)tableView:(UITableView *)tableView
-    numberOfRowsInSection:(NSInteger)section { return self.shownRows.count; }
+    numberOfRowsInSection:(NSInteger)section {
+    return self.shownRows.count;
+}
 - (UITableViewCell *)tableView:(UITableView *)tableView
         cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:
@@ -252,7 +400,8 @@ static id Value(NSDictionary *data, NSString *key) {
 }
 - (NSString *)tableView:(UITableView *)tableView
     titleForFooterInSection:(NSInteger)section {
-    return [self.kind isEqual:@"root"] ? self.owner.data[@"version"] : nil;
+    return [self.kind isEqual:@"root"]
+        ? self.owner.data[@"version"] : nil;
 }
 - (void)tableView:(UITableView *)tableView
     didSelectRowAtIndexPath:(NSIndexPath *)path {
@@ -260,7 +409,14 @@ static id Value(NSDictionary *data, NSString *key) {
     [self select:self.shownRows[path.row]];
 }
 - (void)select:(NSDictionary *)row {
-    if (row[@"push"]) [self.owner show:row[@"push"]];
+    if (row[@"theme"]) [self.owner run:@{@"op":@"theme",
+        @"choice":row[@"theme"]}];
+    else if (row[@"color"]) [self.owner run:@{@"op":@"background",
+        @"color":row[@"color"]}];
+    else if (row[@"bridge"]) [self.owner run:@{@"op":@"bridges",
+        @"mode":row[@"bridge"]}];
+    else if ([row[@"id"] isEqual:@"settings-add-bridge"]) [self addBridge];
+    else if (row[@"push"]) [self.owner show:row[@"push"]];
     else if ([row[@"id"] isEqual:@"settings-notifications"])
         im_native_notification_settings();
     else if (row[@"page"]) [self.owner run:@{@"op":@"page",

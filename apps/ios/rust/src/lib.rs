@@ -40,6 +40,8 @@ thread_local! {
 }
 
 struct Shared {
+    theme_write: Option<settings::ThemeWrite>,
+    theme_error: Option<(u64, u64, &'static str)>,
     settings: Option<im_app::native_settings::codec::SettingsPresentation>,
     bridge: Entity<Bridge>,
     screen: Entity<PhoneRoot>,
@@ -191,6 +193,8 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
                     status_dark: None,
                 });
                 cx.set_global(Shared {
+                    theme_write: None,
+                    theme_error: None,
                     settings: None,
                     bridge,
                     screen: screen.clone(),
@@ -568,6 +572,7 @@ pub unsafe extern "C" fn im_ios_open_url(
 #[no_mangle]
 pub extern "C" fn im_ios_poll() -> bool {
     update(|cx| {
+        settings::poll_preferences(cx);
         let Some(shared) = cx.try_global::<Shared>() else { return false };
         let (bridge, screen) =
             (shared.bridge.clone(), shared.screen.clone());

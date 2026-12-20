@@ -167,6 +167,8 @@ struct InvitationOutput {
 }
 
 pub struct AppState {
+    pub(crate) settings_background: Option<Option<u32>>,
+    pub(crate) settings_bridges_pending: Option<(ViewId, u64)>,
     pub(crate) profile_generation: u64,
     pub(crate) settings_pending: Option<(ViewId, u64)>,
     pub phase: Phase,
@@ -261,6 +263,8 @@ impl AppState {
         Self {
             profile_generation: 0,
             settings_pending: None,
+            settings_background: None,
+            settings_bridges_pending: None,
             phase: Phase::Locked { first },
             snapshot: Snapshot {
                 chats: Vec::new(),
@@ -1340,20 +1344,41 @@ impl AppState {
         self.current = ViewId::MAIN;
     }
 
+    pub(crate) fn preview_settings_background(
+        &mut self,
+        color: Option<u32>,
+    ) {
+        self.settings_background = Some(color);
+        self.refresh_appearance();
+    }
+
     fn refresh_appearance(&mut self) {
         self.appearance.clone_from(&self.saved_appearance);
         for (chat, field, color) in &self.pending_appearance {
             self.appearance.set(chat.as_deref(), *field, *color);
+        }
+        if let Some(color) = self.settings_background {
+            self.appearance.set(None, AppearanceField::Background, color);
         }
     }
 
     fn apply_current(&mut self, event: Event) {
         match event {
             Event::NativeSettings { view, request, result } => {
-                if self.settings_pending != Some((view, request)) {
+                let bridges =
+                    self.settings_bridges_pending == Some((view, request));
+                if !bridges
+                    && self.settings_pending != Some((view, request))
+                {
                     return;
                 }
-                self.settings_pending = None;
+                if bridges {
+                    self.settings_bridges_pending = None;
+                } else {
+                    self.settings_pending = None;
+                    self.settings_background = None;
+                    self.refresh_appearance();
+                }
                 let result = result.map(|applied| {
                     self.adopt(applied.snapshot);
                     if let Some(appearance) = applied.appearance {
@@ -1371,11 +1396,16 @@ impl AppState {
                             output.settings_code = code;
                         }
                     });
-                    output.settings_result =
-                        Some(crate::native_settings::SettingsCompletion {
-                            request,
-                            result,
-                        });
+                    if bridges {
+                        output.settings_bridge_error = result.err();
+                    } else {
+                        output.settings_result = Some(
+                            crate::native_settings::SettingsCompletion {
+                                request,
+                                result,
+                            },
+                        );
+                    }
                 }
             }
             Event::AccessAnswerFailed(chat, message) => {

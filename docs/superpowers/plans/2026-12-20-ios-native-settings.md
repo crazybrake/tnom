@@ -17,12 +17,12 @@ the adapter and its tests have no dependency on GPUI.
 
 ## status
 
-approved for inline execution on 2026-12-20 on `feat/ios-usability`. task 1
-is complete (351 app tests and scoped Clippy). task 2 is complete: 14
-adapter/codec tests, 544 GUI tests (one ignored), four native checks,
-scoped Clippy, and the unsigned Simulator app build passed. task 3 is next.
-the branch contains the accepted native header controls and is not merged
-to `master`.
+approved for inline execution on 2026-12-20 on `feat/ios-usability`. tasks
+1 and 2 are committed (`2699f26`, `39feb9e`). task 3 is implemented: serial
+preferences, native Appearance/Connection, independent bridge ownership,
+and color preview with rollback. app, GUI, native Settings,
+notification-off checks, scoped Clippy, and a Simulator build passed.
+device operations and final acceptance remain. no merge or phone install.
 
 ## global constraints
 
@@ -191,23 +191,23 @@ initial theme value is loaded once with the existing profile startup, never
 on each poll. apply the returned value to both UIKit and the remaining GPUI
 screens. desktop persistence remains on its current path.
 
-- [ ] add preference tests for each theme, failed persistence, and a
+- [x] add preference tests for each theme, failed persistence, and a
       concurrent change to another GUI setting. add native cases showing
       that opening Settings/Notifications while disabled does not request
       consent or register delivery without the existing explicit opt-in
       action.
-- [ ] implement native theme selection, background color, and code-warning
+- [x] implement native theme selection, background color, and code-warning
       switch with existing defaults. use standard rows, switches, and
       buttons.
-- [ ] add `settings_connection_does_not_confirm_old_health_after_resume`;
+- [x] add `settings_connection_does_not_confirm_old_health_after_resume`;
       cover one failed and one healthy server. implement Connection using
       the adapter text, existing bridge validation, and errors above the
       keyboard. Return in Add bridge line performs the same action as its
       button.
-- [ ] verify a bridge choice remains actionable while the worker is busy,
+- [x] verify a bridge choice remains actionable while the worker is busy,
   using the existing independent Tor control path. a new snapshot must
   not reset bridge-line input or trigger another connection attempt.
-- [ ] run new preference/adapter tests, changed phone-theme tests,
+- [x] run new preference/adapter tests, changed phone-theme tests,
       `session::tests`, and native preference/Connection contract and UI
       cases. update usage defaults/examples and matching
       [iOS notes][ios-doc].

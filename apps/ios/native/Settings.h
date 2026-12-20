@@ -24,6 +24,8 @@ void im_ios_settings_close(uint64_t token);
 @property(nonatomic, weak) ImSettings *owner;
 @property(nonatomic, copy) NSString *kind;
 @property(nonatomic, strong) UITextField *bridgeLine;
+- (UITextField *)field:(NSString *)identifier
+           placeholder:(NSString *)placeholder secure:(BOOL)secure;
 - (NSArray<NSDictionary *> *)rows;
 - (void)select:(NSDictionary *)row;
 - (void)refresh;

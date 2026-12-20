@@ -7,6 +7,112 @@ use im_app::{
     session::Session,
 };
 
+use im_gui::model::{
+    preferences::PreferenceChange, settings::ThemePreference,
+};
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+pub(super) struct ThemeWrite {
+    flow: u64,
+    request: u64,
+    choice: ThemePreference,
+    result: Receiver<Result<(), &'static str>>,
+}
+
+pub(super) fn poll_preferences(cx: &mut gpui::App) {
+    let Some(shared) = cx.try_global::<Shared>() else {
+        return;
+    };
+    if !shared.screen.read(cx).active {
+        return;
+    }
+    let Some(pending) = &shared.theme_write else {
+        return;
+    };
+    let result = match pending.result.try_recv() {
+        Ok(result) => result,
+        Err(TryRecvError::Empty) => return,
+        Err(TryRecvError::Disconnected) => {
+            Err("Preference writer stopped")
+        }
+    };
+    let window = shared.window;
+    let Some(pending) = cx.global_mut::<Shared>().theme_write.take()
+    else {
+        return;
+    };
+    match result {
+        Ok(()) => {
+            cx.global_mut::<Shared>().theme_error = None;
+            let _ = window.update(cx, |_, window, cx| {
+                im_gui::views::apply_phone_theme(
+                    pending.choice,
+                    window,
+                    cx,
+                );
+            });
+        }
+        Err(reason) => {
+            cx.global_mut::<Shared>().theme_error =
+                Some((pending.flow, pending.request, reason))
+        }
+    }
+}
+
+fn write_theme(token: u64, choice: u32) -> bool {
+    let choice = match choice {
+        0 => ThemePreference::System,
+        1 => ThemePreference::Light,
+        2 => ThemePreference::Dark,
+        _ => return false,
+    };
+    let idle = update(|cx| {
+        cx.try_global::<Shared>().is_some_and(|s| s.theme_write.is_none())
+    })
+    .unwrap_or(false);
+    if !idle {
+        return false;
+    }
+    let request = with_settings(token, false, |settings, session| {
+        settings
+            .flow
+            .snapshot(session, 0)
+            .map(|_| settings.begin_preference())
+    })
+    .flatten();
+    let Some(request) = request else {
+        return false;
+    };
+    update(|cx| {
+        let Some(shared) = cx.try_global::<Shared>() else {
+            return false;
+        };
+        let writer = shared.bridge.read(cx).preferences.clone();
+        let result = writer
+            .ok_or("Preference writer is unavailable")
+            .and_then(|w| w.write(PreferenceChange::Theme(choice)));
+        match result {
+            Ok(result) => {
+                let shared = cx.global_mut::<Shared>();
+                shared.theme_error = None;
+                shared.theme_write = Some(ThemeWrite {
+                    flow: token,
+                    request,
+                    choice,
+                    result,
+                });
+                true
+            }
+            Err(reason) => {
+                cx.global_mut::<Shared>().theme_error =
+                    Some((token, request, reason));
+                false
+            }
+        }
+    })
+    .unwrap_or(false)
+}
+
 fn with_settings<T>(
     token: u64,
     notify: bool,
@@ -87,6 +193,16 @@ pub unsafe extern "C" fn im_ios_settings_snapshot(
     }
     context.notifications =
         unsafe { super::im_native_background_enabled() };
+    update(|cx| {
+        if let Some(shared) = cx.try_global::<Shared>() {
+            context.preference_pending = shared.theme_write.is_some();
+            context.preference_error = shared
+                .theme_error
+                .as_ref()
+                .filter(|(flow, _, _)| *flow == token)
+                .map(|(_, _, reason)| (*reason).to_owned());
+        }
+    });
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -119,6 +235,11 @@ pub unsafe extern "C" fn im_ios_settings_action(
         return false;
     }
     let bytes = unsafe { std::slice::from_raw_parts(input, length) };
+    if let Ok(Some(choice)) =
+        im_app::native_settings::codec::theme_request(bytes)
+    {
+        return write_theme(token, choice);
+    }
     with_settings(token, true, |settings, session| {
         settings.request(session, bytes)
     })

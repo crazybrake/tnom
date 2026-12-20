@@ -580,7 +580,7 @@ protection.
 owner decision confirmed on 2026-12-18: replace the iOS GPUI interface with
 native UIKit screens over the shared Rust core. migration is now the chosen
 direction, starting with Settings, then the chat list and chat screen. the
-current header-button defect remains an immediate repair. the
+native header controls were accepted on 2026-12-18. the
 [migration design](superpowers/specs/2026-12-18-ios-native-interface.md)
 defines stages and preservation requirements; no whole-client rewrite is
 claimed complete.
@@ -589,8 +589,9 @@ the
 [Settings implementation plan](superpowers/plans/2026-12-20-ios-native-settings.md)
 was prepared on 2026-12-20. it covers the session adapter, native Settings
 and its children, request ownership, and actual-host verification. the
-owner approved inline execution on 2026-12-20; the session adapter is in
-progress.
+owner approved inline execution on 2026-12-20. the session adapter, native
+navigation, Appearance, and Connection are implemented. device controls and
+final acceptance remain.
 
 the owner tried the iOS client with the GUI toolkit on 2026-11-14 and found
 that the input does not behave as a native field:

@@ -250,7 +250,9 @@ impl SettingsFlow {
                 && snapshot.link_sas.is_none(),
             busy: state.settings_pending.is_some(),
             request: result.map_or(0, |r| r.request),
-            error: result.and_then(|r| r.result.as_ref().err().copied()),
+            error: result
+                .and_then(|r| r.result.as_ref().err().copied())
+                .or(state.view_of(self.view)?.settings_bridge_error),
             confirmation: link.and_then(|l| {
                 l.request.as_ref().map(|(name, sas)| LinkConfirmation {
                     name: name.clone(),
@@ -294,7 +296,13 @@ impl SettingsFlow {
             self.authorization = None;
             return SettingsReply::Accepted(0);
         }
-        if session.state.settings_pending.is_some() {
+        if session.state.settings_pending.is_some()
+            && !matches!(
+                &request,
+                SettingsRequest::Bridges(_)
+                    | SettingsRequest::AddBridge(_)
+            )
+        {
             return SettingsReply::Rejected(
                 "A settings operation is in progress",
             );
@@ -487,6 +495,99 @@ mod tests {
     }
 
     #[test]
+    fn settings_connection_does_not_confirm_old_health_after_resume() {
+        let (mut session, _commands, events) = session();
+        let gateway = |id, problem| im_core::client::GatewayView {
+            confirmed: true,
+            key: im_core::client::ServerKey([id as u8; 32]),
+            remove_problem: None,
+            alias: None,
+            id,
+            name: format!("Server {id}"),
+            endpoint: String::new(),
+            registered: true,
+            can_create: true,
+            chat_tokens: 0,
+            problem,
+            halted: None,
+            halted_chat: None,
+            invite_balance: None,
+            invite_delayed: false,
+            self_group: false,
+        };
+        session.state.snapshot.gateways = vec![
+            gateway(1, None),
+            gateway(2, Some(im_core::client::Problem::Unavailable)),
+        ];
+        session.state.online = Some(true);
+        let flow = SettingsFlow::open(&mut session).unwrap();
+        let shot = flow.snapshot(&session, 0).unwrap();
+        assert_eq!(shot.servers[0].status, "Connected");
+        assert_eq!(
+            shot.servers[1].status,
+            "Unavailable · Retrying automatically"
+        );
+        session.set_network_active(false);
+        session.set_network_active(true);
+        events
+            .send(Event::Update(session.state.snapshot.clone(), true))
+            .unwrap();
+        session.tick();
+        assert!(flow
+            .snapshot(&session, 0)
+            .unwrap()
+            .servers
+            .iter()
+            .all(|g| g.status == "Checking connection…"));
+    }
+
+    #[test]
+    fn settings_bridge_completion_does_not_finish_another_request() {
+        let (mut session, commands, events) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        flow.dispatch(&mut session, SettingsRequest::CodeWarning(false));
+        let Command::NativeSettings { view, request: owned, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        flow.dispatch(
+            &mut session,
+            SettingsRequest::Bridges(Bridges::Snowflake),
+        );
+        let Command::NativeSettings { request: bridge, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        events
+            .send(Event::NativeSettings {
+                view,
+                request: bridge,
+                result: Err("Bridge preference was not saved"),
+            })
+            .unwrap();
+        session.tick();
+        assert!(flow.snapshot(&session, 0).unwrap().busy);
+        events
+            .send(Event::NativeSettings {
+                view,
+                request: owned,
+                result: Ok(SettingsApplied {
+                    snapshot: session.state.snapshot.clone(),
+                    appearance: None,
+                    bridges: None,
+                    code: None,
+                }),
+            })
+            .unwrap();
+        session.tick();
+        let shot = flow.snapshot(&session, 0).unwrap();
+        assert!(!shot.busy);
+        assert_eq!(shot.error, Some("Bridge preference was not saved"));
+    }
+
+    #[test]
     fn settings_survives_sync_updates() {
         let (mut session, _commands, events) = session();
         let flow = SettingsFlow::open(&mut session).unwrap();
@@ -528,6 +629,68 @@ mod tests {
         assert!(matches!(
             flow.dispatch(&mut session, SettingsRequest::BeginLink),
             SettingsReply::Rejected(_)
+        ));
+    }
+
+    #[test]
+    fn settings_background_previews_and_rolls_back_a_failed_save() {
+        let (mut session, commands, events) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        flow.dispatch(
+            &mut session,
+            SettingsRequest::Background(Some(0x1d4ed8)),
+        );
+        assert_eq!(
+            flow.snapshot(&session, 0).unwrap().background,
+            Some(0x1d4ed8)
+        );
+        let Command::NativeSettings { view, request, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        events
+            .send(Event::NativeSettings {
+                view,
+                request,
+                result: Err("Could not save the color"),
+            })
+            .unwrap();
+        session.tick();
+        assert_eq!(flow.snapshot(&session, 0).unwrap().background, None);
+        assert_eq!(
+            flow.snapshot(&session, 0).unwrap().error,
+            Some("Could not save the color")
+        );
+    }
+
+    #[test]
+    fn settings_bridge_choice_stays_actionable_during_an_owned_operation()
+    {
+        let (mut session, commands, _events) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        flow.dispatch(&mut session, SettingsRequest::CodeWarning(false));
+        assert!(matches!(
+            flow.dispatch(
+                &mut session,
+                SettingsRequest::Bridges(Bridges::Snowflake)
+            ),
+            SettingsReply::Accepted(_)
+        ));
+        assert_eq!(session.state.bridges, Bridges::Snowflake);
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            Command::NativeSettings {
+                operation: SettingsOperation::CodeWarning(false),
+                ..
+            }
+        ));
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            Command::NativeSettings {
+                operation: SettingsOperation::Bridges(Bridges::Snowflake),
+                ..
+            }
         ));
     }
 

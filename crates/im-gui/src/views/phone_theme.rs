@@ -20,7 +20,7 @@ pub(super) fn choice(cx: &App) -> ThemePreference {
         .map_or(ThemePreference::System, |s| s.choice)
 }
 
-pub(super) fn initialize(
+pub fn initialize(
     choice: ThemePreference,
     window: &mut Window,
     cx: &mut App,

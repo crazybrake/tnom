@@ -398,8 +398,8 @@ turns the warning off.
 ## own devices
 
 the iOS native Settings migration keeps the existing device operations and
-password/biometric policy. its native navigation is connected; preference
-and device controls remain in progress. it adds no new command or option.
+password/biometric policy. native Appearance and Connection are connected;
+device controls remain in progress. it adds no new command or option.
 
 a leaf binds to a person with `im.device.v1`, and `/device link` (or
 "Devices..." in the GUI) links a new device with a link code and a 6-digit
@@ -440,6 +440,26 @@ it cannot write to the log of your devices ("This device cannot write to
 the log of your devices. Another device may have taken it. Remove the
 devices that you do not trust."), and when a removal did not go through
 ("The removal of NAME did not go through. Try again.").
+
+## iOS Settings
+
+open Chats > ellipsis > Settings. Appearance offers System (default),
+Light, and Dark. for example, choose Dark and wait for Saving appearance to
+end. the choice is saved on this device. a failed save keeps the earlier
+choice and shows an error. Background starts at Default; the existing eight
+named colors remain available.
+
+Connection shows each server and the state of Tor. No bridge is the default
+and does not turn Tor off. where Tor makes no progress, automatic fallback
+can use Snowflake. for example, select Snowflake explicitly, or enter an
+obfs4 or webtunnel line and press Return or Add bridge line. the choice can
+restart Tor while the shared worker waits; it does not require a Settings
+action for normal recovery. Back and swipe Back leave Settings.
+
+Warn before a code goes into a chat is on by default. Notifications is off
+by default; opening Settings does not ask for permission or start delivery.
+open Notifications explicitly to use its existing opt-in flow. device
+operations in the new Settings navigation are still being connected.
 
 ## Tor
 

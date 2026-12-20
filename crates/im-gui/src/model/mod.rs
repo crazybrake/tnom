@@ -20,3 +20,5 @@ pub mod verify;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
+
+pub mod preferences;

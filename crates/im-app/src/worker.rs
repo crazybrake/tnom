@@ -828,6 +828,33 @@ fn keep_bridges(client: &mut Client, tor: &Tor) {
     }
 }
 
+fn apply_settings_with_tor(
+    client: Option<&mut Client>,
+    operation: crate::native_settings::SettingsOperation,
+    tor: &Tor,
+) -> Result<crate::native_settings::SettingsApplied, &'static str> {
+    let ahead = match &operation {
+        crate::native_settings::SettingsOperation::Bridges(bridges) => {
+            tor.applied_ahead(bridges)
+        }
+        _ => false,
+    };
+    let result =
+        client.ok_or("The profile is closed").and_then(|client| {
+            apply_settings(client, operation)
+                .map_err(|e| action_failure_message(&e))
+        });
+    if let Ok(applied) = &result {
+        if let Some(bridges) = &applied.bridges {
+            if !ahead {
+                tor.choose(bridges.clone());
+            }
+            tor.take_unsaved();
+        }
+    }
+    result
+}
+
 fn apply_settings(
     client: &mut Client,
     operation: crate::native_settings::SettingsOperation,
@@ -1483,21 +1510,11 @@ fn run(
                 }
             }
             Ok(Command::NativeSettings { view, request, operation }) => {
-                let result = client
-                    .as_mut()
-                    .ok_or("The profile is closed")
-                    .and_then(|client| {
-                        apply_settings(client, operation)
-                            .map_err(|e| action_failure_message(&e))
-                    });
-                if let Ok(applied) = &result {
-                    if let Some(bridges) = &applied.bridges {
-                        if !tor.applied_ahead(bridges) {
-                            tor.choose(bridges.clone());
-                        }
-                        tor.take_unsaved();
-                    }
-                }
+                let result = apply_settings_with_tor(
+                    client.as_mut(),
+                    operation,
+                    &tor,
+                );
                 if events
                     .send(Event::NativeSettings { view, request, result })
                     .is_err()
@@ -2445,6 +2462,21 @@ mod tests {
         fn tor(&self, index: usize) -> Arc<FakeTor> {
             self.tors.lock().unwrap()[index].2.clone()
         }
+    }
+
+    #[test]
+    fn native_bridge_failure_consumes_its_ahead_ticket() {
+        use crate::native_settings::SettingsOperation;
+        let tor = Tor::new(no_tor());
+        tor.expect(Bridges::Snowflake);
+        tor.expect(Bridges::Off);
+        assert!(apply_settings_with_tor(
+            None,
+            SettingsOperation::Bridges(Bridges::Snowflake),
+            &tor
+        )
+        .is_err());
+        assert!(tor.applied_ahead(&Bridges::Off));
     }
 
     fn no_tor() -> TorFactory {

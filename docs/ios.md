@@ -112,11 +112,12 @@ search. chat focus indicators appear only during keyboard navigation. a
 touch hides these indicators while retaining logical focus, the text caret,
 and the draft. search matches keep their highlighting.
 
-sheets with a Close action show a cross in the upper-right corner. the
-settings panel opens in the center and leaves part of the previous screen
-visible. its content scrolls below a fixed title row. settings fade out to
-close. the Info back button completes the same rightward slide as a back
-swipe. with Reduce Motion, these transitions happen immediately.
+sheets with a Close action show a cross in the upper-right corner. the app
+Settings uses grouped UIKit navigation with Back and a swipe to the
+previous screen. chat Settings still opens in the center with scrolling
+content and fades out to close. the Info back button completes the same
+rightward slide as a back swipe. with Reduce Motion, these transitions
+happen immediately.
 
 entering a chat by touch keeps the software keyboard closed. tap the
 message field to open it; keyboard navigation can focus it explicitly.
@@ -165,7 +166,11 @@ notice, and a new answer clears it while the result is pending. an action
 in another chat can also replace the latest notice; these are transient
 results, not an error history.
 
-Settings offers System (default), Light, and Dark themes. System follows
+Settings > Appearance offers System (default), Light, and Dark themes. the
+native rows keep the previous saved selection until the serial background
+writer confirms the change. a failed save shows an error. that writer also
+saves iOS biometric and password-display preferences, so a concurrent
+update cannot restore an older value of another field. System follows
 changes to the device appearance. Light and Dark also select the native
 keyboard appearance. one palette defines the text, surfaces, fields,
 buttons, selection, and incoming/outgoing messages. text contrast tests
@@ -484,10 +489,15 @@ means no successful balance response is cached; it is not a zero balance.
 **No invitation access** means this profile has no registration on that
 server. desktop server rows retain their compact presentation.
 
-**Settings** in the action sheet shows the app version, linked devices, and
-the option to add a device. Settings opens in the center. if the screen is
-short, scroll inside the panel. swipe down on the handle or tap outside the
-panel to close it. set the app background tint there. each chat's
+**Settings** in the Chats menu opens grouped native navigation. Appearance
+contains the theme and app background tint. Connection contains per-server
+status, Tor, and bridge choices. No bridge is the default; onion traffic
+still uses Tor, with automatic Snowflake fallback when progress stops.
+Return in the bridge-line field runs Add bridge line. an unavailable server
+does not hide the other controls. bridge choices reach the independent Tor
+control path even while a device operation waits. the code-warning switch
+is on by default. Notifications remains off until explicit opt-in. device
+controls are the remaining task of this migration stage. each chat's
 **Settings** in Info can override its background and circle colors and
 rename the chat. the owner edits its shared group title; other members edit
 a local name and see the shared title read-only. group owners can also set

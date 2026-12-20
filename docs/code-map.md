@@ -283,6 +283,10 @@ iOS). `im-app` uses `im-server` only in its tests.
 
 ## im-gui
 
+- [`model/preferences.rs`](../crates/im-gui/src/model/preferences.rs):
+  serial background writer for native theme and iOS identity preferences;
+  each caller owns its completion channel.
+
 the crate body exists only on macOS. `model/` is pure and has no GPUI
 types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 

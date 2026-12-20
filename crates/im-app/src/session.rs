@@ -112,10 +112,14 @@ impl Session {
         request: u64,
         operation: crate::native_settings::SettingsOperation,
     ) -> bool {
+        let bridges = matches!(
+            &operation,
+            crate::native_settings::SettingsOperation::Bridges(_)
+        );
         if self.locking
             || !matches!(self.state.phase, Phase::Open)
             || self.state.view_of(view).is_none()
-            || self.state.settings_pending.is_some()
+            || (!bridges && self.state.settings_pending.is_some())
         {
             return false;
         }
@@ -124,8 +128,19 @@ impl Session {
         ) = &operation
         {
             self.choose_tor_now(&Command::SetBridges(bridges.clone()));
+            self.state.settings_bridges_pending = Some((view, request));
+            if let Some(view) = self.state.view_mut_of(view) {
+                view.settings_bridge_error = None;
+            }
+        } else {
+            self.state.settings_pending = Some((view, request));
+            if let crate::native_settings::SettingsOperation::Background(
+                color,
+            ) = &operation
+            {
+                self.state.preview_settings_background(*color);
+            }
         }
-        self.state.settings_pending = Some((view, request));
         self.outbox.push_back(Command::NativeSettings {
             view,
             request,

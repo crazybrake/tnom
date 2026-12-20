@@ -1,4 +1,5 @@
 #import "Settings.h"
+#import "SettingsDevices.h"
 #import "Background.h"
 
 @interface ImSettings ()
@@ -8,6 +9,7 @@
 @property(nonatomic) BOOL previousBarHidden;
 @property(nonatomic) uint64_t token;
 @property(nonatomic) BOOL closing;
+@property(nonatomic) BOOL needsRefresh;
 @property(nonatomic, readwrite, strong) NSDictionary *data;
 @end
 
@@ -46,15 +48,118 @@ static id Value(NSDictionary *data, NSString *key) {
     if (!self.data) { [self close]; return; }
     self.navigation.delegate = self;
     [self.navigation.view endEditing:YES];
-    [self show:@"root"];
+    [self show:[self.data[@"initial_devices"] boolValue]
+        ? @"devices" : @"root"];
+}
+- (ImSettingsPage *)page:(NSString *)kind {
+    BOOL device = [@[@"devices",@"authorize",@"join",@"link"]
+        containsObject:kind];
+    ImSettingsPage *page = device
+        ? [[ImSettingsDevicesPage alloc]
+            initWithStyle:UITableViewStyleInsetGrouped]
+        : [[ImSettingsPage alloc]
+            initWithStyle:UITableViewStyleInsetGrouped];
+    page.kind = kind; page.owner = self; return page;
 }
 - (void)show:(NSString *)kind {
-    ImSettingsPage *page = [[ImSettingsPage alloc]
-        initWithStyle:UITableViewStyleInsetGrouped];
-    page.kind = kind;
-    page.owner = self;
-    [self.navigation pushViewController:page animated:
+    [self.navigation pushViewController:[self page:kind] animated:
         !UIAccessibilityIsReduceMotionEnabled()];
+}
+- (void)replaceDevicePage:(NSString *)kind {
+    UIViewController *source = self.navigation.topViewController;
+    uint64_t token = self.token;
+    __weak ImSettings *weakSelf = self;
+    void (^replace)(void) = ^{
+        ImSettings *owner = weakSelf;
+        if (!owner.isShowing || owner.token != token ||
+            owner.navigation.topViewController != source) return;
+        NSMutableArray *pages = [owner.navigation.viewControllers
+            mutableCopy];
+        if (!pages.count) return;
+        pages[pages.count - 1] = [owner page:kind];
+        [owner.navigation setViewControllers:pages animated:
+            !UIAccessibilityIsReduceMotionEnabled()];
+    };
+    id<UIViewControllerTransitionCoordinator> transition =
+        self.navigation.transitionCoordinator;
+    if (transition) [transition animateAlongsideTransition:nil
+        completion:^(id<UIViewControllerTransitionCoordinatorContext> c) {
+            replace();
+        }];
+    else replace();
+}
+- (void)returnToDevices {
+    for (UIViewController *page in self.navigation.viewControllers) {
+        if ([page isKindOfClass:ImSettingsPage.class] &&
+            [((ImSettingsPage *)page).kind isEqual:@"devices"]) {
+            [self.navigation popToViewController:page animated:
+                !UIAccessibilityIsReduceMotionEnabled()];
+            return;
+        }
+    }
+    [self replaceDevicePage:@"devices"];
+}
+- (NSString *)linkCode {
+    size_t length = im_ios_settings_code(self.token,NULL,0);
+    if (!length || length > 256 * 1024) return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    size_t copied = im_ios_settings_code(self.token,
+        data.mutableBytes,data.length);
+    NSString *code = copied == length ? [[NSString alloc]
+        initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    [data resetBytesInRange:NSMakeRange(0,data.length)];
+    return code;
+}
+- (BOOL)password:(NSString *)password request:(uint64_t)request {
+    NSMutableData *data = [[password dataUsingEncoding:
+        NSUTF8StringEncoding] mutableCopy];
+    BOOL accepted = im_ios_settings_password(self.token,request,
+        data.bytes,data.length);
+    [data resetBytesInRange:NSMakeRange(0,data.length)];
+    [self poll]; return accepted;
+}
+- (BOOL)joinCode:(NSString *)code name:(NSString *)name {
+    NSMutableData *data = [[code dataUsingEncoding:
+        NSUTF8StringEncoding] mutableCopy];
+    NSData *label = [name dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL accepted = im_ios_settings_join(self.token,data.bytes,
+        data.length,label.bytes,label.length);
+    [data resetBytesInRange:NSMakeRange(0,data.length)];
+    [self poll]; return accepted;
+}
+- (BOOL)biometrics:(uint64_t)request {
+    BOOL accepted = im_ios_settings_biometrics(self.token,request);
+    [self poll]; return accepted;
+}
+- (void)cancelDeviceForm {
+    im_ios_settings_cancel_authorization(self.token);
+    self.needsRefresh = YES;
+}
+- (void)suspend {
+    self.needsRefresh = YES;
+    UIViewController *top = self.navigation.topViewController;
+    for (UIViewController *page in self.navigation.viewControllers)
+        if ([page isKindOfClass:ImSettingsPage.class])
+            [(ImSettingsPage *)page clearSensitiveContent];
+    if ([top isKindOfClass:ImSettingsPage.class] &&
+        [@[@"authorize",@"join"] containsObject:
+            ((ImSettingsPage *)top).kind]) {
+        [self cancelDeviceForm];
+        id<UIViewControllerTransitionCoordinator> transition =
+            self.navigation.transitionCoordinator;
+        __weak ImSettings *weakSelf = self;
+        void (^back)(void) = ^{
+            ImSettings *owner = weakSelf;
+            if (owner.navigation.topViewController == top)
+                [owner.navigation popViewControllerAnimated:NO];
+        };
+        if (transition) [transition animateAlongsideTransition:nil
+            completion:^(
+                id<UIViewControllerTransitionCoordinatorContext> c) {
+                back();
+            }];
+        else back();
+    }
 }
 - (BOOL)run:(NSDictionary *)request {
     if (!self.isShowing) return NO;
@@ -70,7 +175,8 @@ static id Value(NSDictionary *data, NSString *key) {
     if (!self.isShowing) return;
     NSDictionary *data = [self read];
     if (!data) { [self close]; return; }
-    if ([self.data isEqual:data]) return;
+    if ([self.data isEqual:data] && !self.needsRefresh) return;
+    self.needsRefresh = NO;
     self.data = data;
     for (UIViewController *page in self.navigation.viewControllers) {
         if ([page isKindOfClass:ImSettingsPage.class])
@@ -89,6 +195,9 @@ static id Value(NSDictionary *data, NSString *key) {
 - (void)close {
     if (!self.isShowing) return;
     self.closing = YES;
+    for (UIViewController *page in self.navigation.viewControllers)
+        if ([page isKindOfClass:ImSettingsPage.class])
+            [(ImSettingsPage *)page clearSensitiveContent];
     [self.navigation.view endEditing:YES];
     [self.navigation.topViewController dismissViewControllerAnimated:NO
         completion:nil];
@@ -168,11 +277,16 @@ static id Value(NSDictionary *data, NSString *key) {
     self.errorLabel.numberOfLines = 0;
     self.errorLabel.textColor = UIColor.systemRedColor;
     self.errorLabel.accessibilityIdentifier = @"settings-error";
+    [self prepareControls];
+    [self refresh];
+}
+- (void)prepareControls {
     if ([self.kind isEqual:@"connection"])
         self.bridgeLine = [self field:@"settings-bridge-input"
             placeholder:@"obfs4 ... or webtunnel ..." secure:NO];
-    [self refresh];
 }
+- (void)clearSensitiveContent {}
+
 - (UITextField *)field:(NSString *)identifier
            placeholder:(NSString *)placeholder secure:(BOOL)secure {
     ImSettingsField *field = [ImSettingsField new];
@@ -312,6 +426,17 @@ static id Value(NSDictionary *data, NSString *key) {
     cell.userInteractionEnabled = YES;
     cell.accessibilityTraits = UIAccessibilityTraitNone;
     cell.isAccessibilityElement = YES;
+    if (row[@"button"]) {
+        UIButton *button = row[@"button"];
+        CGFloat width = MAX(80,self.tableView.bounds.size.width - 72);
+        CGSize size = [button.titleLabel sizeThatFits:
+            CGSizeMake(width,CGFLOAT_MAX)];
+        button.frame = CGRectMake(0,0,width,MAX(44,size.height + 16));
+        if (cell.accessoryView != button) cell.accessoryView = button;
+        cell.isAccessibilityElement = NO;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return;
+    }
     if (row[@"field"]) {
         UITextField *field = row[@"field"];
         field.frame = CGRectMake(0, 0,
@@ -354,7 +479,8 @@ static id Value(NSDictionary *data, NSString *key) {
             self.owner.data[@"background"] ?: NSNull.null];
         if ([self.owner.data[@"busy"] boolValue]) {
             cell.userInteractionEnabled = NO;
-            cell.detailTextLabel.text = @"Waiting for the current operation…";
+            cell.detailTextLabel.text =
+                @"Waiting for the current operation…";
         }
     }
     if (row[@"bridge"]) chosen = [row[@"bridge"] isEqual:
@@ -369,6 +495,13 @@ static id Value(NSDictionary *data, NSString *key) {
 - (CGFloat)tableView:(UITableView *)tableView
     heightForRowAtIndexPath:(NSIndexPath *)path {
     UITextField *field = self.shownRows[path.row][@"field"];
+    UIButton *button = self.shownRows[path.row][@"button"];
+    if (button) {
+        CGFloat width = MAX(80,tableView.bounds.size.width - 72);
+        CGSize size = [button.titleLabel sizeThatFits:
+            CGSizeMake(width,CGFLOAT_MAX)];
+        return MAX(44,size.height + 24);
+    }
     return field ? MAX(44, field.font.lineHeight + 24)
         : UITableViewAutomaticDimension;
 }

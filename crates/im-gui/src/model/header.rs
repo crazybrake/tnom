@@ -488,6 +488,9 @@ mod sync_visibility_tests {
         state.online = Some(true);
         state.snapshot.gateways = vec![gateway(1, "First")];
         state.snapshot.transfers = vec![TransferView {
+            device: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            progress: im_core::client::TransferProgress::Waiting,
+
             chat: "room".into(),
             state: TransferState::OldPeer("Ann".into()),
         }];

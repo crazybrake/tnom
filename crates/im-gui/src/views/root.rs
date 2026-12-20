@@ -53,6 +53,7 @@ pub struct Root {
     /// The chat screen, made when the profile opens.
     chats: Option<Entity<Shell>>,
     participant: Option<participant::NativeParticipant>,
+    pending_settings_source: Option<(u64, u64)>,
     /// The screen whose text field got the focus, so that each screen
     /// focuses its field one time and a click elsewhere stays.
     focused: Option<Screen>,
@@ -86,6 +87,31 @@ impl Root {
         }
     }
 
+    pub fn phone_settings_pending_source(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        if !cx.has_global::<crate::mobile::NativeSettings>()
+            || !self.header_menus_allowed(cx)
+            || !matches!(
+                self.bridge.read(cx).session.state.view().panel,
+                im_app::state::Panel::Devices
+            )
+        {
+            self.pending_settings_source = None;
+            return 0;
+        }
+        let generation = self.bridge.read(cx).session.state.generation();
+        if let Some((old, token)) = self.pending_settings_source {
+            if old == generation {
+                return token;
+            }
+        }
+        let token = crate::mobile::native_menu_token();
+        self.pending_settings_source = Some((generation, token));
+        token
+    }
+
     pub fn phone_settings_begin(
         &mut self,
         source: u64,
@@ -95,13 +121,21 @@ impl Root {
         if !self.header_menus_allowed(cx) {
             return false;
         }
-        let Some(shell) = self.chats.as_ref() else {
-            return false;
-        };
-        if !shell.update(cx, |shell, cx| {
-            shell.take_settings_source(source, window, cx)
-        }) {
-            return false;
+        let pending = self.phone_settings_pending_source(cx);
+        if pending != 0 && pending == source {
+            self.bridge.update(cx, |bridge, _| {
+                bridge.session.perform(im_app::action::Action::ClosePanel)
+            });
+            self.pending_settings_source = None;
+        } else {
+            let Some(shell) = self.chats.as_ref() else {
+                return false;
+            };
+            if !shell.update(cx, |shell, cx| {
+                shell.take_settings_source(source, window, cx)
+            }) {
+                return false;
+            }
         }
         self.bridge.update(cx, |bridge, cx| {
             bridge.native_settings_visible = true;
@@ -284,6 +318,7 @@ impl Root {
             pending_url: None,
             chats: None,
             participant: None,
+            pending_settings_source: None,
             focused: None,
             _subscriptions: subscriptions,
         };
@@ -793,14 +828,20 @@ impl Root {
                 let profile = self.profile.clone();
                 let preferences = self.bridge.read(cx).preferences.clone();
                 let save = cx.background_spawn(async move {
-                    platform.save_password(&profile, &password)
+                    platform
+                        .save_password(&profile, &password)
                         .map_err(|_| "Keychain entry not saved")?;
                     if let Some(writer) = preferences {
-                        writer.write(crate::model::preferences::PreferenceChange::TouchId(true))?
-                            .recv().unwrap_or(Err("Preference writer stopped"))
+                        use crate::model::preferences::PreferenceChange;
+                        writer
+                            .write(PreferenceChange::TouchId(true))?
+                            .recv()
+                            .unwrap_or(Err("Preference writer stopped"))
                     } else {
-                        GuiSettings::update(&profile, |settings| settings.touch_id = true)
-                            .map_err(|_| "gui.json not saved")
+                        GuiSettings::update(&profile, |settings| {
+                            settings.touch_id = true;
+                        })
+                        .map_err(|_| "gui.json not saved")
                     }
                 });
                 cx.spawn(async move |this, cx| {
@@ -828,8 +869,10 @@ impl Root {
                 if let Some(writer) =
                     self.bridge.read(cx).preferences.clone()
                 {
-                    let reply = writer.write(crate::model::preferences::PreferenceChange::Identity {
-                        touch_id: flow.touch_id, show_text: flow.show_text,
+                    use crate::model::preferences::PreferenceChange;
+                    let reply = writer.write(PreferenceChange::Identity {
+                        touch_id: flow.touch_id,
+                        show_text: flow.show_text,
                     });
                     cx.background_spawn(async move {
                         let saved = reply.and_then(|reply| {
@@ -1134,6 +1177,51 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         native_info_header(cx, true);
+    }
+
+    #[gpui::test]
+    fn native_device_request_has_a_source_without_an_active_chat(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::state;
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeSettings);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = state(vec![]);
+            bridge.session.state.view_mut().panel =
+                im_app::state::Panel::Devices;
+            bridge
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let source = root
+            .update(cx, |root, cx| root.phone_settings_pending_source(cx));
+        assert_ne!(source, 0);
+        assert!(root.update_in(cx, |root, window, cx| root
+            .phone_settings_begin(source, window, cx)));
+        assert!(bridge.read_with(cx, |b, _| b.native_settings_visible));
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            im_app::state::Panel::None
+        )));
+        assert_eq!(
+            root.update(cx, |root, cx| root
+                .phone_settings_pending_source(cx)),
+            0
+        );
     }
 
     #[gpui::test]

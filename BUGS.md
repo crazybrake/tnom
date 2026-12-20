@@ -203,58 +203,6 @@ explanation of the current state and any needed action. the exact layout
 remains to be designed. recorded for follow-up; the current installation
 does not change this panel.
 
-## Settings shows unidentified duplicate chat-transfer statuses
-
-owner report on 2026-12-13: Settings shows a long unexplained list of chat
-names with `joins soon`, with each visible name repeated twice. it does not
-say which own device is joining or what it waits for.
-
-code check: `transfer::views` emits one entry per unfinished chat/device
-transfer, but `TransferView` keeps only the chat ID and coarse state.
-`DevicesPanel` therefore prints indistinguishable rows for different target
-devices. `Soon` includes offered, linked, and committing steps; it does not
-guarantee completion soon. the screenshot alone does not prove duplicate
-jobs or establish why the actual transfers remain pending.
-
-proposed fix: show a titled device/chat transfer section, retain the target
-device identity in the view, and group or label each destination clearly.
-show the actual progress or known waiting reason instead of promising
-`joins soon`. distinguish devices with equal names and keep initial message
-history status separate from chat membership transfer.
-
-## same-name devices cannot be distinguished on iOS
-
-owner report on 2026-12-13: several linked devices can have the same name.
-the iOS device list does not give enough information to distinguish them,
-so a person can choose the wrong device for removal.
-
-cause: not investigated. check the displayed metadata and the available
-registration data before choosing a storage change.
-
-proposed fix: show at least the device registration date in the list and in
-the removal confirmation. the displayed details must let the person
-distinguish devices even when names match. keep removal bound to the stable
-device identity. do not substitute a last-seen time or invent a
-registration date for older records with no known date.
-
-this report records the defect; no device-list or storage change is part of
-the current invitation task.
-
-## iOS device linking hides the QR code after biometrics
-
-owner report on 2026-12-13: after the biometric authorization request in
-Link device, the app shows the same screen. the resulting QR code is below
-the visible area and requires scrolling. a person cannot tell that the step
-succeeded or where to continue.
-
-cause: not investigated.
-
-proposed fix: after successful authorization, make the next linking step
-and its QR code visible without requiring a scroll. clearly separate the
-password or biometric authorization step from the ready-to-scan result.
-show pending, cancelled, and failed authorization states explicitly. this
-report records the defect; implementation is not requested yet.
-
 ## rejoining a group with a fresh one-time code can silently fail on iOS
 
 owner report on 2026-12-12, during the macOS and iOS group check: a person

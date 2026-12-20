@@ -1392,8 +1392,8 @@ impl AppState {
                 });
                 if let Some(output) = self.views.get_mut(&view) {
                     let result = result.map(|code| {
-                        if code.is_some() {
-                            output.settings_code = code;
+                        if let Some(code) = code {
+                            output.settings_code = Some((request, code));
                         }
                     });
                     if bridges {

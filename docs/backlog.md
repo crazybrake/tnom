@@ -29,7 +29,7 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
 [live review bug list](../BUGS.md#ios-live-review-of-2026-12-16).
 
 - item 2: move Settings to native iOS controls. include the existing
-  [unidentified transfer rows](../BUGS.md#settings-shows-unidentified-duplicate-chat-transfer-statuses).
+  [desktop transfer labels](#desktop-and-terminal-transfer-destination-labels).
   this continues the [native UI direction](#native-ui-for-the-ios-client).
 - item 4: use different colors for aliases and names so that a person can
   distinguish them. decide the exact locations and accessible colors.
@@ -2480,3 +2480,13 @@ name of this device), and Network (Tor: state, bridges); the title of the
 window is the name of the open pane; a fixed width; a change applies at
 once, with no Save button; the window opens on the last pane. the iOS
 client keeps its own settings screen.
+
+
+## desktop and terminal transfer destination labels
+
+native iOS Settings now uses the destination leaf and computed transfer
+progress. the shared `TransferView` retains these fields without changing
+the stored or wire form. the desktop Devices view and terminal screen still
+show the older coarse transfer text. use the destination and step in those
+presentations too, without combining equal names or promising that a
+pending transfer finishes soon. this is outside the native iOS stage.

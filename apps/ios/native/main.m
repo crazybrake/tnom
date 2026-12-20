@@ -419,6 +419,10 @@ static void wakeFrame(void *context) {
         [self.participant close];
         [self.settings close];
     } else if (self.active) {
+        if (!self.participant.isShowing && !self.settings.isShowing) {
+            uint64_t source = im_ios_settings_pending();
+            if (source) [self.settings openSource:source];
+        }
         [self.participant poll];
         [self.settings poll];
     }
@@ -471,6 +475,7 @@ static void wakeFrame(void *context) {
 - (void)enterBackground {
     if (!self.gpuiWindow) return;
     im_native_cancel_biometry();
+    [self.settings suspend];
     self.background.retained = im_ios_background();
     self.closingProfile = !self.background.retained;
     [self.background suspend];
@@ -519,6 +524,7 @@ static void wakeFrame(void *context) {
 - (void)applicationProtectedDataWillBecomeUnavailable:
     (UIApplication *)app {
     im_native_biometry_protected_data(false);
+    [self.settings suspend];
     if (!self.gpuiWindow) return;
     self.active = NO;
     [self.editMenu dismiss];

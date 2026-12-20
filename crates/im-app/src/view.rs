@@ -22,7 +22,7 @@ pub struct PersonalInvitation {
 
 pub struct ViewState {
     pub(crate) settings_bridge_error: Option<&'static str>,
-    pub(crate) settings_code: Option<Zeroizing<String>>,
+    pub(crate) settings_code: Option<(u64, Zeroizing<String>)>,
     pub(crate) settings_result:
         Option<crate::native_settings::SettingsCompletion>,
     pub(crate) action_context: bool,

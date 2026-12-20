@@ -616,8 +616,8 @@ change. the state is of 2026-11-21. the file of each module is in the
 - native Settings session adapter: `im-app/src/native_settings.rs` provides
   flow/generation-bound presentation and authorization over the existing
   session. worker replies are request-bound; secrets stay out of ordinary
-  snapshots. native navigation, Appearance, and Connection are connected;
-  device controls are still in progress. the bounded JSON codec pages
+  snapshots. native navigation, Appearance, Connection, and Devices are
+  connected; final integration checks remain. the bounded JSON codec pages
   server/transfer rows and rejects foreign or changed cursors. tests:
   `native_settings::tests` in `im-app`, including late completion, lock,
   replaced confirmation, unrelated failure, and link-code retention across
@@ -625,7 +625,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   pagination, changed sources, and overflow. GUI
   `native_settings_source_is_consumed_without_opening_a_gpui_panel` checks
   entry. native Settings tests check grouped navigation, stable
-  controllers, lock during a push, and unchanged notification consent.
+  controllers, lock during a push, unchanged notification consent, password
+  retry, biometric refusal, leaf-bound removal, expiry, and replaced SAS
+  buttons. `settings_same_name_removal_keeps_the_exact_leaf` and
+  `transfer_views_keep_equal_name_devices_distinct` cover destination
+  identity. `native_device_request_has_a_source_without_an_active_chat`
+  covers the system-requested Devices entry in the transitional host.
 
 - native iOS Invite someone:
   `im-gui/src/views/root/participant/invitation.rs` and
@@ -1248,8 +1253,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   for details or hold it for its context menu. the Info panel keeps leave
   and delete confirmations.
 - iOS app Settings uses [native navigation](../apps/ios/native/Settings.m)
-  for Appearance, Connection, Notifications, and code warning. device
-  operations are still in progress. native theme writes use
+  for Appearance, Connection, Notifications, and code warning. the
+  [Devices child](../apps/ios/native/SettingsDevices.m) presents passwords,
+  biometrics, QR output, SAS, removal, history, and transfers over the
+  existing session. final actual-host acceptance remains. theme writes use
   [the serial writer](../crates/im-gui/src/model/preferences.rs), with
   completion before selection changes. the same writer owns iOS identity
   preference updates. tests: `model::preferences::tests`, Settings native

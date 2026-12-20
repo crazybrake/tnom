@@ -96,6 +96,8 @@ pub struct SettingsServer {
 }
 
 pub struct SettingsTransfer {
+    pub device: MemberId,
+    pub device_name: String,
     pub chat: String,
     pub label: String,
     pub status: String,
@@ -129,6 +131,8 @@ pub struct SettingsFlow {
     view: ViewId,
     generation: u64,
     authorization: Option<(u64, AuthorizationKind)>,
+    visible_result: Option<u64>,
+    link_owner: Option<u64>,
 }
 
 fn link_problem(session: &Session) -> Option<String> {
@@ -165,6 +169,8 @@ impl SettingsFlow {
             view: session.state.add_view(false),
             generation: session.state.profile_generation,
             authorization: None,
+            visible_result: None,
+            link_owner: None,
         })
     }
     pub fn token(&self) -> u64 {
@@ -211,6 +217,15 @@ impl SettingsFlow {
                 .transfers
                 .iter()
                 .map(|t| SettingsTransfer {
+                    device: t.device.clone(),
+                    device_name: snapshot
+                        .devices
+                        .iter()
+                        .find(|d| d.leaf == t.device)
+                        .map_or_else(
+                            || "Unknown device".to_owned(),
+                            |d| clean_text(&d.name),
+                        ),
                     chat: t.chat.clone(),
                     label: clean_text(
                         snapshot
@@ -221,7 +236,17 @@ impl SettingsFlow {
                     ),
                     status: match &t.state {
                         im_core::client::TransferState::Soon => {
-                            "Joins soon".into()
+                            use im_core::client::TransferProgress::*;
+                            match t.progress {
+                                Offered => {
+                                    "Waiting for the device to join".into()
+                                }
+                                Linked => "Waiting to add the chat".into(),
+                                Committing => "Adding the chat".into(),
+                                Waiting => {
+                                    "Waiting for chat access".into()
+                                }
+                            }
                         }
                         im_core::client::TransferState::ReadOnly => {
                             "Read only on this device".into()
@@ -251,6 +276,7 @@ impl SettingsFlow {
             busy: state.settings_pending.is_some(),
             request: result.map_or(0, |r| r.request),
             error: result
+                .filter(|r| self.visible_result == Some(r.request))
                 .and_then(|r| r.result.as_ref().err().copied())
                 .or(state.view_of(self.view)?.settings_bridge_error),
             confirmation: link.and_then(|l| {
@@ -274,7 +300,11 @@ impl SettingsFlow {
             return None;
         }
         let state = &session.state;
-        let code = state.view_of(self.view)?.settings_code.as_ref()?;
+        let (owner, code) =
+            state.view_of(self.view)?.settings_code.as_ref()?;
+        if self.link_owner != Some(*owner) {
+            return None;
+        }
         let link = state.snapshot.link.as_ref()?;
         if link.expires_at <= now
             || link.request.is_some()
@@ -293,6 +323,17 @@ impl SettingsFlow {
             return SettingsReply::Rejected("Settings is closed");
         }
         if matches!(request, SettingsRequest::CancelAuthorization) {
+            self.visible_result = None;
+            let completed = session
+                .state
+                .view_of(self.view)
+                .and_then(|v| v.settings_code.as_ref())
+                .is_some_and(|(request, _)| {
+                    self.link_owner == Some(*request)
+                });
+            if !completed {
+                self.link_owner = None;
+            }
             self.authorization = None;
             return SettingsReply::Accepted(0);
         }
@@ -315,6 +356,7 @@ impl SettingsFlow {
                     );
                 }
                 let request = token();
+                self.visible_result = None;
                 self.authorization =
                     Some((request, AuthorizationKind::Link));
                 return SettingsReply::Authorization {
@@ -335,6 +377,7 @@ impl SettingsFlow {
                     );
                 }
                 let request = token();
+                self.visible_result = None;
                 self.authorization = Some((
                     request,
                     AuthorizationKind::Remove(leaf.clone()),
@@ -358,6 +401,11 @@ impl SettingsFlow {
                 }
                 match kind {
                     AuthorizationKind::Link => {
+                        if link_problem(session).is_some() {
+                            return SettingsReply::Rejected(
+                                "Linking is unavailable; check Devices",
+                            );
+                        }
                         SettingsOperation::Link(password)
                     }
                     AuthorizationKind::Remove(leaf) => {
@@ -368,7 +416,9 @@ impl SettingsFlow {
                             .iter()
                             .any(|d| &d.leaf == leaf && !d.this)
                         {
-                            return SettingsReply::Rejected("The selected device is no longer available");
+                            return SettingsReply::Rejected(
+                                "The selected device is unavailable",
+                            );
                         }
                         SettingsOperation::Remove(leaf.clone(), password)
                     }
@@ -433,17 +483,26 @@ impl SettingsFlow {
                                 expected.sas.clone(),
                             ))
                 }) {
-                    return SettingsReply::Rejected("The device request changed; compare the codes again");
+                    return SettingsReply::Rejected(
+                        "The request changed; compare the codes again",
+                    );
                 }
                 SettingsOperation::Confirm { expected, accept }
             }
             SettingsRequest::CancelAuthorization => unreachable!(),
         };
+        let link = matches!(&operation, SettingsOperation::Link(_));
+        let primary = !matches!(&operation, SettingsOperation::Bridges(_));
         let request = token();
         if !session.submit_settings(self.view, request, operation) {
             return SettingsReply::Rejected("Settings is busy");
         }
-        self.authorization = None;
+        if primary {
+            self.visible_result = Some(request);
+        }
+        if link {
+            self.link_owner = Some(request);
+        }
         SettingsReply::Accepted(request)
     }
     pub fn close(self, session: &mut Session) {
@@ -480,6 +539,247 @@ mod tests {
         session.state.phase = Phase::Open;
         session.state.snapshot.has_self = true;
         (session, incoming, events)
+    }
+
+    #[test]
+    fn settings_authorization_retries_after_wrong_password() {
+        let (mut session, commands, events) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        let SettingsReply::Authorization { request, .. } =
+            flow.dispatch(&mut session, SettingsRequest::BeginLink)
+        else {
+            panic!("auth")
+        };
+        flow.dispatch(
+            &mut session,
+            SettingsRequest::Password {
+                request,
+                password: "wrong".to_owned().into(),
+            },
+        );
+        let Command::NativeSettings { view, request: job, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        events
+            .send(Event::NativeSettings {
+                view,
+                request: job,
+                result: Err("Wrong password"),
+            })
+            .unwrap();
+        session.tick();
+        assert!(matches!(
+            flow.dispatch(
+                &mut session,
+                SettingsRequest::Password {
+                    request,
+                    password: "correct".to_owned().into()
+                }
+            ),
+            SettingsReply::Accepted(_)
+        ));
+    }
+
+    #[test]
+    fn settings_authorization_cancel_hides_a_late_code() {
+        let (mut session, commands, events) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        let SettingsReply::Authorization { request, .. } =
+            flow.dispatch(&mut session, SettingsRequest::BeginLink)
+        else {
+            panic!("auth")
+        };
+        flow.dispatch(
+            &mut session,
+            SettingsRequest::Password {
+                request,
+                password: "pw".to_owned().into(),
+            },
+        );
+        let Command::NativeSettings { view, request: job, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        flow.dispatch(&mut session, SettingsRequest::CancelAuthorization);
+        let mut snapshot = session.state.snapshot.clone();
+        snapshot.link = Some(im_core::client::LinkView {
+            code: Some("late code".to_owned().into()),
+            request: None,
+            expires_at: u64::MAX,
+        });
+        events
+            .send(Event::NativeSettings {
+                view,
+                request: job,
+                result: Ok(SettingsApplied {
+                    snapshot,
+                    appearance: None,
+                    bridges: None,
+                    code: Some("late code".to_owned().into()),
+                }),
+            })
+            .unwrap();
+        session.tick();
+        assert!(flow.link_code(&session, 0).is_none());
+        assert!(!flow.snapshot(&session, 0).unwrap().has_code);
+    }
+
+    #[test]
+    fn settings_authorization_cancel_hides_a_late_error() {
+        let (mut session, commands, events) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        let SettingsReply::Authorization { request, .. } =
+            flow.dispatch(&mut session, SettingsRequest::BeginLink)
+        else {
+            panic!("auth")
+        };
+        flow.dispatch(
+            &mut session,
+            SettingsRequest::Password {
+                request,
+                password: "pw".to_owned().into(),
+            },
+        );
+        let Command::NativeSettings { view, request: job, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        flow.dispatch(&mut session, SettingsRequest::CancelAuthorization);
+        events
+            .send(Event::NativeSettings {
+                view,
+                request: job,
+                result: Err("Wrong password"),
+            })
+            .unwrap();
+        session.tick();
+        assert!(flow.snapshot(&session, 0).unwrap().error.is_none());
+    }
+
+    #[test]
+    fn settings_join_cancel_hides_a_late_error() {
+        let (mut session, commands, events) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        let code = im_core::group::link_code::LinkCode {
+            endpoint: "127.0.0.1:7443".into(),
+            pin: im_wire::Fixed([1; 32]),
+            join_box: im_wire::Fixed([2; 32]),
+            write: im_wire::Fixed([3; 32]),
+            secret: zeroize::Zeroizing::new([4; 32]),
+            expires_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 300,
+            primary: im_core::group::MemberId(im_wire::Fixed([5; 32])),
+        }
+        .encode()
+        .unwrap();
+        flow.dispatch(
+            &mut session,
+            SettingsRequest::Join { code, name: "Phone".into() },
+        );
+        let Command::NativeSettings { view, request, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        flow.dispatch(&mut session, SettingsRequest::CancelAuthorization);
+        events
+            .send(Event::NativeSettings {
+                view,
+                request,
+                result: Err("Late join failure"),
+            })
+            .unwrap();
+        session.tick();
+        assert!(flow.snapshot(&session, 0).unwrap().error.is_none());
+    }
+
+    #[test]
+    fn settings_same_name_removal_keeps_the_exact_leaf() {
+        let (mut session, commands, _events) = session();
+        let leaf = |id| im_core::group::MemberId(im_wire::Fixed([id; 32]));
+        session.state.snapshot.devices = (1..=3)
+            .map(|id| im_core::client::DeviceView {
+                name: "Phone".into(),
+                this: id == 1,
+                primary: id == 1,
+                leaf: leaf(id),
+                added_at: id as u64,
+            })
+            .collect();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        assert!(matches!(
+            flow.dispatch(
+                &mut session,
+                SettingsRequest::BeginRemove(leaf(1))
+            ),
+            SettingsReply::Rejected(_)
+        ));
+        let SettingsReply::Authorization { request, .. } = flow
+            .dispatch(&mut session, SettingsRequest::BeginRemove(leaf(3)))
+        else {
+            panic!("auth")
+        };
+        session.state.snapshot.devices.swap(1, 2);
+        flow.dispatch(
+            &mut session,
+            SettingsRequest::Password {
+                request,
+                password: "pw".to_owned().into(),
+            },
+        );
+        let Command::NativeSettings {
+            operation: SettingsOperation::Remove(target, _),
+            ..
+        } = commands.try_recv().unwrap()
+        else {
+            panic!("remove")
+        };
+        assert_eq!(target, leaf(3));
+    }
+
+    #[test]
+    fn settings_authorization_rechecks_a_lost_primary_role() {
+        let (mut session, commands, _events) = session();
+        session.state.snapshot.devices =
+            vec![im_core::client::DeviceView {
+                name: "This".into(),
+                this: true,
+                primary: true,
+                leaf: im_core::group::MemberId(im_wire::Fixed([1; 32])),
+                added_at: 0,
+            }];
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        let SettingsReply::Authorization { request, .. } =
+            flow.dispatch(&mut session, SettingsRequest::BeginLink)
+        else {
+            panic!("auth")
+        };
+        session.state.snapshot.devices[0].primary = false;
+        session.state.snapshot.devices.push(im_core::client::DeviceView {
+            name: "Other".into(),
+            this: false,
+            primary: true,
+            leaf: im_core::group::MemberId(im_wire::Fixed([2; 32])),
+            added_at: 0,
+        });
+        assert!(matches!(
+            flow.dispatch(
+                &mut session,
+                SettingsRequest::Password {
+                    request,
+                    password: "pw".to_owned().into()
+                }
+            ),
+            SettingsReply::Rejected(_)
+        ));
+        assert!(commands.try_recv().is_err());
     }
 
     #[test]

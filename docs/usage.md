@@ -398,8 +398,8 @@ turns the warning off.
 ## own devices
 
 the iOS native Settings migration keeps the existing device operations and
-password/biometric policy. native Appearance and Connection are connected;
-device controls remain in progress. it adds no new command or option.
+password/biometric policy. native Appearance, Connection, and Devices are
+connected; final integration checks remain. it adds no command or option.
 
 a leaf binds to a person with `im.device.v1`, and `/device link` (or
 "Devices..." in the GUI) links a new device with a link code and a 6-digit
@@ -458,8 +458,19 @@ action for normal recovery. Back and swipe Back leave Settings.
 
 Warn before a code goes into a chat is on by default. Notifications is off
 by default; opening Settings does not ask for permission or start delivery.
-open Notifications explicitly to use its existing opt-in flow. device
-operations in the new Settings navigation are still being connected.
+open Notifications explicitly to use its existing opt-in flow.
+
+Devices shows this device, the primary device, and registration dates. an
+unknown date is shown as unknown. removal shows the chosen identity again
+and requires the profile password. for example, choose Remove Phone, check
+its date and ID, then enter the password and press Return. Add a device
+uses the existing biometric opt-in or the profile password. after success,
+Device link opens with the QR visible. Copy full link code copies the
+current code until it expires. compare the SAS on both devices before
+choosing They match. an empty profile also offers Link to my other device;
+enter its code and a device name, then press Return. transfer rows name the
+destination device and waiting step; Get older messages retries history
+separately. Back cancels an unfinished authorization form.
 
 ## Tor
 

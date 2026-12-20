@@ -25,6 +25,9 @@ pub struct UiContext {
     pub tor_hint: String,
     pub notifications: bool,
     pub biometrics: bool,
+    pub biometric_pending: bool,
+    pub biometric_error: Option<String>,
+    pub initial_devices: bool,
     pub preference_pending: bool,
     pub preference_error: Option<String>,
 }
@@ -151,7 +154,7 @@ impl SettingsPresentation {
                 snapshot
                     .transfers
                     .iter()
-                    .map(|t| &t.chat)
+                    .map(|t| (&t.chat, &t.device))
                     .collect::<Vec<_>>(),
             )),
         )
@@ -169,6 +172,7 @@ impl SettingsPresentation {
             }
             SettingsReply::Authorization { request, kind } => {
                 self.error = None;
+                self.last_request = 0;
                 self.authorization = Some((request, kind));
                 true
             }
@@ -291,6 +295,27 @@ impl SettingsPresentation {
             .dispatch(session, SettingsRequest::Join { code, name });
         self.reply(reply)
     }
+    pub fn prepare_biometrics(
+        &mut self,
+        session: &Session,
+        request: u64,
+    ) -> bool {
+        if !self.flow.live(session)
+            || !self.authorization.as_ref().is_some_and(
+                |(current, kind)| {
+                    *current == request
+                        && matches!(kind, AuthorizationKind::Link)
+                },
+            )
+            || super::link_problem(session).is_some()
+        {
+            return false;
+        }
+        self.flow.visible_result = None;
+        self.error = None;
+        true
+    }
+
     pub fn authorization(&self) -> Option<(u64, AuthorizationKind)> {
         self.authorization.clone()
     }
@@ -345,7 +370,9 @@ impl SettingsPresentation {
             .take(PAGE)
             .map(|t| {
                 json!({
-                    "chat": t.chat, "label": t.label, "status": t.status
+                    "chat": t.chat, "label": t.label,
+                    "status": t.status,
+                    "device": t.device, "device_name": t.device_name
                 })
             })
             .collect();
@@ -384,6 +411,7 @@ impl SettingsPresentation {
             .error
             .map(str::to_owned)
             .or_else(|| shot.error.map(str::to_owned))
+            .or_else(|| ui.biometric_error.clone())
             .or_else(|| ui.preference_error.clone());
         let previous_servers = self
             .servers
@@ -428,6 +456,8 @@ impl SettingsPresentation {
             "tor_hint": ui.tor_hint,
             "notifications": ui.notifications,
             "biometrics": ui.biometrics,
+            "biometric_pending": ui.biometric_pending,
+            "initial_devices": ui.initial_devices,
             "preference_pending": ui.preference_pending,
             "connection": shot.connection,
             "tor": shot.tor,
@@ -444,11 +474,15 @@ impl SettingsPresentation {
             "can_join": shot.can_join,
             "busy": shot.busy,
             "request": shot.request,
+            "submitted_request": self.last_request,
             "authorization": authorization,
             "has_code": shot.has_code,
             "confirmation": confirmation,
             "sas": shot.sas,
             "expires_at": shot.expires_at,
+            "expires_minutes": shot.expires_at.map(|expiry| {
+                expiry.saturating_sub(now).div_ceil(60)
+            }),
             "error": error,
             "next_servers": next_servers,
             "previous_servers": previous_servers,
@@ -499,6 +533,26 @@ mod tests {
             invite_delayed: false,
             self_group: false,
         }
+    }
+
+    #[test]
+    fn settings_biometrics_rejects_a_dismissed_or_replaced_form() {
+        let (mut session, commands, _events) = session();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        assert!(ui.request(&mut session, br#"{"op":"begin_link"}"#));
+        let (old, _) = ui.authorization().unwrap();
+        assert!(ui.prepare_biometrics(&session, old));
+        ui.request(&mut session, br#"{"op":"cancel_authorization"}"#);
+        assert!(!ui.prepare_biometrics(&session, old));
+        assert!(!ui.password(
+            &mut session,
+            old,
+            "saved password".to_owned().into()
+        ));
+        assert!(ui.request(&mut session, br#"{"op":"begin_link"}"#));
+        assert_ne!(ui.authorization().unwrap().0, old);
+        assert!(!ui.prepare_biometrics(&session, old));
+        assert!(commands.try_recv().is_err());
     }
 
     #[test]

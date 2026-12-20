@@ -40,6 +40,9 @@ thread_local! {
 }
 
 struct Shared {
+    biometric_read: Option<settings::BiometricRead>,
+    biometric_error: Option<(u64,u64,&'static str)>,
+    settings_devices: bool,
     theme_write: Option<settings::ThemeWrite>,
     theme_error: Option<(u64, u64, &'static str)>,
     settings: Option<im_app::native_settings::codec::SettingsPresentation>,
@@ -178,6 +181,7 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         im_gui::views::bind_keys(cx);
         cx.set_global(Mobile::default());
         cx.set_global(im_gui::mobile::NativeComposer);
+        cx.set_global(im_gui::mobile::NativeSettings);
         cx.set_global(MenuFeedback(Rc::new(platform::menu_feedback)));
         cx.set_global(im_gui::mobile::NativeMemberPresenter(
             Rc::new(platform::member_menu)));
@@ -193,6 +197,9 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
                     status_dark: None,
                 });
                 cx.set_global(Shared {
+                    biometric_read: None,
+                    biometric_error: None,
+                    settings_devices: false,
                     theme_write: None,
                     theme_error: None,
                     settings: None,
@@ -573,6 +580,7 @@ pub unsafe extern "C" fn im_ios_open_url(
 pub extern "C" fn im_ios_poll() -> bool {
     update(|cx| {
         settings::poll_preferences(cx);
+        settings::poll_biometrics(cx);
         let Some(shared) = cx.try_global::<Shared>() else { return false };
         let (bridge, screen) =
             (shared.bridge.clone(), shared.screen.clone());
@@ -706,6 +714,7 @@ pub extern "C" fn im_ios_network(active: bool) {
 #[no_mangle]
 pub extern "C" fn im_ios_close_profile() {
     update(|cx| {
+        settings::drop_biometrics(cx);
         let Some(shared) = cx.try_global::<Shared>() else { return };
         let bridge = shared.bridge.clone();
         bridge.update(cx, |bridge, cx| {
@@ -718,6 +727,7 @@ pub extern "C" fn im_ios_close_profile() {
 #[no_mangle]
 pub extern "C" fn im_ios_background() -> bool {
     update(|cx| {
+        settings::drop_biometrics(cx);
         let Some(shared) = cx.try_global::<Shared>() else {
             return false;
         };

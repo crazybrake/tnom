@@ -10,6 +10,9 @@ pub struct Mobile {
 impl Global for Mobile {}
 
 /// The iOS host owns a visible native message editor.
+pub struct NativeSettings;
+impl Global for NativeSettings {}
+
 pub struct NativeComposer;
 impl Global for NativeComposer {}
 

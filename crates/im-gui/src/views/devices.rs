@@ -978,6 +978,22 @@ impl Render for DevicesSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if cx.has_global::<crate::mobile::NativeSettings>()
+            && !self.joining
+            && matches!(
+                self.bridge
+                    .read(cx)
+                    .session
+                    .state
+                    .view_in(self.view)
+                    .panel,
+                Panel::Devices
+            )
+        {
+            self.qr = None;
+            self.ticker = None;
+            return nothing().into_any_element();
+        }
         self.sync(window, cx);
         if self.joining {
             return self.join_sheet(cx);
@@ -1270,6 +1286,9 @@ mod tests {
         );
         assert_eq!(expires_text(100, 100), None);
         let _ = TransferView {
+            device: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            progress: im_core::client::TransferProgress::Offered,
+
             chat: String::new(),
             state: TransferState::Soon,
         };

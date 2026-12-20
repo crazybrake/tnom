@@ -4,6 +4,7 @@ extern ImSettings *fixtureSettings;
 extern UINavigationController *fixtureNavigation;
 extern NSMutableDictionary *fixtureData;
 void FixtureInvalidate(void);
+void FixtureReset(void);
 @interface SettingsContractTests : XCTestCase
 @end
 @implementation SettingsContractTests
@@ -19,8 +20,7 @@ void FixtureInvalidate(void);
 - (void)setUp {
     self.continueAfterFailure = NO;
     [fixtureSettings close]; [self waitForRoot];
-    fixtureData[@"code_warning"] = @YES;
-    fixtureData[@"theme"] = @0;
+    FixtureReset();
 }
 - (void)waitForNavigation {
     XCTNSPredicateExpectation *ready = [[XCTNSPredicateExpectation alloc]
@@ -79,5 +79,101 @@ void FixtureInvalidate(void);
     [toggle sendActionsForControlEvents:UIControlEventValueChanged];
     XCTAssertFalse([fixtureData[@"code_warning"] boolValue]);
     XCTAssertFalse(toggle.on);
+}
+- (void)testPasswordRetryKeepsTheSameAuthorization {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"devices"]; [self waitForNavigation];
+    ImSettingsPage *devices = (id)fixtureNavigation.topViewController;
+    [devices select:@{@"id":@"settings-add-device"}];
+    [self waitForNavigation];
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    UITextField *password = [[page rows] firstObject][@"field"];
+    XCTAssertNotNil(password);
+    password.text = @"wrong";
+    [page textFieldShouldReturn:password];
+    XCTAssertEqualObjects(fixtureData[@"error"],@"Wrong password");
+    password.text = @"12345678";
+    [page textFieldShouldReturn:password];
+    [self waitForNavigation];
+    XCTAssertEqualObjects(fixtureData[@"error"],NSNull.null);
+    XCTAssertEqualObjects(((ImSettingsPage *)
+        fixtureNavigation.topViewController).kind,@"link");
+}
+- (ImSettingsPage *)openDevices {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"devices"]; [self waitForNavigation];
+    return (id)fixtureNavigation.topViewController;
+}
+- (void)testEqualNamesKeepRegistrationAndLeafBoundRemoval {
+    ImSettingsPage *page = [self openDevices];
+    NSArray *devices = fixtureData[@"devices"];
+    NSString *target = devices[2][@"leaf"];
+    NSDictionary *remove = nil;
+    BOOL unknown = NO;
+    for (NSDictionary *row in [page rows]) {
+        if ([row[@"detail"] containsString:@"Registration date unknown"])
+            unknown = YES;
+        if ([row[@"id"] isEqual:[@"settings-remove-"
+            stringByAppendingString:target]]) remove = row;
+    }
+    XCTAssertTrue(unknown); XCTAssertNotNil(remove);
+    fixtureData[@"devices"] = @[devices[0],devices[2],devices[1]];
+    [fixtureSettings poll];
+    [remove[@"button"] sendActionsForControlEvents:
+        UIControlEventTouchUpInside];
+    [self waitForNavigation];
+    XCTAssertEqualObjects(fixtureData[@"authorization"][@"leaf"],target);
+    ImSettingsPage *form = (id)fixtureNavigation.topViewController;
+    XCTAssertTrue([[form rows][0][@"detail"] containsString:target]);
+}
+- (void)testBiometricRefusalRequiresAnExplicitRetry {
+    fixtureData[@"biometrics"] = @YES;
+    ImSettingsPage *devices = [self openDevices];
+    [devices select:@{@"id":@"settings-add-device"}];
+    [self waitForNavigation];
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    for (int n = 0; n < 5; ++n) [fixtureSettings poll];
+    XCTAssertEqualObjects(fixtureData[@"bio_attempts"],@1);
+    for (NSDictionary *row in [page rows])
+        if ([row[@"id"] isEqual:@"settings-use-biometrics"])
+            [row[@"button"] sendActionsForControlEvents:
+                UIControlEventTouchUpInside];
+    XCTAssertEqualObjects(fixtureData[@"bio_attempts"],@2);
+    XCTAssertFalse([fixtureData[@"has_code"] boolValue]);
+}
+- (void)testExpiredCodeDisappearsFromTheNativeLinkPage {
+    ImSettingsPage *devices = [self openDevices];
+    [devices select:@{@"id":@"settings-add-device"}];
+    [self waitForNavigation];
+    ImSettingsPage *form = (id)fixtureNavigation.topViewController;
+    UITextField *password = [form rows][0][@"field"];
+    password.text = @"12345678";
+    [form textFieldShouldReturn:password];
+    [self waitForNavigation];
+    ImSettingsPage *link = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects([fixtureSettings linkCode],
+        @"tnom:fixture-full-device-link-code");
+    XCTAssertTrue([[link rows][0][@"qr"] boolValue]);
+    fixtureData[@"expires_at"] = @1;
+    [fixtureSettings poll];
+    XCTAssertNil([fixtureSettings linkCode]);
+    XCTAssertEqualObjects([link rows][0][@"id"],@"settings-link-expired");
+}
+- (void)testReplacedSASCannotUseThePreviousConfirmationButton {
+    ImSettingsPage *page = [self openDevices];
+    fixtureData[@"confirmation"] = @{@"name":@"Phone",
+        @"display_name":@"Phone",@"sas":@"123 456",@"expires_at":@100};
+    [fixtureSettings poll];
+    UIButton *old = nil;
+    for (NSDictionary *row in [page rows])
+        if ([row[@"id"] isEqual:@"settings-link-accept"])
+            old = row[@"button"];
+    XCTAssertNotNil(old);
+    NSDictionary *replacement = @{@"name":@"Phone",
+        @"display_name":@"Phone",@"sas":@"654 321",@"expires_at":@200};
+    fixtureData[@"confirmation"] = replacement;
+    [fixtureSettings poll];
+    [old sendActionsForControlEvents:UIControlEventTouchUpInside];
+    XCTAssertEqualObjects(fixtureData[@"confirmation"],replacement);
 }
 @end

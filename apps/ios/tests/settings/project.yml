@@ -15,6 +15,7 @@ targets:
     sources:
       - main.m
       - ../../native/Settings.m
+      - ../../native/SettingsDevices.m
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.im.settings-tests

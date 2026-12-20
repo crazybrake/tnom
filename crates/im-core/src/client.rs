@@ -41,7 +41,7 @@ pub use tor::{
     bridges as vault_bridges, check_bridges,
     set_bridges as set_vault_bridges, BridgeProblem, Bridges,
 };
-pub use transfer::{TransferState, TransferView};
+pub use transfer::{TransferProgress, TransferState, TransferView};
 pub use watch::{WatchPlan, WatchTarget, WATCH_FEATURE};
 
 use crate::{

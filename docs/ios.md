@@ -663,14 +663,28 @@ account enrollment, distribution, and App Store submission are separate.
 the native Settings migration starts with the independent
 [session adapter](../crates/im-app/src/native_settings.rs). it reads the
 existing session in memory and sends correlated commands to its worker; it
-opens no second profile. native grouped navigation is connected; appearance
-controls and device operations remain in progress. the Rust ABI bounds
-requests at 64 KiB and snapshots at 256 KiB. server and transfer lists use
-pages of 64 with source-bound cursors. ordinary snapshots contain no
-password or link code. unchanged data keeps the native controller, edit,
-focus, and scroll. closing during a push invalidates the flow at once and
-restores the stack after the transition. native Settings does not
-acknowledge the hidden chat.
+opens no second profile. native grouped navigation, appearance controls,
+and device operations are connected; actual-host acceptance remains. the
+Rust ABI bounds requests at 64 KiB and snapshots at 256 KiB. server and
+transfer lists use pages of 64 with source-bound cursors. ordinary
+snapshots contain no password or link code. unchanged data keeps the native
+controller, edit, focus, and scroll. closing during a push invalidates the
+flow at once and restores the stack after the transition. native Settings
+does not acknowledge the hidden chat.
+
+Devices uses stable leaves, registration dates, and a separate password
+confirmation for removal. older records say that the registration date is
+unknown. link authorization reuses the existing biometric opt-in; a refusal
+does not start another prompt. an explicit retry or a profile password
+continues. saved-password reads run off the UI thread and carry the flow
+and form tokens. real background entry cancels a secret form and discards
+its late biometric output. a temporary biometric interruption does not.
+successful authorization replaces the form with a QR-first Device link
+page. Copy uses the full current code, a local-only pasteboard entry, and
+the code expiry. SAS buttons carry the compared request. transfer rows
+identify both chat and destination device and describe computed progress;
+history retry remains separate. these are presentation changes, with no
+wire or stored format change.
 
 run the profile-free Settings contract and UI tests with
 `bash apps/ios/test-settings.sh SIMULATOR-UUID`. the fixture does not prove

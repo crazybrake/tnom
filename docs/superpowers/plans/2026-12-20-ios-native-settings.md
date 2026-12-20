@@ -18,11 +18,12 @@ the adapter and its tests have no dependency on GPUI.
 ## status
 
 approved for inline execution on 2026-12-20 on `feat/ios-usability`. tasks
-1 and 2 are committed (`2699f26`, `39feb9e`). task 3 is implemented: serial
-preferences, native Appearance/Connection, independent bridge ownership,
-and color preview with rollback. app, GUI, native Settings,
-notification-off checks, scoped Clippy, and a Simulator build passed.
-device operations and final acceptance remain. no merge or phone install.
+1 through 3 are committed (`2699f26`, `39feb9e`, `5f2fff5`). task 4 is
+implemented: native Devices, correlated authorization, expiring QR/SAS,
+exact-device removal, and destination-labelled transfer progress. 369 app,
+548 GUI (one ignored), 88 device, 27 transfer, 78 terminal-screen, and 17
+native Settings checks passed. scoped Clippy and a Simulator build passed.
+final actual-host acceptance remains. no merge or phone install.
 
 ## global constraints
 
@@ -226,19 +227,19 @@ Rust side and are cleared from native fields on submit/dismissal. link
 output is copied only for the current authorized request, expires at the
 existing `LinkView::expires_at`, and is cleared when the flow closes.
 
-- [ ] add adapter/worker tests for wrong-password retry, dismissal during
+- [x] add adapter/worker tests for wrong-password retry, dismissal during
       biometrics, delayed results after reopening, identical device names,
       this-device removal rejection, lost primary capability, link expiry,
       replaced SAS request, and unrelated action failure during
       authorization.
-- [ ] implement device rows, native authorization, link QR/Copy/countdown,
+- [x] implement device rows, native authorization, link QR/Copy/countdown,
       join form, SAS comparison, and removal confirmation. keep the
       previous settings screen visibly connected through native push/back
       navigation. preserve the existing password-versus-biometric policy.
-- [ ] show transfer/history rows with stable chat IDs and the existing
+- [x] show transfer/history rows with stable chat IDs and the existing
       history retry. do not combine same-name chats or infer transfer
       success from an unrelated state update.
-- [ ] run adapter tests, changed state/worker modules, and affected device
+- [x] run adapter tests, changed state/worker modules, and affected device
       command tests. use existing core device/history integration tests if
       an operation or shared command/result shape changes; do not run whole
       slow evidence crates. add native tests for Return, cancellation,

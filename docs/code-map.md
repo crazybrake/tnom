@@ -398,6 +398,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [iOS Settings](../apps/ios/native/Settings.m) and
   [interface](../apps/ios/native/Settings.h): grouped native navigation,
   stable controller updates, and lock-time dismissal.
+- [Settings Devices](../apps/ios/native/SettingsDevices.m) and
+  [interface](../apps/ios/native/SettingsDevices.h): device identity,
+  password/biometric forms, expiring QR, SAS, history, and transfers.
 - [Settings ABI](../apps/ios/rust/src/settings.rs): borrows the existing
   session and gates inactive, locked, or stale native sources.
 - [Settings contract tests](../apps/ios/tests/settings/SettingsContractTests.m)

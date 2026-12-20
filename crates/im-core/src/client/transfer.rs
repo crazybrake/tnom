@@ -213,9 +213,20 @@ pub enum TransferState {
     ReadOnly,
 }
 
+/// Computed progress of a chat transfer; never a stored or wire field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferProgress {
+    Offered,
+    Linked,
+    Committing,
+    Waiting,
+}
+
 /// A chat that a new device did not join yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferView {
+    pub device: MemberId,
+    pub progress: TransferProgress,
     pub chat: String,
     pub state: TransferState,
 }
@@ -1405,7 +1416,18 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
                 }
                 _ => TransferState::Soon,
             };
-            Some(TransferView { chat: chat.id.clone(), state })
+            let progress = match t.step {
+                Step::Offered => TransferProgress::Offered,
+                Step::Linked => TransferProgress::Linked,
+                Step::Committing => TransferProgress::Committing,
+                Step::Waiting(_) | Step::Done => TransferProgress::Waiting,
+            };
+            Some(TransferView {
+                chat: chat.id.clone(),
+                device: t.device.clone(),
+                progress,
+                state,
+            })
         })
         .collect()
 }

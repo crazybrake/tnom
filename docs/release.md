@@ -500,6 +500,20 @@ acceptance and external-keyboard checks remain pending. no temporary
 tracing remains in the source. full workspace tests were not repeated for
 this bounded native UI change.
 
+## native iOS Settings checks of 2026-12-20
+
+this stage changes the Settings path for scenarios 7–11 and 15, without
+changing release scope or acceptance marks. native Devices separates
+authorization from QR output and labels exact device identities and
+transfer destinations. app369, GUI548 (one ignored), device88, transfer27,
+and terminal-screen78 tests passed. on iOS 26.4, a profile-free native
+fixture passed ten contract and seven UI checks, including password retry,
+biometric success/refusal, child cancellation, QR expiry, same-name
+removal, and replacement of a SAS request. the actual unsigned Simulator
+app built. actual-host profile/messaging acceptance and physical device
+checks remain pending. the existing background CPU and long-suspension Tor
+defects remain open.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)

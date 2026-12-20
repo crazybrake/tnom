@@ -89,8 +89,10 @@ the rest of the group sees. a group can have up to 300 members.
 ## using tnom on your devices
 
 the iOS Settings screen is being moved to standard iPhone navigation.
-Appearance and Connection are connected. device controls are still being
-moved. theme changes show a saving state and report a failed save.
+Appearance, Connection, and Devices are connected; final checks remain.
+device rows show their registration date and identity, so equal names are
+distinct. successful link authorization opens the QR on its own screen.
+theme changes show a saving state and report a failed save.
 
 the welcome and password screens use the same icon as the app. your Saved
 messages keeps its name and its place; you can edit and delete individual

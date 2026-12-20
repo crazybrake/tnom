@@ -170,6 +170,16 @@ revision, so a changed collection restarts its page and rejects an old
 cursor. snapshots do not notify GPUI observers just because UIKit read
 unchanged data.
 
+device authorization keeps a distinct form request and output owner.
+cancelled child forms cannot display late results. a wrong password keeps
+the form valid for an explicit retry. link output is read separately from
+JSON and must match the owned worker result and the unexpired core code.
+saved-password biometric reads use a background thread and a reply channel;
+the host validates flow and form again before submission. transfer views
+carry the destination leaf and computed progress, with no stored or wire
+change. a system Devices request has a native entry source even without an
+active chat; the real iOS host suppresses the old GPUI Devices surface.
+
 native iOS theme persistence runs on one serial preference writer beside
 `GuiSettings`. iOS identity preference writes use that writer too; no lock
 is held during disk work. each submission has its own reply channel. the

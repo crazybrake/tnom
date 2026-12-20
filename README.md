@@ -33,8 +33,8 @@ built in, which hides where the people and the servers are. the
 ## current status
 
 the iOS interface is moving to native screens in stages, starting with
-Settings. native navigation, Appearance, and Connection are connected;
-device controls are in progress. see
+Settings. native navigation, Appearance, Connection, and Devices are
+connected; final integration checks remain. see
 [the plan](docs/superpowers/plans/2026-12-20-ios-native-settings.md).
 
 the source of tnom is public, and the programs work: a few people use them.

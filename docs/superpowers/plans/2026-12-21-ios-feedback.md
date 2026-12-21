@@ -4,9 +4,11 @@
 
 owner requests of 2026-12-21, in progress in the existing isolated iOS
 worktree. the installation commands are committed in `34b8413`; search and
-Settings feedback remain in progress. search code and focused checks are
-complete; actual-host verification is pending. preserve the unrelated
-stage-5 work.
+Settings feedback remain in progress. Servers list, details, local names,
+and Reconnect are complete; 28 adapter, 60 worker, and 20 gateway tests
+passed. native server contract/UI checks passed on iOS 17.5 and 26.4. owner
+phone acceptance is pending. search code and focused checks are complete;
+actual-host verification is pending. preserve the unrelated stage-5 work.
 
 ## required behavior
 
@@ -19,7 +21,10 @@ stage-5 work.
   existing close/query policy and preserving ordinary scrolling.
 - Servers opens a list with text connection status below each name. color
   and blinking supplement the text. a server opens its own information,
-  parameters, and Reconnect actions, bound to its stable identity.
+  parameters, and Reconnect actions, bound to its stable identity. names
+  use one line with a trailing ellipsis; status stays below the name.
+  details include full name, address, route, transport, supported client
+  protocol, access, and a device-local name.
 - Appearance opens a dedicated screen, not a jumping menu. its precise
   entry still needs owner clarification before changing the correct view.
 

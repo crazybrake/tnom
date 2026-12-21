@@ -73,6 +73,18 @@ updates already show the right chat ID, check the phone's `Narrow` state in
 behavior in GPUI tests. the phone code paths should preserve existing
 desktop and terminal behavior.
 
+## native server settings
+
+Connection > Servers is a list of names and subtitle statuses. truncate
+long names at the tail. one server opens one detail page with Reconnect and
+a local-name field. selection and worker actions use the pinned key; never
+retarget a stale page by its row or storage slot. the codec retains the
+selected detail independently of list pagination. protocol details label
+the supported client version, not an unobserved negotiated version. run
+`native_settings` app tests, the gateways evidence file, and the native
+Servers contract/UI tests for changes to this path. keep Tor controls in
+Connection, outside individual server detail pages.
+
 ## search header replacement
 
 on iPhone, active search replaces the complete header, including the

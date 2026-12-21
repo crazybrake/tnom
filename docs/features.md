@@ -641,6 +641,19 @@ change. the state is of 2026-11-21. the file of each module is in the
   identity. `native_device_request_has_a_source_without_an_active_chat`
   covers the system-requested Devices entry in the transitional host.
 
+- native iOS Servers: Connection opens a dedicated server list with status
+  below a tail-truncated name; one detail page shows the full name,
+  address, route, TLS, client protocol, access, and Reconnect. local
+  aliases use the existing encrypted device-local record.
+  `native_settings::codec::tests` covers selection across pages and stale
+  keys; `gateways.rs` covers reconnect isolation and retained access.
+  native
+  [server contract tests](../apps/ios/tests/settings/ServersContractTests.m)
+  check list layout, key-bound actions, removal, and retained edits;
+  [server UI tests](../apps/ios/tests/settings/ServersUITests.m) check
+  list/detail/Back navigation. the worker resets only the selected mailbox
+  and watcher and requests sync; it does not reset Tor.
+
 - native iOS Invite someone:
   `im-gui/src/views/root/participant/invitation.rs` and
   `apps/ios/native/InviteSomeone.m` provide a chat-independent form,

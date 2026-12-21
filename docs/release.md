@@ -17,6 +17,12 @@ Tor paths used by scenarios 3, 5, 11, and 15. iOS builds and native tests
 do not change the terminal or macOS live marks. the iOS client is in the
 scope since 2026-12-13; the scenarios do not have iOS marks yet.
 
+the native iOS Servers follow-up changes the connection presentation of
+scenarios 11 and 15: Connection > Servers lists subtitle statuses and opens
+one server's details with Reconnect. it also reuses local server names.
+this adds no release scope and grants no live mark; owner phone acceptance
+is pending.
+
 ## scope
 
 the owner decided on 2026-11-21:

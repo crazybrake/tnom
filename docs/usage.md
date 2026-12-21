@@ -449,12 +449,23 @@ end. the choice is saved on this device. a failed save keeps the earlier
 choice and shows an error. Background starts at Default; the existing eight
 named colors remain available.
 
-Connection shows each server and the state of Tor. No bridge is the default
-and does not turn Tor off. where Tor makes no progress, automatic fallback
-can use Snowflake. for example, select Snowflake explicitly, or enter an
-obfs4 or webtunnel line and press Return or Add bridge line. the choice can
-restart Tor while the shared worker waits; it does not require a Settings
-action for normal recovery. Back and swipe Back leave Settings.
+Connection > Servers opens a list with a short status below each name. long
+names end with an ellipsis. select a server to see its full name, address,
+status, Direct or Tor route, TLS transport, client protocol version,
+registration, and chat-token count. the protocol version is the client's
+supported version, not a negotiated server version. Reconnect resets only
+that server's cached connection and watcher, then requests a new sync pass;
+it keeps access, chats, and bridge choices. for example, open Connection >
+Servers, choose an unavailable server, and tap Reconnect. Save local name
+changes its name on this device; by default no local name is set. an empty
+name restores the server name. Return also saves the name.
+
+Connection keeps the state of Tor and its bridge choices. No bridge is the
+default and does not turn Tor off. where Tor makes no progress, automatic
+fallback can use Snowflake. for example, select Snowflake explicitly, or
+enter an obfs4 or webtunnel line and press Return or Add bridge line. the
+choice can restart Tor while the shared worker waits; it does not require a
+Settings action for normal recovery. Back and swipe Back leave Settings.
 
 Warn before a code goes into a chat is on by default. Notifications is off
 by default; opening Settings does not ask for permission or start delivery.

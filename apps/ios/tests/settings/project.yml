@@ -25,6 +25,7 @@ targets:
     platform: iOS
     sources:
       - SettingsContractTests.m
+      - ServersContractTests.m
     dependencies:
       - target: SettingsHost
     settings:
@@ -35,6 +36,7 @@ targets:
     platform: iOS
     sources:
       - SettingsUITests.m
+      - ServersUITests.m
     dependencies:
       - target: SettingsHost
     settings:

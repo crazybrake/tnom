@@ -492,23 +492,31 @@ means no successful balance response is cached; it is not a zero balance.
 server. desktop server rows retain their compact presentation.
 
 **Settings** in the Chats menu opens grouped native navigation. Appearance
-contains the theme and app background tint. Connection contains per-server
-status, Tor, and bridge choices. No bridge is the default; onion traffic
-still uses Tor, with automatic Snowflake fallback when progress stops.
-Return in the bridge-line field runs Add bridge line. an unavailable server
-does not hide the other controls. bridge choices reach the independent Tor
-control path even while a device operation waits. the code-warning switch
-is on by default. Notifications remains off until explicit opt-in. device
-controls are the remaining task of this migration stage. each chat's
-**Settings** in Info can override its background and circle colors and
-rename the chat. the owner edits its shared group title; other members edit
-a local name and see the shared title read-only. group owners can also set
-the rights of the admin role. **Default** restores inherited colors, or
-theme colors in app settings. chats choose from the least-used automatic
-circle colors. a color picked in a chat's Settings takes precedence. colors
-apply as soon as they are selected and save in the encrypted local profile.
-after unlock, the first chat screen uses the saved colors even while the
-servers are unreachable.
+contains the theme and app background tint. Connection > Servers opens a
+list with a status below each name; long names truncate at the end. each
+server opens its own details, address, route, TLS transport, client
+protocol version, access state, and Reconnect. the client protocol value is
+not a negotiated remote version. Reconnect keeps chats and access, drops
+only the selected cached connection and watcher, and requests sync. Save
+local name sets a device-local name; Return saves too. no local name is set
+by default; an empty name restores the server name. for example, select a
+server in Connection > Servers, then tap Reconnect.
+
+Connection retains Tor and bridge choices. No bridge is the default; onion
+traffic still uses Tor, with automatic Snowflake fallback when progress
+stops. Return in the bridge-line field runs Add bridge line. an unavailable
+server does not hide the other controls. bridge choices reach the
+independent Tor control path even while a device operation waits. the
+code-warning switch is on by default. Notifications remains off until
+explicit opt-in. each chat's **Settings** in Info can override its
+background and circle colors and rename the chat. the owner edits its
+shared group title; other members edit a local name and see the shared
+title read-only. group owners can also set the rights of the admin role.
+**Default** restores inherited colors, or theme colors in app settings.
+chats choose from the least-used automatic circle colors. a color picked in
+a chat's Settings takes precedence. colors apply as soon as they are
+selected and save in the encrypted local profile. after unlock, the first
+chat screen uses the saved colors even while the servers are unreachable.
 
 text buttons and single-line fields use the same rounded shape. the
 single-line composer and Send have the same height. the composer grows for

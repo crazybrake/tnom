@@ -4,7 +4,10 @@ use super::{
     SettingsRequest,
 };
 use crate::{session::Session, text::clean_text};
-use im_core::{client::Bridges, group::MemberId};
+use im_core::{
+    client::{Bridges, ServerKey},
+    group::MemberId,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -35,6 +38,16 @@ pub struct UiContext {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Input {
+    SelectServer {
+        key: ServerKey,
+    },
+    Reconnect {
+        key: ServerKey,
+    },
+    ServerAlias {
+        key: ServerKey,
+        alias: Option<String>,
+    },
     Theme {
         choice: u32,
     },
@@ -95,9 +108,22 @@ pub struct SettingsPresentation {
     authorization: Option<(u64, AuthorizationKind)>,
     pub last_request: u64,
     error: Option<&'static str>,
+    selected_server: Option<ServerKey>,
     servers: usize,
     transfers: usize,
     shown_revisions: Option<(u64, u64)>,
+}
+
+fn server_json(g: &super::SettingsServer) -> Value {
+    json!({
+        "key": g.key, "label": g.label, "status": g.status,
+        "endpoint": g.endpoint, "alias": g.alias,
+        "registered": g.registered, "chat_tokens": g.chat_tokens,
+        "connected": g.connected, "connecting": g.connecting,
+        "route": if g.via_tor { "Tor" } else { "Direct" },
+        "client_protocol": im_wire::PROTOCOL_VERSION,
+        "transport": "TLS"
+    })
 }
 
 fn revision<T: Hash>(items: T) -> u64 {
@@ -125,6 +151,7 @@ impl SettingsPresentation {
             authorization: None,
             last_request: 0,
             error: None,
+            selected_server: None,
             servers: 0,
             transfers: 0,
             shown_revisions: None,
@@ -195,9 +222,22 @@ impl SettingsPresentation {
             return false;
         };
         let request = match input {
+            Input::SelectServer { key } => {
+                if !self.flow.has_server(session, key) {
+                    self.error = Some("Server is missing");
+                    return false;
+                }
+                self.selected_server = Some(key);
+                self.error = None;
+                return true;
+            }
             Input::Theme { .. } => {
                 self.error = Some("Invalid native theme request");
                 return false;
+            }
+            Input::Reconnect { key } => SettingsRequest::Reconnect(key),
+            Input::ServerAlias { key, alias } => {
+                SettingsRequest::ServerAlias(key, alias)
             }
             Input::CodeWarning { on } => SettingsRequest::CodeWarning(on),
             Input::Bridges { mode } => match mode.as_str() {
@@ -357,11 +397,7 @@ impl SettingsPresentation {
             .iter()
             .skip(self.servers)
             .take(PAGE)
-            .map(|g| {
-                json!({
-                    "key": g.key, "label": g.label, "status": g.status
-                })
-            })
+            .map(server_json)
             .collect();
         let transfers: Vec<_> = shot
             .transfers
@@ -465,6 +501,9 @@ impl SettingsPresentation {
             "code_warning": shot.code_warning,
             "background": shot.background,
             "servers": servers,
+            "selected_server": shot.servers.iter()
+                .find(|g| Some(g.key) == self.selected_server)
+                .map(server_json),
             "devices": devices,
             "transfers": transfers,
             "history": shot.history,
@@ -650,6 +689,103 @@ mod tests {
         .unwrap();
         assert_eq!(changed["servers"][0]["label"], "Server 99");
         assert!(!ui.request(&mut session, &action));
+    }
+
+    #[test]
+    fn settings_server_details_follow_the_key_across_pages() {
+        let (mut session, commands, _events) = session();
+        session.state.snapshot.gateways = (0..65).map(server).collect();
+        let chosen = server(64).key;
+        session.state.snapshot.gateways[64].endpoint =
+            "example.onion:443".into();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let select = serde_json::to_vec(&json!({
+            "op":"select_server", "key":chosen
+        }))
+        .unwrap();
+        assert!(ui.request(&mut session, &select));
+        let page: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
+        )
+        .unwrap();
+        assert!(page["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["key"] != json!(chosen)));
+        assert_eq!(page["selected_server"]["key"], json!(chosen));
+        session.state.snapshot.gateways.reverse();
+        let shot: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(shot["selected_server"]["key"], json!(chosen));
+        assert_eq!(shot["selected_server"]["label"], "Server 64");
+        assert_eq!(shot["selected_server"]["route"], "Tor");
+        assert_eq!(
+            shot["selected_server"]["client_protocol"],
+            im_wire::PROTOCOL_VERSION
+        );
+        assert!(commands.try_recv().is_err());
+        session.state.snapshot.gateways[0] = server(99);
+        let shot: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &UiContext::default()).unwrap(),
+        )
+        .unwrap();
+        assert!(shot["selected_server"].is_null());
+        for op in ["select_server", "reconnect", "server_alias"] {
+            let request = serde_json::to_vec(&json!({
+                "op":op, "key":chosen
+            }))
+            .unwrap();
+            assert!(!ui.request(&mut session, &request));
+        }
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn settings_server_actions_keep_the_selected_identity() {
+        let (mut session, commands, events) = session();
+        let chosen = server(1).key;
+        session.state.snapshot.gateways = vec![server(1), server(2)];
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let request = serde_json::to_vec(&json!({
+            "op":"reconnect", "key":chosen
+        }))
+        .unwrap();
+        assert!(ui.request(&mut session, &request));
+        let crate::worker::Command::NativeSettings {
+            view,
+            request,
+            operation,
+        } = commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        assert!(matches!(operation,
+            super::super::SettingsOperation::Reconnect(key)
+                if key == chosen));
+        events
+            .send(crate::worker::Event::NativeSettings {
+                view,
+                request,
+                result: Err("offline"),
+            })
+            .unwrap();
+        session.tick();
+        let rename = serde_json::to_vec(&json!({
+            "op":"server_alias", "key":chosen, "alias":"  Friends  "
+        }))
+        .unwrap();
+        assert!(ui.request(&mut session, &rename));
+        let crate::worker::Command::NativeSettings { operation, .. } =
+            commands.try_recv().unwrap()
+        else {
+            panic!("command")
+        };
+        assert!(matches!(operation,
+            super::super::SettingsOperation::ServerAlias(key, Some(name))
+                if key == chosen && name == "Friends"));
     }
 
     #[test]

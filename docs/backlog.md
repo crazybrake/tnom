@@ -11,17 +11,6 @@ remove the done items, and name to the owner each item that is a defect or
 that the current work touches. an item that nobody reads is lost.
 
 
-## Settings server list and server details
-
-owner request on 2026-12-21: Servers opens a list of servers. each row
-shows the server name and a text connection status below it, with green,
-red, or blinking state as additional feedback. selecting a server opens its
-own details screen with information, parameters, and Reconnect. reuse the
-existing server identity and operations. the exact Settings entry and
-platform are awaiting clarification; do not infer new network policy from
-this presentation request.
-
-
 ## iOS native menu button restoration feels too strong
 
 owner phone check on 2026-12-18: the standard native header menu buttons

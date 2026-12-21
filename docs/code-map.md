@@ -402,7 +402,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   UIKit lifecycle and gesture callbacks into session and view actions.
 - [iOS Settings](../apps/ios/native/Settings.m) and
   [interface](../apps/ios/native/Settings.h): grouped native navigation,
-  stable controller updates, and lock-time dismissal.
+  stable controller updates, separate server list/details, key-bound
+  Reconnect, local names, and lock-time dismissal.
 - [Settings Devices](../apps/ios/native/SettingsDevices.m) and
   [interface](../apps/ios/native/SettingsDevices.h): device identity,
   password/biometric forms, expiring QR, SAS, history, and transfers.
@@ -412,6 +413,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   and [UI tests](../apps/ios/tests/settings/SettingsUITests.m): native
   navigation, lock during a push, and passive notification consent.
   [runner](../apps/ios/test-settings.sh).
+- [server contract tests](../apps/ios/tests/settings/ServersContractTests.m)
+  and [server UI tests](../apps/ios/tests/settings/ServersUITests.m): list
+  layout, detail isolation, stable keys, name editing, and navigation.
 - [iOS platform adapter][ios-platform]: implements shared clipboard
   and Keychain calls through the native host.
 - [iOS view helpers][ios-mobile]: enable phone policy in the shared GUI.

@@ -170,6 +170,15 @@ revision, so a changed collection restarts its page and rejects an old
 cursor. snapshots do not notify GPUI observers just because UIKit read
 unchanged data.
 
+native server details retain the selected pinned server key independently
+of list pagination. removed keys produce a missing-server screen and cannot
+select a reused storage slot. Reconnect is a typed worker request;
+execution resolves the current key, drops only its cached mailbox and
+health, resets that server's watcher, and schedules sync without changing
+bridges, credentials, or chats. it does not interrupt an operation already
+running on the shared worker. local-name changes use the same stable key
+and the existing encrypted alias storage.
+
 device authorization keeps a distinct form request and output owner.
 cancelled child forms cannot display late results. a wrong password keeps
 the form valid for an explicit retry. link output is read separately from

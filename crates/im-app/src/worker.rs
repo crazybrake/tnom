@@ -864,6 +864,12 @@ fn apply_settings(
     let mut appearance = None;
     let mut bridges = None;
     match operation {
+        SettingsOperation::Reconnect(key) => {
+            client.reconnect_server(key)?;
+        }
+        SettingsOperation::ServerAlias(key, alias) => {
+            client.set_server_alias(key, alias.as_deref())?;
+        }
         SettingsOperation::CodeWarning(on) => {
             client.set_code_warning(on)?
         }
@@ -1510,11 +1516,32 @@ fn run(
                 }
             }
             Ok(Command::NativeSettings { view, request, operation }) => {
+                let reconnect = match &operation {
+                    crate::native_settings::SettingsOperation::Reconnect(
+                        key,
+                    ) => Some(*key),
+                    _ => None,
+                };
                 let result = apply_settings_with_tor(
                     client.as_mut(),
                     operation,
                     &tor,
                 );
+                if let (Some(key), Ok(applied)) = (reconnect, &result) {
+                    if let Some(server) = applied
+                        .snapshot
+                        .gateways
+                        .iter()
+                        .find(|g| g.key == key)
+                    {
+                        watchers.lost(server.id);
+                        watchers.heard(server.id);
+                    }
+                    down.reset();
+                    down_retry = None;
+                    asked = true;
+                    last_sync = Instant::now() - HEARTBEAT;
+                }
                 if events
                     .send(Event::NativeSettings { view, request, result })
                     .is_err()
@@ -2462,6 +2489,49 @@ mod tests {
         fn tor(&self, index: usize) -> Arc<FakeTor> {
             self.tors.lock().unwrap()[index].2.clone()
         }
+    }
+
+    #[test]
+    fn native_server_reconnect_runs_a_pass_without_resetting_tor() {
+        use crate::native_settings::SettingsOperation;
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        let key = im_core::client::ServerKey(served.pin().0);
+        let tors = made.count();
+        commands
+            .send(Command::NativeSettings {
+                view: crate::view::ViewId(41),
+                request: 42,
+                operation: SettingsOperation::Reconnect(key),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut applied = false;
+        loop {
+            let event = events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .expect("Reconnect did not schedule a sync pass");
+            match event {
+                Event::NativeSettings { view, request, result } => {
+                    assert_eq!((view.0, request), (41, 42));
+                    let shot = result.unwrap().snapshot;
+                    assert_eq!(shot.gateways[0].key, key);
+                    assert!(!shot.gateways[0].confirmed);
+                    applied = true;
+                }
+                Event::Update(shot, _) if applied => {
+                    assert!(shot.gateways[0].confirmed);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(made.count(), tors);
+        commands.send(Command::Quit).unwrap();
     }
 
     #[test]

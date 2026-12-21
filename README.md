@@ -34,7 +34,9 @@ built in, which hides where the people and the servers are. the
 
 the iOS interface is moving to native screens in stages, starting with
 Settings. native navigation, Appearance, Connection, and Devices are
-connected; final integration checks remain. see
+connected. Connection > Servers opens a list with status below each name;
+each server has its own details and Reconnect. final integration checks
+remain. see
 [the plan](docs/superpowers/plans/2026-12-20-ios-native-settings.md).
 
 the source of tnom is public, and the programs work: a few people use them.

@@ -65,6 +65,10 @@ static id Value(NSDictionary *data, NSString *key) {
     [self.navigation pushViewController:[self page:kind] animated:
         !UIAccessibilityIsReduceMotionEnabled()];
 }
+- (void)showServer:(NSString *)key {
+    if ([self run:@{@"op":@"select_server", @"key":key}])
+        [self show:@"server"];
+}
 - (void)replaceDevicePage:(NSString *)kind {
     UIViewController *source = self.navigation.topViewController;
     uint64_t token = self.token;
@@ -258,13 +262,16 @@ static id Value(NSDictionary *data, NSString *key) {
 @property(nonatomic, strong) NSArray<NSDictionary *> *shownRows;
 @property(nonatomic, strong) UILabel *errorLabel;
 @property(nonatomic, strong) UISwitch *codeWarning;
+@property(nonatomic, strong) UITextField *serverAlias;
+@property(nonatomic, copy) NSString *serverKey;
 @end
 
 @implementation ImSettingsPage
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @{@"root":@"Settings", @"appearance":@"Appearance",
-        @"connection":@"Connection", @"devices":@"Devices"}[self.kind];
+        @"connection":@"Connection", @"devices":@"Devices",
+        @"servers":@"Servers", @"server":@"Server"}[self.kind];
     self.tableView.keyboardDismissMode =
         UIScrollViewKeyboardDismissModeInteractive;
     self.tableView.allowsFocus = YES;
@@ -281,6 +288,13 @@ static id Value(NSDictionary *data, NSString *key) {
     [self refresh];
 }
 - (void)prepareControls {
+    if ([self.kind isEqual:@"server"]) {
+        NSDictionary *server = Value(self.owner.data,@"selected_server");
+        self.serverKey = server[@"key"];
+        self.serverAlias = [self field:@"settings-server-alias"
+            placeholder:@"Local server name" secure:NO];
+        self.serverAlias.text = Value(server,@"alias") ?: @"";
+    }
     if ([self.kind isEqual:@"connection"])
         self.bridgeLine = [self field:@"settings-bridge-input"
             placeholder:@"obfs4 ... or webtunnel ..." secure:NO];
@@ -347,7 +361,7 @@ static id Value(NSDictionary *data, NSString *key) {
     }
     if ([self.kind isEqual:@"connection"]) {
         [rows addObject:@{@"id":@"settings-connection-summary",
-            @"title":@"Servers",
+            @"title":@"Servers", @"push":@"servers",
             @"detail":Value(data,@"connection") ?: @""}];
         [rows addObject:@{@"id":@"settings-bridge-off",
             @"title":@"No bridge", @"bridge":@"off"}];
@@ -363,18 +377,53 @@ static id Value(NSDictionary *data, NSString *key) {
         for (NSString *line in data[@"tor"])
             [rows addObject:@{@"id":[NSString stringWithFormat:
                 @"tor-line-%lu", (unsigned long)n++], @"title":line}];
+    }
+    if ([self.kind isEqual:@"servers"]) {
         for (NSDictionary *server in data[@"servers"])
             [rows addObject:@{@"id":[@"server-" stringByAppendingString:
                 server[@"key"]], @"title":server[@"label"],
-                @"detail":server[@"status"]}];
+                @"detail":server[@"status"], @"server":server[@"key"],
+                @"connected":server[@"connected"],
+                @"connecting":server[@"connecting"]}];
         for (NSString *direction in @[@"previous", @"next"]) {
             NSString *key = [direction
                 stringByAppendingString:@"_servers"];
-            if (Value(data, key)) [rows addObject:@{@"id":key,
+            if (Value(data,key)) [rows addObject:@{@"id":key,
                 @"title":[direction isEqual:@"next"]
                     ? @"Next servers" : @"Previous servers",
                 @"page":@"servers", @"cursor":data[key]}];
         }
+        if (!rows.count) [rows addObject:@{@"id":@"settings-no-servers",
+            @"title":@"No servers"}];
+    }
+    if ([self.kind isEqual:@"server"]) {
+        NSDictionary *server = Value(data,@"selected_server");
+        if (!server || ![server[@"key"] isEqual:self.serverKey])
+            return @[@{@"id":@"settings-server-missing",
+                @"title":@"Server is no longer available"}];
+        NSArray *facts = @[
+            @[@"name",@"Name",server[@"label"]],
+            @[@"status",@"Status",server[@"status"]],
+            @[@"address",@"Address",server[@"endpoint"]],
+            @[@"route",@"Route",server[@"route"]],
+            @[@"transport",@"Transport",server[@"transport"]],
+            @[@"protocol",@"Client protocol",[NSString stringWithFormat:
+                @"tnom v%@",server[@"client_protocol"]]],
+            @[@"access",@"Server access",[server[@"registered"] boolValue]
+                ? @"Registered" : @"Not registered"],
+            @[@"tokens",@"Chat tokens",[server[@"chat_tokens"]
+                stringValue]]
+        ];
+        for (NSArray *fact in facts)
+            [rows addObject:@{@"id":[@"settings-server-"
+                stringByAppendingString:fact[0]],
+                @"title":fact[1], @"detail":fact[2]}];
+        [rows addObject:@{@"id":@"settings-server-reconnect",
+            @"title":@"Reconnect", @"reconnect":self.serverKey}];
+        [rows addObject:@{@"id":@"settings-server-name-field",
+            @"title":@"", @"field":self.serverAlias}];
+        [rows addObject:@{@"id":@"settings-server-save-name",
+            @"title":@"Save local name"}];
     }
     if ([self.kind isEqual:@"devices"])
         for (NSDictionary *device in data[@"devices"])
@@ -411,7 +460,27 @@ static id Value(NSDictionary *data, NSString *key) {
     cell.accessibilityIdentifier = row[@"id"];
     cell.textLabel.text = row[@"title"];
     cell.detailTextLabel.text = row[@"detail"];
-    cell.textLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = row[@"server"] ? 1 : 0;
+    cell.textLabel.lineBreakMode = row[@"server"]
+        ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    [cell.detailTextLabel.layer removeAnimationForKey:@"server-progress"];
+    if (row[@"server"]) {
+        BOOL connecting = [row[@"connecting"] boolValue];
+        cell.detailTextLabel.textColor = connecting
+            ? UIColor.systemOrangeColor
+            : ([row[@"connected"] boolValue]
+                ? UIColor.systemGreenColor : UIColor.systemRedColor);
+        if (connecting && !UIAccessibilityIsReduceMotionEnabled()) {
+            CABasicAnimation *pulse = [CABasicAnimation
+                animationWithKeyPath:@"opacity"];
+            pulse.fromValue = @1; pulse.toValue = @0.45;
+            pulse.duration = 0.8; pulse.autoreverses = YES;
+            pulse.repeatCount = HUGE_VALF;
+            [cell.detailTextLabel.layer addAnimation:pulse
+                forKey:@"server-progress"];
+        }
+    }
     cell.detailTextLabel.numberOfLines = 0;
     cell.textLabel.font = [UIFont preferredFontForTextStyle:
         UIFontTextStyleBody];
@@ -419,12 +488,21 @@ static id Value(NSDictionary *data, NSString *key) {
         UIFontTextStyleFootnote];
     cell.textLabel.adjustsFontForContentSizeCategory = YES;
     cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
-    cell.accessoryType = row[@"push"] ?
+    cell.accessoryType = (row[@"push"] || row[@"server"]) ?
         UITableViewCellAccessoryDisclosureIndicator :
         UITableViewCellAccessoryNone;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     cell.userInteractionEnabled = YES;
     cell.accessibilityTraits = UIAccessibilityTraitNone;
+    if (row[@"reconnect"] ||
+        [row[@"id"] isEqual:@"settings-server-save-name"]) {
+        cell.userInteractionEnabled =
+            ![self.owner.data[@"busy"] boolValue];
+        cell.accessibilityTraits |= UIAccessibilityTraitButton;
+        if (!cell.userInteractionEnabled)
+            cell.detailTextLabel.text =
+                @"Waiting for the current operation…";
+    }
     cell.isAccessibilityElement = YES;
     if (row[@"button"]) {
         UIButton *button = row[@"button"];
@@ -511,7 +589,13 @@ static id Value(NSDictionary *data, NSString *key) {
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     if (field == self.bridgeLine) [self addBridge];
+    else if (field == self.serverAlias) [self saveServerName];
     return NO;
+}
+- (void)saveServerName {
+    if (self.serverKey && [self.owner run:@{@"op":@"server_alias",
+        @"key":self.serverKey, @"alias":self.serverAlias.text ?: @""}])
+        [self.serverAlias resignFirstResponder];
 }
 - (void)addBridge {
     if ([self.owner run:@{@"op":@"add_bridge",
@@ -549,6 +633,11 @@ static id Value(NSDictionary *data, NSString *key) {
     else if (row[@"bridge"]) [self.owner run:@{@"op":@"bridges",
         @"mode":row[@"bridge"]}];
     else if ([row[@"id"] isEqual:@"settings-add-bridge"]) [self addBridge];
+    else if (row[@"server"]) [self.owner showServer:row[@"server"]];
+    else if (row[@"reconnect"]) [self.owner run:@{@"op":@"reconnect",
+        @"key":row[@"reconnect"]}];
+    else if ([row[@"id"] isEqual:@"settings-server-save-name"])
+        [self saveServerName];
     else if (row[@"push"]) [self.owner show:row[@"push"]];
     else if ([row[@"id"] isEqual:@"settings-notifications"])
         im_native_notification_settings();

@@ -26,7 +26,20 @@ void FixtureReset(void) {
     readyCode = NO;
     fixtureData = [@{@"version":@"Test version", @"theme":@0,
         @"notifications":@NO, @"code_warning":@YES,
-        @"connection":@"Connected", @"servers":@[],
+        @"connection":@"Connected", @"servers":@[
+            @{@"key":Leaf(11), @"label":@"First server with a very long "
+                @"name that must be truncated",
+              @"status":@"Connected", @"connected":@YES,
+              @"connecting":@NO, @"endpoint":@"first.example:443",
+              @"route":@"Direct", @"transport":@"TLS",
+              @"client_protocol":@4, @"registered":@YES,
+              @"chat_tokens":@2, @"alias":NSNull.null},
+            @{@"key":Leaf(12), @"label":@"Second server",
+              @"status":@"Connecting…", @"connected":@NO,
+              @"connecting":@YES, @"endpoint":@"second.onion:443",
+              @"route":@"Tor", @"transport":@"TLS",
+              @"client_protocol":@4, @"registered":@NO,
+              @"chat_tokens":@0, @"alias":NSNull.null}],
         @"devices":@[
             @{@"leaf":Leaf(1),@"name":@"This phone",@"this":@YES,
               @"primary":@YES,@"added_at":@0},
@@ -79,6 +92,16 @@ bool im_ios_settings_action(uint64_t token, const uint8_t *input,
         [NSData dataWithBytes:input length:length] options:0 error:nil];
     if (!request) return false;
     NSString *op = request[@"op"];
+    if ([@[@"select_server",@"reconnect",@"server_alias"]
+        containsObject:op]) {
+        NSDictionary *chosen = nil;
+        for (NSDictionary *server in fixtureData[@"servers"])
+            if ([server[@"key"] isEqual:request[@"key"]]) chosen = server;
+        if (!chosen) return false;
+        if ([op isEqual:@"select_server"])
+            fixtureData[@"selected_server"] = chosen;
+        else fixtureData[@"last_server_request"] = request;
+    }
     if ([op isEqual:@"code_warning"])
         fixtureData[@"code_warning"] = request[@"on"];
     if ([op isEqual:@"theme"]) fixtureData[@"theme"] = request[@"choice"];

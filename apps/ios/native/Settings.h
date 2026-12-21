@@ -26,6 +26,7 @@ void im_ios_settings_close(uint64_t token);
 - (void)close;
 - (BOOL)run:(NSDictionary *)request;
 - (void)show:(NSString *)kind;
+- (void)showServer:(NSString *)key;
 - (void)replaceDevicePage:(NSString *)kind;
 - (void)returnToDevices;
 - (void)cancelDeviceForm;

@@ -40,6 +40,8 @@ pub struct LinkConfirmation {
 
 /// Explicit worker operations, never arbitrary UI actions.
 pub enum SettingsOperation {
+    Reconnect(ServerKey),
+    ServerAlias(ServerKey, Option<String>),
     CodeWarning(bool),
     Bridges(Bridges),
     Background(Option<u32>),
@@ -70,6 +72,8 @@ pub enum AuthorizationKind {
 }
 
 pub enum SettingsRequest {
+    Reconnect(ServerKey),
+    ServerAlias(ServerKey, Option<String>),
     CodeWarning(bool),
     Bridges(Bridges),
     AddBridge(String),
@@ -93,6 +97,13 @@ pub struct SettingsServer {
     pub key: ServerKey,
     pub label: String,
     pub status: String,
+    pub endpoint: String,
+    pub via_tor: bool,
+    pub alias: Option<String>,
+    pub registered: bool,
+    pub chat_tokens: usize,
+    pub connected: bool,
+    pub connecting: bool,
 }
 
 pub struct SettingsTransfer {
@@ -204,10 +215,24 @@ impl SettingsFlow {
                 .gateways
                 .iter()
                 .zip(sync_status::server_lines(state))
-                .map(|(g, (label, status))| SettingsServer {
+                .map(|(g, (_, status))| SettingsServer {
                     key: g.key,
-                    label,
+                    label: crate::text::clean_text(g.display_name()),
                     status,
+                    endpoint: crate::text::clean_text(&g.endpoint),
+                    via_tor: g.via_tor(),
+                    alias: g.alias.clone(),
+                    registered: g.registered,
+                    chat_tokens: g.chat_tokens,
+                    connected: state.online.is_some()
+                        && !state.connection_pending
+                        && g.confirmed
+                        && g.problem.is_none()
+                        && g.halted.is_none(),
+                    connecting: g.halted.is_none()
+                        && (state.connection_pending
+                            || state.online.is_none()
+                            || (g.problem.is_some() && state.connecting)),
                 })
                 .collect(),
             tor: crate::commands::tor_lines(&state.tor, &state.bridges),
@@ -349,6 +374,27 @@ impl SettingsFlow {
             );
         }
         let operation = match request {
+            SettingsRequest::Reconnect(key) => {
+                if !self.has_server(session, key) {
+                    return SettingsReply::Rejected("Server is missing");
+                }
+                SettingsOperation::Reconnect(key)
+            }
+            SettingsRequest::ServerAlias(key, alias) => {
+                if !self.has_server(session, key) {
+                    return SettingsReply::Rejected("Server is missing");
+                }
+                let alias = alias
+                    .map(|name| name.trim().to_owned())
+                    .filter(|name| !name.is_empty());
+                if alias
+                    .as_deref()
+                    .is_some_and(|name| !im_core::group::valid_title(name))
+                {
+                    return SettingsReply::Rejected("Invalid server name");
+                }
+                SettingsOperation::ServerAlias(key, alias)
+            }
             SettingsRequest::BeginLink => {
                 if link_problem(session).is_some() {
                     return SettingsReply::Rejected(

@@ -31,6 +31,7 @@ pub struct UiContext {
     pub biometric_pending: bool,
     pub biometric_error: Option<String>,
     pub initial_devices: bool,
+    pub initial_connection: bool,
     pub preference_pending: bool,
     pub preference_error: Option<String>,
 }
@@ -494,6 +495,7 @@ impl SettingsPresentation {
             "biometrics": ui.biometrics,
             "biometric_pending": ui.biometric_pending,
             "initial_devices": ui.initial_devices,
+            "initial_connection": ui.initial_connection,
             "preference_pending": ui.preference_pending,
             "connection": shot.connection,
             "tor": shot.tor,
@@ -786,6 +788,20 @@ mod tests {
         assert!(matches!(operation,
             super::super::SettingsOperation::ServerAlias(key, Some(name))
                 if key == chosen && name == "Friends"));
+    }
+
+    #[test]
+    fn settings_codec_keeps_connection_entry_distinct_from_devices() {
+        let (mut session, _commands, _events) = session();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let context =
+            UiContext { initial_connection: true, ..Default::default() };
+        let shot: Value = serde_json::from_slice(
+            &ui.snapshot(&session, 0, &context).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(shot["initial_connection"], true);
+        assert_eq!(shot["initial_devices"], false);
     }
 
     #[test]

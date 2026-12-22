@@ -170,6 +170,24 @@ revision, so a changed collection restarts its page and rejects an old
 cursor. snapshots do not notify GPUI observers just because UIKit read
 unchanged data.
 
+the native host intercepts both Devices and header Status requests. its
+source token binds the session generation and destination, so a stale
+Devices source cannot open Connection. header entry pushes Connection
+without an intermediate Settings page, so Back returns to its source. menu
+entry retains the Settings hierarchy. the native host suppresses the old
+GPUI Status sheet. desktop and standalone GPUI keep that sheet. the
+Connection page is only a server list; onion details open the shared bridge
+page. this navigation does not change per-server routing or bridge policy.
+
+native Settings applies the existing saved theme to its host window before
+navigation, then follows successful preference changes. inline server-name
+edits remain open until their own request completes; errors keep the draft.
+Reconnect uses a native table action row with no separate button overlay.
+native value rows use the same trait-aware font and paragraph style for
+measurement and display. status changes and Dynamic Type changes invalidate
+row heights without animation; hidden pages defer that layout until shown.
+these presentation updates do not issue new worker or transport commands.
+
 native server details retain the selected pinned server key independently
 of list pagination. removed keys produce a missing-server screen and cannot
 select a reused storage slot. Reconnect is a typed worker request;

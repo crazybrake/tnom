@@ -46,10 +46,12 @@ static id Value(NSDictionary *data, NSString *key) {
     self.previousBarHidden = self.navigation.navigationBarHidden;
     self.data = [self read];
     if (!self.data) { [self close]; return; }
+    [self applyTheme];
     self.navigation.delegate = self;
     [self.navigation.view endEditing:YES];
-    [self show:[self.data[@"initial_devices"] boolValue]
-        ? @"devices" : @"root"];
+    [self show:[self.data[@"initial_connection"] boolValue]
+        ? @"connection" : ([self.data[@"initial_devices"] boolValue]
+            ? @"devices" : @"root")];
 }
 - (ImSettingsPage *)page:(NSString *)kind {
     BOOL device = [@[@"devices",@"authorize",@"join",@"link"]
@@ -59,7 +61,12 @@ static id Value(NSDictionary *data, NSString *key) {
             initWithStyle:UITableViewStyleInsetGrouped]
         : [[ImSettingsPage alloc]
             initWithStyle:UITableViewStyleInsetGrouped];
-    page.kind = kind; page.owner = self; return page;
+    page.kind = kind; page.owner = self;
+    page.title = @{@"root":@"Settings", @"appearance":@"Appearance",
+        @"connection":@"Connection", @"devices":@"Devices",
+        @"servers":@"Servers", @"server":@"Server",
+        @"bridges":@"Tor bridges"}[kind];
+    return page;
 }
 - (void)show:(NSString *)kind {
     [self.navigation pushViewController:[self page:kind] animated:
@@ -175,6 +182,15 @@ static id Value(NSDictionary *data, NSString *key) {
     [self poll];
     return accepted;
 }
+- (void)applyTheme {
+    NSInteger mode = [Value(self.data,@"theme") integerValue];
+    UIUserInterfaceStyle style = mode == 2 ? UIUserInterfaceStyleDark
+        : mode == 1 ? UIUserInterfaceStyleLight
+        : UIUserInterfaceStyleUnspecified;
+    UIWindow *window = self.navigation.view.window;
+    if (window.overrideUserInterfaceStyle != style)
+        window.overrideUserInterfaceStyle = style;
+}
 - (void)poll {
     if (!self.isShowing) return;
     NSDictionary *data = [self read];
@@ -182,6 +198,7 @@ static id Value(NSDictionary *data, NSString *key) {
     if ([self.data isEqual:data] && !self.needsRefresh) return;
     self.needsRefresh = NO;
     self.data = data;
+    [self applyTheme];
     for (UIViewController *page in self.navigation.viewControllers) {
         if ([page isKindOfClass:ImSettingsPage.class])
             [(ImSettingsPage *)page refresh];
@@ -264,14 +281,16 @@ static id Value(NSDictionary *data, NSString *key) {
 @property(nonatomic, strong) UISwitch *codeWarning;
 @property(nonatomic, strong) UITextField *serverAlias;
 @property(nonatomic, copy) NSString *serverKey;
+@property(nonatomic, strong) UIButton *editNameButton;
+@property(nonatomic) BOOL editingName;
+@property(nonatomic) uint64_t nameRequest;
+@property(nonatomic, copy) UIContentSizeCategory sizedCategory;
+@property(nonatomic) BOOL valueLayoutPending;
 @end
 
 @implementation ImSettingsPage
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @{@"root":@"Settings", @"appearance":@"Appearance",
-        @"connection":@"Connection", @"devices":@"Devices",
-        @"servers":@"Servers", @"server":@"Server"}[self.kind];
     self.tableView.keyboardDismissMode =
         UIScrollViewKeyboardDismissModeInteractive;
     self.tableView.allowsFocus = YES;
@@ -287,15 +306,34 @@ static id Value(NSDictionary *data, NSString *key) {
     [self prepareControls];
     [self refresh];
 }
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.valueLayoutPending) [self refresh];
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous && ![previous.preferredContentSizeCategory isEqual:
+        self.traitCollection.preferredContentSizeCategory]) [self refresh];
+}
 - (void)prepareControls {
     if ([self.kind isEqual:@"server"]) {
         NSDictionary *server = Value(self.owner.data,@"selected_server");
         self.serverKey = server[@"key"];
         self.serverAlias = [self field:@"settings-server-alias"
             placeholder:@"Local server name" secure:NO];
-        self.serverAlias.text = Value(server,@"alias") ?: @"";
+        self.serverAlias.textAlignment = NSTextAlignmentRight;
+        self.serverAlias.clearButtonMode = UITextFieldViewModeWhileEditing;
+        self.editNameButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [self.editNameButton setImage:[UIImage systemImageNamed:@"pencil"]
+            forState:UIControlStateNormal];
+        self.editNameButton.accessibilityIdentifier =
+            @"settings-server-edit-name";
+        self.editNameButton.accessibilityLabel = @"Edit name";
+        [self.editNameButton addTarget:self
+            action:@selector(beginNameEdit)
+            forControlEvents:UIControlEventTouchUpInside];
     }
-    if ([self.kind isEqual:@"connection"])
+    if ([self.kind isEqual:@"bridges"])
         self.bridgeLine = [self field:@"settings-bridge-input"
             placeholder:@"obfs4 ... or webtunnel ..." secure:NO];
 }
@@ -350,35 +388,31 @@ static id Value(NSDictionary *data, NSString *key) {
         for (NSUInteger n = 0; n < names.count; ++n)
             [rows addObject:@{@"id":[@"settings-theme-"
                 stringByAppendingString:ids[n]], @"title":names[n],
-                @"theme":@(n), @"detail":@"Appearance"}];
+                @"theme":@(n), @"section":@0}];
         [rows addObject:@{@"id":@"settings-background-default",
-            @"title":@"Default background", @"color":NSNull.null}];
+            @"title":@"Default", @"color":NSNull.null, @"section":@1}];
         for (NSDictionary *color in data[@"palette"])
             [rows addObject:@{@"id":[@"settings-background-"
                 stringByAppendingString:color[@"name"]],
-                @"title":[color[@"name"] stringByAppendingString:
-                    @" background"], @"color":color[@"color"]}];
+                @"title":color[@"name"], @"color":color[@"color"],
+                @"section":@1}];
     }
-    if ([self.kind isEqual:@"connection"]) {
-        [rows addObject:@{@"id":@"settings-connection-summary",
-            @"title":@"Servers", @"push":@"servers",
-            @"detail":Value(data,@"connection") ?: @""}];
+    if ([self.kind isEqual:@"bridges"]) {
         [rows addObject:@{@"id":@"settings-bridge-off",
-            @"title":@"No bridge", @"bridge":@"off"}];
+            @"title":@"No bridge", @"bridge":@"off", @"section":@0}];
         [rows addObject:@{@"id":@"settings-bridge-snowflake",
-            @"title":@"Snowflake", @"bridge":@"snowflake"}];
+            @"title":@"Snowflake", @"bridge":@"snowflake", @"section":@0}];
         [rows addObject:@{@"id":@"settings-bridge-line", @"title":@"",
-            @"field":self.bridgeLine}];
+            @"field":self.bridgeLine, @"section":@0}];
         [rows addObject:@{@"id":@"settings-add-bridge",
-            @"title":@"Add bridge line"}];
-        if (Value(data,@"tor_hint")) [rows addObject:@{
-            @"id":@"settings-tor-hint", @"title":data[@"tor_hint"]}];
-        NSUInteger n = 0;
-        for (NSString *line in data[@"tor"])
-            [rows addObject:@{@"id":[NSString stringWithFormat:
-                @"tor-line-%lu", (unsigned long)n++], @"title":line}];
+            @"title":@"Add bridge line", @"section":@0, @"action":@YES,
+            @"bridge_action":@YES}];
+        NSString *status = [data[@"tor"] firstObject];
+        if (status) [rows addObject:@{@"id":@"settings-tor-status",
+            @"title":@"Status", @"detail":status, @"section":@1,
+            @"value":@YES}];
     }
-    if ([self.kind isEqual:@"servers"]) {
+    if ([@[@"connection",@"servers"] containsObject:self.kind]) {
         for (NSDictionary *server in data[@"servers"])
             [rows addObject:@{@"id":[@"server-" stringByAppendingString:
                 server[@"key"]], @"title":server[@"label"],
@@ -402,28 +436,37 @@ static id Value(NSDictionary *data, NSString *key) {
             return @[@{@"id":@"settings-server-missing",
                 @"title":@"Server is no longer available"}];
         NSArray *facts = @[
-            @[@"name",@"Name",server[@"label"]],
-            @[@"status",@"Status",server[@"status"]],
-            @[@"address",@"Address",server[@"endpoint"]],
-            @[@"route",@"Route",server[@"route"]],
-            @[@"transport",@"Transport",server[@"transport"]],
-            @[@"protocol",@"Client protocol",[NSString stringWithFormat:
-                @"tnom v%@",server[@"client_protocol"]]],
-            @[@"access",@"Server access",[server[@"registered"] boolValue]
-                ? @"Registered" : @"Not registered"],
-            @[@"tokens",@"Chat tokens",[server[@"chat_tokens"]
-                stringValue]]
+            @[@"name",@"Name",server[@"label"],@0],
+            @[@"address",@"Address",server[@"endpoint"],@0],
+            @[@"status",@"Status",server[@"status"],@1]
         ];
-        for (NSArray *fact in facts)
-            [rows addObject:@{@"id":[@"settings-server-"
-                stringByAppendingString:fact[0]],
-                @"title":fact[1], @"detail":fact[2]}];
+        for (NSArray *fact in facts) {
+            NSMutableDictionary *row = [@{@"id":[@"settings-server-"
+                stringByAppendingString:fact[0]], @"title":fact[1],
+                @"detail":fact[2], @"section":fact[3], @"value":@YES}
+                mutableCopy];
+            if ([fact[0] isEqual:@"name"]) {
+                if (self.editingName) {
+                    [row removeObjectForKey:@"value"];
+                    [row removeObjectForKey:@"detail"];
+                    row[@"id"] = @"settings-server-name-input";
+                    row[@"field"] = self.serverAlias;
+                    row[@"name_field"] = @YES;
+                } else row[@"edit_name"] = self.editNameButton;
+            }
+            [rows addObject:row];
+        }
+        if ([server[@"route"] isEqual:@"Tor"]) {
+            NSString *mode = @{@"off":@"Automatic",
+                @"snowflake":@"Snowflake", @"lines":@"Custom bridges"}
+                [data[@"bridge_mode"]] ?: @"Unknown";
+            [rows addObject:@{@"id":@"settings-server-bridges",
+                @"title":@"Tor bridges", @"detail":mode,
+                @"section":@1, @"value":@YES, @"tor_settings":@YES}];
+        }
         [rows addObject:@{@"id":@"settings-server-reconnect",
-            @"title":@"Reconnect", @"reconnect":self.serverKey}];
-        [rows addObject:@{@"id":@"settings-server-name-field",
-            @"title":@"", @"field":self.serverAlias}];
-        [rows addObject:@{@"id":@"settings-server-save-name",
-            @"title":@"Save local name"}];
+            @"title":@"Reconnect", @"section":@2, @"action":@YES,
+            @"reconnect":self.serverKey}];
     }
     if ([self.kind isEqual:@"devices"])
         for (NSDictionary *device in data[@"devices"])
@@ -433,16 +476,77 @@ static id Value(NSDictionary *data, NSString *key) {
                     ? @"This device" : @"Linked device"}];
     return rows;
 }
+- (NSArray<NSDictionary *> *)sectionRows:(NSInteger)section {
+    if (![@[@"server",@"appearance",@"bridges"] containsObject:self.kind])
+        return self.shownRows;
+    NSPredicate *match = [NSPredicate predicateWithBlock:
+        ^BOOL(NSDictionary *row, NSDictionary *bindings) {
+            return [row[@"section"] integerValue] == section;
+        }];
+    return [self.shownRows filteredArrayUsingPredicate:match];
+}
+- (NSDictionary *)rowAt:(NSIndexPath *)path {
+    return [self sectionRows:path.section][path.row];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    if ([self.owner.data[@"overflow"] boolValue]) return 1;
+    if ([self.kind isEqual:@"server"] && self.shownRows.count > 1)
+        return 3;
+    if ([@[@"appearance",@"bridges"] containsObject:self.kind])
+        return 2;
+    return 1;
+}
 - (void)refresh {
     if (!self.isViewLoaded) return;
+    if (self.nameRequest && ![self.owner.data[@"busy"] boolValue] &&
+        [self.owner.data[@"request"] unsignedLongLongValue] ==
+            self.nameRequest) {
+        self.nameRequest = 0;
+        if (!Value(self.owner.data,@"error")) [self endNameEdit];
+    }
+    if (self.editingName) {
+        BOOL enabled = ![self.owner.data[@"busy"] boolValue];
+        self.serverAlias.enabled = enabled;
+        self.navigationItem.rightBarButtonItem.enabled = enabled;
+        self.navigationItem.leftBarButtonItem.enabled = !self.nameRequest;
+    }
     NSArray *rows = [self rows];
+    UIContentSizeCategory category =
+        self.traitCollection.preferredContentSizeCategory;
+    BOOL values = [rows indexOfObjectPassingTest:
+        ^BOOL(NSDictionary *row, NSUInteger index, BOOL *stop) {
+            return [row[@"value"] boolValue];
+        }] != NSNotFound;
+    self.valueLayoutPending |= values &&
+        (![category isEqual:self.sizedCategory] ||
+            ![rows isEqual:self.shownRows]);
+    self.sizedCategory = category;
     BOOL same = [[rows valueForKey:@"id"] isEqual:
         [self.shownRows valueForKey:@"id"]];
     self.shownRows = rows;
     if (!same) [self.tableView reloadData];
     else for (NSIndexPath *path in self.tableView.indexPathsForVisibleRows)
         [self configure:[self.tableView cellForRowAtIndexPath:path]
-                   row:rows[path.row]];
+                   row:[self rowAt:path]];
+    for (NSInteger n = 0;
+        n < [self numberOfSectionsInTableView:self.tableView]; ++n) {
+        UITableViewHeaderFooterView *footer =
+            [self.tableView footerViewForSection:n];
+        NSString *title = [self tableView:self.tableView
+            titleForFooterInSection:n];
+        if (footer && ![(footer.textLabel.text ?: @"")
+            isEqual:(title ?: @"")]) {
+            footer.textLabel.text = title;
+            self.valueLayoutPending = YES;
+        }
+    }
+    if (self.valueLayoutPending && self.tableView.window) {
+        [UIView performWithoutAnimation:^{
+            [self.tableView beginUpdates];
+            [self.tableView endUpdates];
+        }];
+        self.valueLayoutPending = NO;
+    }
     NSString *error = Value(self.owner.data, @"error");
     if (![self.errorLabel.text isEqual:error]) {
         self.errorLabel.text = error;
@@ -459,6 +563,7 @@ static id Value(NSDictionary *data, NSString *key) {
 - (void)configure:(UITableViewCell *)cell row:(NSDictionary *)row {
     cell.accessibilityIdentifier = row[@"id"];
     cell.textLabel.text = row[@"title"];
+    cell.textLabel.textColor = UIColor.labelColor;
     cell.detailTextLabel.text = row[@"detail"];
     cell.textLabel.numberOfLines = row[@"server"] ? 1 : 0;
     cell.textLabel.lineBreakMode = row[@"server"]
@@ -482,28 +587,48 @@ static id Value(NSDictionary *data, NSString *key) {
         }
     }
     cell.detailTextLabel.numberOfLines = 0;
+    cell.detailTextLabel.textAlignment = row[@"value"]
+        ? NSTextAlignmentRight : NSTextAlignmentNatural;
     cell.textLabel.font = [UIFont preferredFontForTextStyle:
-        UIFontTextStyleBody];
+        UIFontTextStyleBody
+        compatibleWithTraitCollection:self.traitCollection];
     cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:
-        UIFontTextStyleFootnote];
+        UIFontTextStyleFootnote
+        compatibleWithTraitCollection:self.traitCollection];
     cell.textLabel.adjustsFontForContentSizeCategory = YES;
     cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
-    cell.accessoryType = (row[@"push"] || row[@"server"]) ?
+    cell.accessoryType = (row[@"push"] || row[@"server"]
+        || row[@"tor_settings"]) ?
         UITableViewCellAccessoryDisclosureIndicator :
         UITableViewCellAccessoryNone;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     cell.userInteractionEnabled = YES;
     cell.accessibilityTraits = UIAccessibilityTraitNone;
-    if (row[@"reconnect"] ||
-        [row[@"id"] isEqual:@"settings-server-save-name"]) {
-        cell.userInteractionEnabled =
-            ![self.owner.data[@"busy"] boolValue];
-        cell.accessibilityTraits |= UIAccessibilityTraitButton;
-        if (!cell.userInteractionEnabled)
-            cell.detailTextLabel.text =
-                @"Waiting for the current operation…";
-    }
     cell.isAccessibilityElement = YES;
+    if (row[@"action"]) {
+        BOOL enabled = [row[@"bridge_action"] boolValue] ||
+            ![self.owner.data[@"busy"] boolValue];
+        cell.userInteractionEnabled = enabled;
+        cell.textLabel.textColor = enabled
+            ? UIColor.linkColor : UIColor.secondaryLabelColor;
+        cell.detailTextLabel.text = nil;
+        cell.accessoryView = nil;
+        cell.selectionStyle = enabled
+            ? UITableViewCellSelectionStyleDefault
+            : UITableViewCellSelectionStyleNone;
+        cell.accessibilityTraits = UIAccessibilityTraitButton |
+            (enabled ? 0 : UIAccessibilityTraitNotEnabled);
+        return;
+    }
+    if (row[@"value"]) {
+        cell.textLabel.numberOfLines = 1;
+        cell.detailTextLabel.font = cell.textLabel.font;
+        cell.detailTextLabel.lineBreakMode =
+            [row[@"id"] isEqual:@"settings-server-address"]
+                ? NSLineBreakByCharWrapping : NSLineBreakByWordWrapping;
+        if (!row[@"tor_settings"])
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
     if (row[@"button"]) {
         UIButton *button = row[@"button"];
         CGFloat width = MAX(80,self.tableView.bounds.size.width - 72);
@@ -515,10 +640,22 @@ static id Value(NSDictionary *data, NSString *key) {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return;
     }
+    if (row[@"edit_name"]) {
+        UIButton *edit = row[@"edit_name"];
+        edit.frame = CGRectMake(0,0,44,44);
+        edit.enabled = ![self.owner.data[@"busy"] boolValue];
+        cell.accessoryView = edit;
+        cell.isAccessibilityElement = NO;
+        return;
+    }
     if (row[@"field"]) {
         UITextField *field = row[@"field"];
+        CGFloat width = self.tableView.bounds.size.width - 72;
+        if (row[@"name_field"]) width -=
+            [row[@"title"] sizeWithAttributes:
+                @{NSFontAttributeName:cell.textLabel.font}].width + 24;
         field.frame = CGRectMake(0, 0,
-            MAX(80, self.tableView.bounds.size.width - 72),
+            MAX(80,width),
             MAX(44, field.font.lineHeight + 16));
         if (cell.accessoryView != field) cell.accessoryView = field;
         cell.isAccessibilityElement = NO;
@@ -549,16 +686,14 @@ static id Value(NSDictionary *data, NSString *key) {
         chosen = [row[@"theme"] isEqual:self.owner.data[@"theme"]];
         cell.userInteractionEnabled =
             ![self.owner.data[@"preference_pending"] boolValue];
-        if (!cell.userInteractionEnabled)
-            cell.detailTextLabel.text = @"Saving appearance…";
+
     }
     if (row[@"color"]) {
         chosen = [row[@"color"] isEqual:
             self.owner.data[@"background"] ?: NSNull.null];
         if ([self.owner.data[@"busy"] boolValue]) {
             cell.userInteractionEnabled = NO;
-            cell.detailTextLabel.text =
-                @"Waiting for the current operation…";
+
         }
     }
     if (row[@"bridge"]) chosen = [row[@"bridge"] isEqual:
@@ -567,13 +702,43 @@ static id Value(NSDictionary *data, NSString *key) {
         cell.accessoryType = UITableViewCellAccessoryCheckmark;
         cell.accessibilityTraits |= UIAccessibilityTraitSelected;
     }
-    if (!cell.userInteractionEnabled)
+    if (!cell.userInteractionEnabled) {
         cell.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
+        cell.textLabel.textColor = UIColor.secondaryLabelColor;
+    }
 }
 - (CGFloat)tableView:(UITableView *)tableView
     heightForRowAtIndexPath:(NSIndexPath *)path {
-    UITextField *field = self.shownRows[path.row][@"field"];
-    UIButton *button = self.shownRows[path.row][@"button"];
+    NSDictionary *row = [self rowAt:path];
+    if (row[@"value"]) {
+        // Value1 lays out labels but does not size a multiline table row.
+        UIFont *font = [UIFont preferredFontForTextStyle:
+            UIFontTextStyleBody
+            compatibleWithTraitCollection:self.traitCollection];
+        NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+        paragraph.lineBreakMode =
+            [row[@"id"] isEqual:@"settings-server-address"]
+                ? NSLineBreakByCharWrapping : NSLineBreakByWordWrapping;
+        NSDictionary *attributes = @{NSFontAttributeName:font,
+            NSParagraphStyleAttributeName:paragraph};
+        CGFloat label = [row[@"title"]
+            sizeWithAttributes:attributes].width;
+        CGFloat readable =
+            tableView.readableContentGuide.layoutFrame.size.width;
+        CGFloat available = readable > 0
+            ? MIN(tableView.bounds.size.width,readable)
+            : tableView.bounds.size.width;
+        CGFloat accessory = row[@"edit_name"] ? 44 : 0;
+        CGFloat width = MAX(80,available - label - 56 - accessory);
+        CGRect value = [row[@"detail"] boundingRectWithSize:
+            CGSizeMake(width,CGFLOAT_MAX)
+            options:NSStringDrawingUsesLineFragmentOrigin |
+                NSStringDrawingUsesFontLeading
+            attributes:attributes context:nil];
+        return MAX(44,ceil(MAX(font.lineHeight,value.size.height)) + 24);
+    }
+    UITextField *field = row[@"field"];
+    UIButton *button = row[@"button"];
     if (button) {
         CGFloat width = MAX(80,tableView.bounds.size.width - 72);
         CGSize size = [button.titleLabel sizeThatFits:
@@ -592,10 +757,41 @@ static id Value(NSDictionary *data, NSString *key) {
     else if (field == self.serverAlias) [self saveServerName];
     return NO;
 }
+- (void)beginNameEdit {
+    NSDictionary *server = Value(self.owner.data,@"selected_server");
+    if (![server[@"key"] isEqual:self.serverKey] ||
+        [self.owner.data[@"busy"] boolValue]) return;
+    self.serverAlias.text = server[@"label"];
+    self.editingName = YES;
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
+        target:self action:@selector(cancelNameEdit)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+        target:self action:@selector(saveServerName)];
+    [self refresh];
+    [self.tableView layoutIfNeeded];
+    [self.serverAlias becomeFirstResponder];
+}
+- (void)endNameEdit {
+    [self.serverAlias resignFirstResponder];
+    self.editingName = NO;
+    self.navigationItem.leftBarButtonItem = nil;
+    self.navigationItem.rightBarButtonItem = nil;
+}
+- (void)cancelNameEdit {
+    [self endNameEdit];
+    self.nameRequest = 0;
+    [self refresh];
+}
 - (void)saveServerName {
-    if (self.serverKey && [self.owner run:@{@"op":@"server_alias",
-        @"key":self.serverKey, @"alias":self.serverAlias.text ?: @""}])
-        [self.serverAlias resignFirstResponder];
+    if (!self.editingName || !self.serverKey) return;
+    if ([self.owner run:@{@"op":@"server_alias", @"key":self.serverKey,
+        @"alias":self.serverAlias.text ?: @""}]) {
+        self.nameRequest = [self.owner.data[@"submitted_request"]
+            unsignedLongLongValue];
+        [self refresh];
+    }
 }
 - (void)addBridge {
     if ([self.owner run:@{@"op":@"add_bridge",
@@ -603,27 +799,61 @@ static id Value(NSDictionary *data, NSString *key) {
 }
 - (NSInteger)tableView:(UITableView *)tableView
     numberOfRowsInSection:(NSInteger)section {
-    return self.shownRows.count;
+    return [self sectionRows:section].count;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView
         cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:
-        @"settings-row"];
-    if (!cell) cell = [[UITableViewCell alloc]
-        initWithStyle:UITableViewCellStyleSubtitle
-        reuseIdentifier:@"settings-row"];
-    [self configure:cell row:self.shownRows[path.row]];
+    NSDictionary *row = [self rowAt:path];
+    BOOL value = [row[@"value"] boolValue];
+    NSString *identifier = value ? @"settings-value" : @"settings-row";
+    UITableViewCell *cell = [tableView
+        dequeueReusableCellWithIdentifier:identifier];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:value
+        ? UITableViewCellStyleValue1 : UITableViewCellStyleSubtitle
+        reuseIdentifier:identifier];
+    [self configure:cell row:row];
     return cell;
 }
 - (NSString *)tableView:(UITableView *)tableView
     titleForFooterInSection:(NSInteger)section {
-    return [self.kind isEqual:@"root"]
-        ? self.owner.data[@"version"] : nil;
+    if ([self.kind isEqual:@"root"]) return self.owner.data[@"version"];
+    if ([self.kind isEqual:@"bridges"] && section == 0)
+        return @"Bridge choices apply to all onion servers "
+            @"on this device.";
+    if ([self.kind isEqual:@"appearance"]) {
+        if (section == 0 &&
+            [self.owner.data[@"preference_pending"] boolValue])
+            return @"Saving appearance…";
+        if (section == 1) return [self.owner.data[@"busy"] boolValue]
+            ? @"Chat background only. Waiting for the current operation…"
+            : @"Changes the chat background only.";
+    }
+    if ([self.kind isEqual:@"server"]) {
+        if (section == 0 && self.editingName)
+            return @"Only on this device. Clear the name to use "
+                @"the server name.";
+    }
+    return nil;
+}
+- (NSString *)tableView:(UITableView *)tableView
+    titleForHeaderInSection:(NSInteger)section {
+    if ([self.kind isEqual:@"appearance"])
+        return @[@"Theme",@"Chat background"][section];
+    if ([self.kind isEqual:@"bridges"])
+        return @[@"Bridge",@"Connection"][section];
+    if ([self.kind isEqual:@"server"] && self.shownRows.count > 1)
+        return @[@"Server",@"Connection",@""][section];
+    return nil;
+}
+- (BOOL)tableView:(UITableView *)tableView
+    canFocusRowAtIndexPath:(NSIndexPath *)path {
+    NSDictionary *row = [self rowAt:path];
+    return !row[@"value"] || row[@"tor_settings"];
 }
 - (void)tableView:(UITableView *)tableView
     didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    [self select:self.shownRows[path.row]];
+    [self select:[self rowAt:path]];
 }
 - (void)select:(NSDictionary *)row {
     if (row[@"theme"]) [self.owner run:@{@"op":@"theme",
@@ -633,11 +863,10 @@ static id Value(NSDictionary *data, NSString *key) {
     else if (row[@"bridge"]) [self.owner run:@{@"op":@"bridges",
         @"mode":row[@"bridge"]}];
     else if ([row[@"id"] isEqual:@"settings-add-bridge"]) [self addBridge];
+    else if (row[@"tor_settings"]) [self.owner show:@"bridges"];
     else if (row[@"server"]) [self.owner showServer:row[@"server"]];
     else if (row[@"reconnect"]) [self.owner run:@{@"op":@"reconnect",
         @"key":row[@"reconnect"]}];
-    else if ([row[@"id"] isEqual:@"settings-server-save-name"])
-        [self saveServerName];
     else if (row[@"push"]) [self.owner show:row[@"push"]];
     else if ([row[@"id"] isEqual:@"settings-notifications"])
         im_native_notification_settings();

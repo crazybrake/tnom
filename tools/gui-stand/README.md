@@ -36,7 +36,8 @@ on a byte-for-byte match at the recipient, and echoes incoming text. the
 normal mode is unchanged when the second argument is omitted.
 
 it also writes a paired, closed encrypted profile in `DIR/phone`, using the
-stand password `demo password for im-gui`. import it only into a new
+iOS fixture password `582946173029`. digits allow secure-field automation
+with different Simulator keyboard languages. import it only into a new
 disposable app container. never replace an existing user profile.
 
 ```sh
@@ -44,6 +45,23 @@ disposable app container. never replace an existing user profile.
 cargo run --manifest-path tools/gui-stand/demo/Cargo.toml -- \
   /tmp/im-ios ios
 ```
+
+the iOS stand includes one reachable server and one paused server. stdin
+commands `pause` and `resume` control the reachable server;
+`settings-probe` sends the incoming Settings fixture message. after the app
+closes its profile, verify stored incoming and outgoing bytes with:
+
+```sh
+cargo run --manifest-path tools/gui-stand/demo/Cargo.toml -- \
+  /tmp/im-ios/phone verify-ios
+```
+
+the actual-host checks use a separate disposable Simulator app with a
+bundle identifier that starts with `local.im.settings-acceptance`. run
+[the host test script](../../apps/ios/test-settings-host.sh) with its
+Simulator UUID and fixture bundle identifier. the recovery case waits for
+external fixture signals; it is a coordinated acceptance check, not an
+unattended unit test. never use a personal profile for these checks.
 
 ## links and references
 

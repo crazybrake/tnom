@@ -53,7 +53,7 @@ pub struct Root {
     /// The chat screen, made when the profile opens.
     chats: Option<Entity<Shell>>,
     participant: Option<participant::NativeParticipant>,
-    pending_settings_source: Option<(u64, u64)>,
+    pending_settings_source: Option<(u64, bool, u64)>,
     /// The screen whose text field got the focus, so that each screen
     /// focuses its field one time and a click elsewhere stays.
     focused: Option<Screen>,
@@ -87,6 +87,13 @@ impl Root {
         }
     }
 
+    pub fn phone_settings_connection_requested(&self, cx: &App) -> bool {
+        matches!(
+            self.bridge.read(cx).session.state.view().panel,
+            im_app::state::Panel::Status
+        )
+    }
+
     pub fn phone_settings_pending_source(
         &mut self,
         cx: &mut Context<Self>,
@@ -96,19 +103,24 @@ impl Root {
             || !matches!(
                 self.bridge.read(cx).session.state.view().panel,
                 im_app::state::Panel::Devices
+                    | im_app::state::Panel::Status
             )
         {
             self.pending_settings_source = None;
             return 0;
         }
         let generation = self.bridge.read(cx).session.state.generation();
-        if let Some((old, token)) = self.pending_settings_source {
-            if old == generation {
+        let connection = self.phone_settings_connection_requested(cx);
+        if let Some((old, old_connection, token)) =
+            self.pending_settings_source
+        {
+            if old == generation && old_connection == connection {
                 return token;
             }
         }
         let token = crate::mobile::native_menu_token();
-        self.pending_settings_source = Some((generation, token));
+        self.pending_settings_source =
+            Some((generation, connection, token));
         token
     }
 
@@ -1179,6 +1191,90 @@ mod tests {
         native_info_header(cx, true);
     }
 
+    fn native_connection_entry(cx: &mut TestAppContext, chat_open: bool) {
+        use crate::model::fixtures::{chat, state};
+        use im_app::{action::Action, state::Panel};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeSettings);
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![chat("a", "Ann")]);
+            b.session.state.online = None;
+            b.session.state.connection_pending = true;
+            if chat_open {
+                b.session.state.dispatch(Action::SelectChat("a".into()));
+            }
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.run_until_parked();
+        if !chat_open {
+            root.update(cx, |r, cx| {
+                r.chats.as_ref().unwrap().update(cx, |s, cx| s.back(cx));
+            });
+            cx.run_until_parked();
+        }
+        let selected = bridge
+            .read_with(cx, |b, _| b.session.state.view().active.clone());
+        let selector = if chat_open {
+            "chat-connection-progress"
+        } else {
+            "connection-indicator"
+        };
+        let at = cx.debug_bounds(selector).expect("status label").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sync-status-sheet").is_none());
+        let source =
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx));
+        assert_ne!(source, 0);
+        assert!(root.update(cx, |r, cx| r
+            .phone_settings_connection_requested(cx)));
+        assert!(root.update_in(cx, |r, w, cx| r
+            .phone_settings_begin(source, w, cx)));
+        assert!(bridge.read_with(cx, |b, _| b.native_settings_visible));
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::None
+        )));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view()
+                .active
+                .clone()),
+            selected
+        );
+        assert_eq!(
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx)),
+            0
+        );
+    }
+
+    #[gpui::test]
+    fn native_connection_header_opens_from_list(cx: &mut TestAppContext) {
+        native_connection_entry(cx, false);
+    }
+
+    #[gpui::test]
+    fn native_connection_header_opens_from_chat(cx: &mut TestAppContext) {
+        native_connection_entry(cx, true);
+    }
+
     #[gpui::test]
     fn native_device_request_has_a_source_without_an_active_chat(
         cx: &mut TestAppContext,
@@ -1210,6 +1306,21 @@ mod tests {
         let source = root
             .update(cx, |root, cx| root.phone_settings_pending_source(cx));
         assert_ne!(source, 0);
+        bridge.update(cx, |b, _| {
+            b.session.state.view_mut().panel =
+                im_app::state::Panel::Status;
+        });
+        let changed =
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx));
+        assert_ne!(source, changed);
+        assert!(!root.update_in(cx, |r, w, cx| r
+            .phone_settings_begin(source, w, cx)));
+        bridge.update(cx, |b, _| {
+            b.session.state.view_mut().panel =
+                im_app::state::Panel::Devices;
+        });
+        let source =
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx));
         assert!(root.update_in(cx, |root, window, cx| root
             .phone_settings_begin(source, window, cx)));
         assert!(bridge.read_with(cx, |b, _| b.native_settings_visible));

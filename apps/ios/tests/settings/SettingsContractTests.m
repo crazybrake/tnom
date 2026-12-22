@@ -56,7 +56,7 @@ void FixtureReset(void);
 }
 - (void)testConnectionEditKeepsTextAndFocusWhenStatusChanges {
     [fixtureSettings openSource:42]; [self waitForNavigation];
-    [fixtureSettings show:@"connection"]; [self waitForNavigation];
+    [fixtureSettings show:@"bridges"]; [self waitForNavigation];
     ImSettingsPage *page = (id)fixtureNavigation.topViewController;
     XCTAssertNotNil(page.bridgeLine);
     page.bridgeLine.text = @"unfinished bridge line";
@@ -158,6 +158,23 @@ void FixtureReset(void);
     [fixtureSettings poll];
     XCTAssertNil([fixtureSettings linkCode]);
     XCTAssertEqualObjects([link rows][0][@"id"],@"settings-link-expired");
+}
+- (void)testLinkPageKeepsTheStandardInteractiveBackGesture {
+    ImSettingsPage *devices = [self openDevices];
+    [devices select:@{@"id":@"settings-add-device"}];
+    [self waitForNavigation];
+    ImSettingsPage *form = (id)fixtureNavigation.topViewController;
+    UITextField *password = [form rows][0][@"field"];
+    password.text = @"12345678";
+    [form textFieldShouldReturn:password];
+    [self waitForNavigation];
+    UIGestureRecognizer *back =
+        fixtureNavigation.interactivePopGestureRecognizer;
+    XCTAssertTrue(back.enabled);
+    XCTAssertEqual(fixtureNavigation.viewControllers.count,4u);
+    if ([back.delegate respondsToSelector:
+        @selector(gestureRecognizerShouldBegin:)])
+        XCTAssertTrue([back.delegate gestureRecognizerShouldBegin:back]);
 }
 - (void)testReplacedSASCannotUseThePreviousConfirmationButton {
     ImSettingsPage *page = [self openDevices];

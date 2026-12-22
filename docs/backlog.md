@@ -1859,10 +1859,9 @@ command 55, so this remains a separate task.
 ## disposable GUI stand uses old invitation API
 
 on 2026-12-17, the iOS peer fixture did not compile against current
-`Action::Contact(NewDirect)` and `Action::Join(code, alias)`. the private
-verification copy was adapted to those signatures. update the checked-in
-stand before the next reuse; no client runtime failure is established by
-this harness-only issue.
+`Action::Contact(NewDirect)` and `Action::Join(code, alias)`. the
+checked-in stand now uses those signatures (2026-12-22). no client runtime
+failure was established by this harness-only issue.
 
 the Simulator also reused an old participant XCTest runner after a new
 binary was built. the binary contained the new landscape method while the

@@ -153,9 +153,13 @@ pub extern "C" fn im_ios_settings_open(source: u64) -> u64 {
         return 0;
     }
     let mut devices = false;
+    let mut connection = false;
     if !with_active_root(|root, window, cx| {
         let pending = root.phone_settings_pending_source(cx);
-        devices = pending != 0 && pending == source;
+        let system = pending != 0 && pending == source;
+        connection =
+            system && root.phone_settings_connection_requested(cx);
+        devices = system && !connection;
         root.phone_settings_begin(source, window, cx)
     }) {
         return 0;
@@ -169,6 +173,7 @@ pub extern "C" fn im_ios_settings_open(source: u64) -> u64 {
         let token = flow.as_ref().map_or(0, SettingsPresentation::token);
         cx.global_mut::<Shared>().settings = flow;
         cx.global_mut::<Shared>().settings_devices = devices;
+        cx.global_mut::<Shared>().settings_connection = connection;
         if token == 0 {
             let active = cx.global::<Shared>().screen.read(cx).active;
             bridge.update(cx, |bridge, _| {
@@ -200,6 +205,7 @@ pub unsafe extern "C" fn im_ios_settings_snapshot(
     update(|cx| {
         if let Some(shared) = cx.try_global::<Shared>() {
             context.initial_devices = shared.settings_devices;
+            context.initial_connection = shared.settings_connection;
             let authorization = shared
                 .settings
                 .as_ref()

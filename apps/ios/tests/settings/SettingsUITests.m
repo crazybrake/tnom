@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import <TargetConditionals.h>
 @interface SettingsUITests : XCTestCase
 @property XCUIApplication *app;
 @end
@@ -38,6 +39,11 @@
 - (void)testBridgeReturnUsesTheAddAction {
     [self.app.buttons[@"fixture-open-settings"] tap];
     [self.app.cells[@"settings-connection"] tap];
+    XCUIElementQuery *servers = [self.app.cells containingPredicate:
+        [NSPredicate predicateWithFormat:
+            @"identifier BEGINSWITH 'server-'"]];
+    [[servers elementBoundByIndex:1] tap];
+    [self.app.cells[@"settings-server-bridges"] tap];
     XCUIElement *field = self.app.textFields[@"settings-bridge-input"];
     XCTAssertTrue([field waitForExistenceWithTimeout:5]);
     [field tap]; [field typeText:@"obfs4 fixture\n"];
@@ -99,5 +105,54 @@
     XCTAssertTrue([self.app.staticTexts[@"This is not a link code"]
         waitForExistenceWithTimeout:5]);
     XCTAssertEqualObjects(name.value,@"Work phone");
+}
+- (void)openLargeLandscapeLink {
+    [self.app terminate];
+    self.app.launchArguments = @[@"--biometrics",@"--bio-success",
+        @"-UIPreferredContentSizeCategoryName",
+        @"UICTContentSizeCategoryAccessibilityXXXL"];
+    [self.app launch];
+    XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeRight;
+    [self openDevices];
+    [self.app.cells[@"settings-add-device"] tap];
+    XCUIElement *qr = self.app.images[@"settings-link-qr"];
+    XCTAssertTrue([qr waitForExistenceWithTimeout:5]);
+    CGRect window = self.app.windows.firstMatch.frame;
+    XCTAssertTrue(CGRectContainsRect(window,qr.frame));
+}
+- (void)testLargeTextLandscapeQRVisible {
+    [self openLargeLandscapeLink];
+}
+- (void)testLargeTextLandscapeQRAndSwipeBack {
+#if TARGET_OS_SIMULATOR
+    if (@available(iOS 18.0, *)) {} else {
+        XCTSkip(@"iOS 17 Simulator edge injection also fails in plain "
+            @"UIKit navigation; a manual swipe check remains pending");
+    }
+#endif
+    [self openLargeLandscapeLink];
+    XCUICoordinate *edge = [self.app coordinateWithNormalizedOffset:
+        CGVectorMake(0.01,0.5)];
+    [edge pressForDuration:0.1 thenDragToCoordinate:
+        [self.app coordinateWithNormalizedOffset:CGVectorMake(0.9,0.5)]];
+    XCTAssertTrue([self.app.navigationBars[@"Devices"]
+        waitForExistenceWithTimeout:5]);
+}
+- (void)testJoinKeyboardTabOrderAndReturn {
+    [self.app terminate]; self.app.launchArguments = @[@"--empty"];
+    [self.app launch]; [self openDevices];
+    [self.app.cells[@"settings-join-device"] tap];
+    XCUIElement *code = self.app.secureTextFields[@"settings-join-code"];
+    XCUIElement *name = self.app.textFields[@"settings-join-name"];
+    [code tap];
+    [self.app typeKey:XCUIKeyboardKeyTab modifierFlags:0];
+    [self.app typeText:@"Phone"];
+    XCTAssertEqualObjects(name.value,@"Phone");
+    [self.app typeKey:XCUIKeyboardKeyTab
+        modifierFlags:XCUIKeyModifierShift];
+    [self.app typeText:@"123\n"];
+    XCTAssertTrue([self.app.staticTexts[@"This is not a link code"]
+        waitForExistenceWithTimeout:5]);
+    XCTAssertEqualObjects(name.value,@"Phone");
 }
 @end

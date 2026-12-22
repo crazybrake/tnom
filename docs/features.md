@@ -641,15 +641,22 @@ change. the state is of 2026-11-21. the file of each module is in the
   identity. `native_device_request_has_a_source_without_an_active_chat`
   covers the system-requested Devices entry in the transitional host.
 
-- native iOS Servers: Connection opens a dedicated server list with status
-  below a tail-truncated name; one detail page shows the full name,
-  address, route, TLS, client protocol, access, and Reconnect. local
-  aliases use the existing encrypted device-local record.
+- native iOS Servers: Connection contains only server names with subtitle
+  statuses and tail truncation. each detail page uses grouped UIKit value
+  rows for name, address, and status, a blue Reconnect action row, and
+  pencil-driven Name editing with Done/Cancel. native window style follows
+  the saved theme; pending actions render no overlapping button text. a Tor
+  bridges row shows the selected mode and opens shared bridge settings.
+  internal token counts and protocol metadata are absent. local aliases use
+  the existing encrypted device-local record.
   `native_settings::codec::tests` covers selection across pages and stale
   keys; `gateways.rs` covers reconnect isolation and retained access.
   native
   [server contract tests](../apps/ios/tests/settings/ServersContractTests.m)
-  check list layout, key-bound actions, removal, and retained edits;
+  check list layout, key-bound actions, removal, retained edits, and full
+  long-onion label containment (`testLongOnionAddressFitsItsValueRow`),
+  status updates at normal/accessibility size (`testStatusChanges*`), and
+  separate appearance/bridge groups;
   [server UI tests](../apps/ios/tests/settings/ServersUITests.m) check
   list/detail/Back navigation. the worker resets only the selected mailbox
   and watcher and requests sync; it does not reset Tor.
@@ -707,9 +714,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   [chat header](../crates/im-gui/src/views/header.rs) and
   [chat list](../crates/im-gui/src/views/sidebar.rs) show Connecting in
   existing header space for initial connection, Tor, and retries. tapping
-  the label opens Status; the phone omits the server-count strip and
-  retains history progress. stable header height and fixed indicator slots
-  prevent movement across attempts and recovery. healthy chats remain
+  in the native iOS host, the label opens Settings > Connection without
+  rendering the old Status sheet; Back returns to the source chat or list.
+  menu entry keeps the Settings hierarchy. Root tests
+  `native_connection_header_opens_from_list` and
+  `native_connection_header_opens_from_chat` cover both touch entries.
+  native Settings tests cover the back stack and bridge page. standalone
+  GPUI and desktop retain Status. the phone omits the server-count strip
+  and retains history progress. stable header height and fixed indicator
+  slots prevent movement across attempts and recovery. healthy chats remain
   independent of another server's failure. online stays beside Chats and
   before the new-chat button. tests:
   `connection_attempt_events_cover_failure_and_recovery`,

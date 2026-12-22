@@ -18,10 +18,11 @@ do not change the terminal or macOS live marks. the iOS client is in the
 scope since 2026-12-13; the scenarios do not have iOS marks yet.
 
 the native iOS Servers follow-up changes the connection presentation of
-scenarios 11 and 15: Connection > Servers lists subtitle statuses and opens
-one server's details with Reconnect. it also reuses local server names.
-this adds no release scope and grants no live mark; owner phone acceptance
-is pending.
+scenarios 11 and 15: Connection lists subtitle statuses and opens one
+server's details with Reconnect and an onion-only Tor bridges child page.
+the header connection label opens Connection directly. it also reuses local
+server names. this adds no release scope and grants no live mark; owner
+phone acceptance is pending.
 
 ## scope
 

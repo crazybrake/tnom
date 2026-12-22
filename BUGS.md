@@ -3,12 +3,71 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
-## Appearance opens a jumping menu instead of a settings screen
+## the Send button in chats has no press animation
 
-owner report on 2026-12-21: Appearance must open a dedicated settings
-screen or window. the current menu jumps when pressed. the exact entry and
-platform are awaiting clarification. inspect that entry before changing
-navigation, and keep the existing appearance options.
+owner report on 2026-12-21: pressing Send in a chat gives no button
+animation. the platform and app build were not supplied.
+
+cause: not investigated.
+
+proposed fix: animate the Send button on press so that the person can see
+that the press was received.
+
+## chat-list search opens unexpectedly
+
+owner report on 2026-12-21: the search menu appears unexpectedly. the
+platform, app build, and exact trigger were not supplied.
+
+cause: not investigated.
+
+proposed fix: pulling down the chat list reveals a search field in the
+list. tapping that field gives press feedback and moves it into the window
+header, where active search appears now. revealing the field must not
+activate search; activation requires a tap on the field.
+
+## iOS cannot reset the own displayed name in a group
+
+owner report on 2026-12-22: the person cannot clear or reset their own
+displayed name in a group through My name in this group. the exact app
+build and response to an empty field were not supplied.
+
+cause: not investigated.
+
+proposed fix: allow clearing the optional own name in that group and
+restore the default defined by the existing name rules. verify the save
+action and empty-field behavior without changing another member's name.
+this entry records the defect; implementation is a separate task.
+
+## iOS Snowflake selection does not establish the reported connection
+
+owner live report on 2026-12-22: selecting Snowflake does not establish a
+connection to the onion server. the screenshot shows Snowflake selected and
+Tor connecting at 92%; server connection remains unconfirmed. the exact
+build and wait duration were not supplied. this is an observed connection
+failure, not proof that the native transport never starts.
+
+cause: not investigated. existing native transport tests check local
+listener startup and cleanup, not public Snowflake connectivity.
+
+next check: trace Snowflake startup, Tor bootstrap, and the onion
+connection separately on an isolated profile, with bounded timeouts and
+sanitized diagnostics. preserve the working profile and bridge choices. the
+current Settings presentation fixes do not close this network defect.
+
+## iOS Appearance mixes the theme and chat background
+
+owner reports on 2026-12-21 and 2026-12-22: Appearance combines
+System/Light/Dark with background colors in one list and repeats Waiting
+for the current operation under each color. the owner clarified that the
+colors are chat backgrounds, not alternate interface themes.
+
+cause: a single presentation section and a per-row busy subtitle.
+
+proposed fix: separate Theme and Chat background groups, omit redundant row
+subtitles, and show saving/waiting once in the relevant footer. native
+menus keep the interface theme. implemented, targeted checks passed, owner
+acceptance pending. the earlier jumping-menu report is not independently
+reproduced by the current screenshots.
 
 ## iOS keeps doing interface work in the background
 
@@ -201,14 +260,30 @@ preserve validation, disabled and pending states, and protection against
 accidental loss of entered text. recorded only; no window redesign is part
 of the current header/search repair.
 
-## iOS connection status panel is not understandable
+## iOS connection status entry and server details need native presentation
 
-owner report on 2026-12-18: the panel opened from the connection indicator
-makes it hard to understand what its contents are and what the information
-means. redesign the panel with clear sections, plain labels, and an
-explanation of the current state and any needed action. the exact layout
-remains to be designed. recorded for follow-up; the current installation
-does not change this panel.
+owner reports on 2026-12-18 and 2026-12-22: the header Connecting label
+still opens the old Status sheet. server details stack non-actionable
+values under labels, show internal token/protocol information, and make
+Reconnect look like another information row. an onion server gives no
+Snowflake context. later checks show a dark app opening white native pages,
+nested action pills with busy text behind them, a duplicate Local name
+section, and header entry returning to Settings instead of its source.
+
+cause of the header entry: it requests Status, while the native Settings
+entry previously intercepted only Devices. legacy multiline value cells
+also need an explicit row height to keep long addresses inside their row.
+
+required fix: open native Connection from the header, with Back to the
+source chat or list. entry through Settings keeps Back to Settings.
+Connection contains only server names and subtitle statuses. server details
+use standard label/value rows for name, address, and status; a blue
+Reconnect action row and pencil-driven inline Name edit. keep the selected
+theme, remove the duplicate Local name section, and render no busy-state
+text under a separate button. onion details show the selected Tor bridge
+mode and open its settings. omit internal token and protocol metadata. the
+fix is implemented; owner acceptance is pending. do not
+infer a confirmed Snowflake transport failure from this UI.
 
 ## rejoining a group with a fresh one-time code can silently fail on iOS
 

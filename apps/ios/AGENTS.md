@@ -75,15 +75,31 @@ desktop and terminal behavior.
 
 ## native server settings
 
-Connection > Servers is a list of names and subtitle statuses. truncate
-long names at the tail. one server opens one detail page with Reconnect and
-a local-name field. selection and worker actions use the pinned key; never
-retarget a stale page by its row or storage slot. the codec retains the
-selected detail independently of list pagination. protocol details label
-the supported client version, not an unobserved negotiated version. run
-`native_settings` app tests, the gateways evidence file, and the native
-Servers contract/UI tests for changes to this path. keep Tor controls in
-Connection, outside individual server detail pages.
+Connection contains only server names and subtitle statuses. the header
+status label opens this page too. direct entry returns to the source chat
+or list; entry through Settings keeps the Settings Back destination. Root
+hands Panel::Status to the native flow; the old GPUI Status sheet is
+suppressed only in the native host. preserve desktop/standalone behavior.
+server names truncate at the tail. details use standard UIKit value cells
+with multiline value height and a standard blue Reconnect action row.
+Status wraps by word; only long addresses wrap by character. match the
+measurement font and paragraph style to the cell, invalidate visible row
+heights when values or Dynamic Type change, and defer hidden-page layout.
+Appearance has Theme and Chat background groups; show saving/waiting once
+in a footer. bridge controls and the single Tor progress value are separate
+sections, without guidance paragraphs or a duplicate bridge summary. Name
+has a system pencil button for inline edit with Done/Cancel; no separate
+Local name section. keep failed edits and bind saves to the submitted
+request. do not place a tinted button over a table row's text. apply the
+saved theme to the native window before push and on update. onion details
+show Tor bridges and open a child bridge page; never put bridge controls in
+the Connection list. bridge policy remains shared across onion servers. do
+not show internal token counters or protocol metadata. selection and worker
+actions use the pinned key; never retarget a stale page by row or storage
+slot. codec selection is independent of pagination. run Root routing tests,
+native_settings app tests, and native Servers contract/UI checks for
+presentation changes; add gateways tests for changes to reconnect or alias
+execution.
 
 ## search header replacement
 

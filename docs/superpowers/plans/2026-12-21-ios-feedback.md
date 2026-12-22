@@ -4,11 +4,26 @@
 
 owner requests of 2026-12-21, in progress in the existing isolated iOS
 worktree. the installation commands are committed in `34b8413`; search and
-Settings feedback remain in progress. Servers list, details, local names,
-and Reconnect are complete; 28 adapter, 60 worker, and 20 gateway tests
-passed. native server contract/UI checks passed on iOS 17.5 and 26.4. owner
-phone acceptance is pending. search code and focused checks are complete;
-actual-host verification is pending. preserve the unrelated stage-5 work.
+Settings feedback remain in progress. Servers commit `13071a3` was followed
+by owner phone review on 2026-12-22. the native header entry,
+Connection-only list, concise value rows, and bridge child page are
+implemented. the owner authorized commit and push on 2026-12-22; merge
+remains a separate owner action. the latest follow-up keeps the saved
+theme, uses a plain Reconnect action row with no busy overlay, edits Name
+inline through a pencil with Done/Cancel, removes Local name, and returns
+direct entry to its source chat/list. entry through Settings keeps that
+hierarchy.
+
+latest presentation checks passed: 13 native contract and two UI cases on
+iOS 26.4; four focused contract and one large-text UI case on iOS 17.5.
+they cover updated Status values, maximum accessibility text, separate
+Theme and Chat background groups, and the concise bridge page. the Status
+tests failed before the wrapping/height fix. older bridge Rust, adapter,
+Root, Info, and Clippy evidence still applies; no Rust or network code
+changed in the presentation fix. owner phone acceptance remains pending.
+the owner also authorized the stage-5 stand and actual-host test changes in
+this commit. commit and push are authorized; do not merge without a
+separate owner command.
 
 ## required behavior
 
@@ -19,14 +34,24 @@ actual-host verification is pending. preserve the unrelated stage-5 work.
   ellipsis. shared padding also applies to the native search frame.
 - a repeated downward pull closes an open chat-list search, using the
   existing close/query policy and preserving ordinary scrolling.
-- Servers opens a list with text connection status below each name. color
-  and blinking supplement the text. a server opens its own information,
-  parameters, and Reconnect actions, bound to its stable identity. names
-  use one line with a trailing ellipsis; status stays below the name.
-  details include full name, address, route, transport, supported client
-  protocol, access, and a device-local name.
-- Appearance opens a dedicated screen, not a jumping menu. its precise
-  entry still needs owner clarification before changing the correct view.
+- Connection is only a server list with status below each name and tail
+  truncation. the header connection label opens this native page directly,
+  with Back to the source chat/list; entry through Settings keeps its Back
+  destination. do not show the old Status sheet in the native host.
+- server details use standard grouped UIKit label/value rows for name,
+  address, and status. Reconnect is a blue table action row, without a
+  nested pill or overlaid busy text. a system pencil beside Name enables
+  inline editing with Done/Cancel and retained input on save failure. the
+  Local name section is removed. native pages retain the selected
+  System/Light/Dark theme. omit internal token counts, registration, and
+  client protocol details. onion servers show Tor bridges with the selected
+  mode and open a separate bridge page. bridge policy remains shared across
+  onion servers; Connection has no bridge controls.
+- Appearance separates Theme from Chat background. show saving/waiting once
+  in a footer. Tor bridges shows controls and one status, with no long hint
+  or duplicate bridge summary. Status wraps by word and resizes on content
+  and Dynamic Type changes. the reported Snowflake 92% connection failure
+  remains a separate open network defect.
 
 ## implementation order
 

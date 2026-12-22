@@ -443,29 +443,43 @@ devices that you do not trust."), and when a removal did not go through
 
 ## iOS Settings
 
-open Chats > ellipsis > Settings. Appearance offers System (default),
-Light, and Dark. for example, choose Dark and wait for Saving appearance to
-end. the choice is saved on this device. a failed save keeps the earlier
-choice and shows an error. Background starts at Default; the existing eight
-named colors remain available.
+open Chats > ellipsis > Settings. Appearance has separate Theme and Chat
+background groups. Theme offers System (default), Light, and Dark. for
+example, choose Dark and wait for Saving appearance to end. the choice is
+saved on this device. a failed save keeps the earlier choice and shows an
+error. Chat background starts at Default; the existing eight named colors
+remain available. they tint chats, not native menus. waiting or saving
+appears once in the matching group footer, not below every choice.
 
-Connection > Servers opens a list with a short status below each name. long
-names end with an ellipsis. select a server to see its full name, address,
-status, Direct or Tor route, TLS transport, client protocol version,
-registration, and chat-token count. the protocol version is the client's
-supported version, not a negotiated server version. Reconnect resets only
-that server's cached connection and watcher, then requests a new sync pass;
-it keeps access, chats, and bridge choices. for example, open Connection >
-Servers, choose an unavailable server, and tap Reconnect. Save local name
-changes its name on this device; by default no local name is set. an empty
-name restores the server name. Return also saves the name.
+Connection lists only servers, with a short status below each name. long
+names end with an ellipsis. the header connection label opens this page
+directly; Back returns to the chat or chat list. entry through Settings
+keeps Back to Settings. select a server to see its name, address, and
+status as standard label/value rows. changing status text or system text
+size recalculates row height; ordinary text wraps at words. Reconnect is a
+separate blue native action row, with no nested button or busy-state
+overlay. it resets only that server's cached connection and watcher, then
+requests sync; it keeps access, chats, and bridge choices. for example,
+open Connection, choose an unavailable server, and tap Reconnect.
 
-Connection keeps the state of Tor and its bridge choices. No bridge is the
-default and does not turn Tor off. where Tor makes no progress, automatic
-fallback can use Snowflake. for example, select Snowflake explicitly, or
-enter an obfs4 or webtunnel line and press Return or Add bridge line. the
-choice can restart Tor while the shared worker waits; it does not require a
-Settings action for normal recovery. Back and swipe Back leave Settings.
+a Tor server also has a Tor bridges row with its selected mode: Automatic,
+Snowflake, or Custom bridges. tap it to open bridge choices and Tor
+progress in a separate Status section. the page omits the long guidance
+paragraph and duplicate bridge summary. these choices apply to all onion
+servers on this device, not just this row. No bridge is the default and
+does not turn Tor off; automatic fallback can try Snowflake when Tor makes
+no progress. for example, choose a Tor server, open Tor bridges, then
+choose Snowflake, or enter an obfs4 or webtunnel line and press Return or
+Add bridge line. bridge choices can restart Tor while the shared worker
+waits. normal recovery needs no Settings action.
+
+the pencil beside Name starts editing in the same Server section. Done or
+Return saves; Cancel discards the edit. saving keeps its input and shows an
+error on failure. the name is only on this device. by default no local name
+is set; an empty field restores the server name. no separate Local name
+section is shown. internal token counts and protocol versions are not
+shown. native Settings pages apply the saved System (default), Light, or
+Dark choice before navigation and after a successful theme save.
 
 Warn before a code goes into a chat is on by default. Notifications is off
 by default; opening Settings does not ask for permission or start delivery.

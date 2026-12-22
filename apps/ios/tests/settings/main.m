@@ -56,6 +56,28 @@ void FixtureReset(void) {
     NSArray *arguments = NSProcessInfo.processInfo.arguments;
     fixtureData[@"biometrics"] =
         @([arguments containsObject:@"--biometrics"]);
+    if ([arguments containsObject:@"--long-status"]) {
+        NSMutableArray *servers = [fixtureData[@"servers"] mutableCopy];
+        NSMutableDictionary *server = [servers[1] mutableCopy];
+        server[@"status"] = @"No connection confirmed yet";
+        servers[1] = server;
+        fixtureData[@"servers"] = servers;
+    }
+    if ([arguments containsObject:@"--dark-theme"])
+        fixtureData[@"theme"] = @2;
+    fixtureData[@"initial_connection"] =
+        @([arguments containsObject:@"--connection-entry"]);
+    if ([arguments containsObject:@"--long-address"]) {
+        NSMutableArray *servers = [fixtureData[@"servers"] mutableCopy];
+        NSMutableDictionary *server = [servers[1] mutableCopy];
+        NSString *host = [@"a" stringByPaddingToLength:56
+            withString:@"a" startingAtIndex:0];
+        server[@"endpoint"] = [host stringByAppendingString:@".onion:443"];
+        servers[1] = server;
+        fixtureData[@"servers"] = servers;
+    }
+    if ([arguments containsObject:@"--snowflake"])
+        fixtureData[@"bridge_mode"] = @"snowflake";
     if ([arguments containsObject:@"--empty"]) {
         fixtureData[@"devices"]=@[]; fixtureData[@"can_join"]=@YES;
     }
@@ -101,6 +123,18 @@ bool im_ios_settings_action(uint64_t token, const uint8_t *input,
         if ([op isEqual:@"select_server"])
             fixtureData[@"selected_server"] = chosen;
         else fixtureData[@"last_server_request"] = request;
+        if ([op isEqual:@"server_alias"]) {
+            NSMutableDictionary *named = [chosen mutableCopy];
+            named[@"label"] = request[@"alias"];
+            fixtureData[@"selected_server"] = named;
+            fixtureData[@"submitted_request"] = @(++nextRequest);
+            fixtureData[@"request"] = @(nextRequest);
+            fixtureData[@"error"] = NSNull.null;
+        }
+        if ([op isEqual:@"reconnect"] &&
+            [NSProcessInfo.processInfo.arguments
+                containsObject:@"--busy-reconnect"])
+            fixtureData[@"busy"] = @YES;
     }
     if ([op isEqual:@"code_warning"])
         fixtureData[@"code_warning"] = request[@"on"];
@@ -230,6 +264,8 @@ bool im_native_background_enabled(void) { return false; }
     FixtureReset();
     UIViewController *root = [UIViewController new];
     root.view.backgroundColor = UIColor.systemBackgroundColor;
+    if ([fixtureData[@"theme"] integerValue] == 2)
+        root.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     UIButton *open = [UIButton buttonWithType:UIButtonTypeSystem];
     [open setTitle:@"Open Settings" forState:UIControlStateNormal];
     open.accessibilityIdentifier = @"fixture-open-settings";
@@ -240,6 +276,9 @@ bool im_native_background_enabled(void) { return false; }
     fixtureNavigation = [[UINavigationController alloc]
         initWithRootViewController:root];
     fixtureNavigation.navigationBarHidden = YES;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--large-text"])
+        fixtureNavigation.traitOverrides.preferredContentSizeCategory =
+            UIContentSizeCategoryExtraExtraExtraLarge;
     fixtureSettings = [[ImSettings alloc]
         initWithNavigation:fixtureNavigation];
     self.window = [[UIWindow alloc]

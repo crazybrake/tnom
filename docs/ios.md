@@ -492,31 +492,44 @@ means no successful balance response is cached; it is not a zero balance.
 server. desktop server rows retain their compact presentation.
 
 **Settings** in the Chats menu opens grouped native navigation. Appearance
-contains the theme and app background tint. Connection > Servers opens a
-list with a status below each name; long names truncate at the end. each
-server opens its own details, address, route, TLS transport, client
-protocol version, access state, and Reconnect. the client protocol value is
-not a negotiated remote version. Reconnect keeps chats and access, drops
-only the selected cached connection and watcher, and requests sync. Save
-local name sets a device-local name; Return saves too. no local name is set
-by default; an empty name restores the server name. for example, select a
-server in Connection > Servers, then tap Reconnect.
+contains separate Theme and Chat background groups. System/Light/Dark
+changes the interface theme; background colors tint chats only. saving or
+waiting is shown once per group, never below every choice. Connection lists
+only servers with subtitle statuses and names truncated at the end. the
+header connection label opens this page directly; Back returns to the
+source chat or list. entering through Settings keeps Back to Settings. each
+server opens a grouped native page with Name, Address, and Status values
+beside their labels. Reconnect is a standard blue action row without a
+nested pill or overlaid busy text. the pencil next to Name edits the name
+in place; Done or Return saves and Cancel discards. the separate Local name
+section is absent. the edit is local to this device, with no local name by
+default; an empty field restores the server name. failed saves retain the
+edit. the native window applies the saved theme before pushing a Settings
+page and on successful preference updates, including System inheritance.
+Reconnect drops only the selected cached connection and watcher and asks
+for sync; it preserves chats, access, and bridges.
 
-Connection retains Tor and bridge choices. No bridge is the default; onion
-traffic still uses Tor, with automatic Snowflake fallback when progress
-stops. Return in the bridge-line field runs Add bridge line. an unavailable
-server does not hide the other controls. bridge choices reach the
-independent Tor control path even while a device operation waits. the
-code-warning switch is on by default. Notifications remains off until
-explicit opt-in. each chat's **Settings** in Info can override its
-background and circle colors and rename the chat. the owner edits its
-shared group title; other members edit a local name and see the shared
-title read-only. group owners can also set the rights of the admin role.
-**Default** restores inherited colors, or theme colors in app settings.
-chats choose from the least-used automatic circle colors. a color picked in
-a chat's Settings takes precedence. colors apply as soon as they are
-selected and save in the encrypted local profile. after unlock, the first
-chat screen uses the saved colors even while the servers are unreachable.
+a Tor server shows Tor bridges with Automatic, Snowflake, or Custom
+bridges. this row opens a separate bridge page with Tor progress, No
+bridge, Snowflake, and custom bridge input in the Bridge section. a
+separate Connection section has one Status value. long guidance and a
+repeated bridge-mode summary are absent. bridge choices apply to all onion
+servers on the device. No bridge is the default; automatic fallback can try
+Snowflake if progress stops. for example, open Connection, choose a Tor
+server, and select Tor bridges > Snowflake. Return in the bridge field runs
+Add bridge line. the independent Tor control path remains available while a
+device operation waits. internal token counts, protocol versions, and
+registration details are absent from server presentation. the code-warning
+switch is on by default. Notifications remains off until explicit opt-in.
+each chat's **Settings** in Info can override its background and circle
+colors and rename the chat. the owner edits its shared group title; other
+members edit a local name and see the shared title read-only. group owners
+can also set the rights of the admin role. **Default** restores inherited
+colors, or theme colors in app settings. chats choose from the least-used
+automatic circle colors. a color picked in a chat's Settings takes
+precedence. colors apply as soon as they are selected and save in the
+encrypted local profile. after unlock, the first chat screen uses the saved
+colors even while the servers are unreachable.
 
 text buttons and single-line fields use the same rounded shape. the
 single-line composer and Send have the same height. the composer grows for
@@ -1211,6 +1224,11 @@ delete in parts, and a selected suggestion may not replace the word. these
 are known toolkit issues, not guarantees of native iOS editing.
 
 ## links and references
+
+- [Apple lists and tables](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)
+- [Apple buttons](https://developer.apple.com/design/human-interface-guidelines/buttons)
+- [Apple list content configurations](https://developer.apple.com/documentation/uikit/uilistcontentconfiguration-c.class)
+- [Apple table cell styles](https://developer.apple.com/library/archive/documentation/UserExperience/Conceptual/TableView_iPhone/TableViewStyles/TableViewCharacteristics.html)
 
 - [2026-11-14 handover](ios-handoff-2026-11-14.md)
 - [keyboard and modal findings](backlog.md#ios-keyboard-and-modal-findings)

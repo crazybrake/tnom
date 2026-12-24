@@ -290,23 +290,33 @@ pub unsafe extern "C" fn im_ios_header_colors(colors: *mut HeaderColors)
 }
 
 /// Current native chat-list field; the returned length includes NUL.
+#[repr(C)]
+pub struct ListSearchTarget {
+    x: f32, y: f32, width: f32, height: f32,
+    clip_x: f32, clip_y: f32, clip_width: f32, clip_height: f32,
+    active: bool,
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn im_ios_list_search(
-    target: *mut MessageTarget, text: *mut u8, capacity: usize,
+    target: *mut ListSearchTarget, text: *mut u8, capacity: usize,
 ) -> usize {
     if target.is_null() { return 0; }
     let mut length = 0;
     with_active_root(|root, window, cx| {
-        let Some((bounds, value)) = root.phone_list_search(window, cx)
+        let Some((bounds, value, active, clip)) =
+            root.phone_list_search(window, cx)
             else { return false; };
         length = value.len() + 1;
         unsafe {
-            target.write(MessageTarget {
+            target.write(ListSearchTarget {
                 x: bounds.origin.x.into(), y: bounds.origin.y.into(),
                 width: bounds.size.width.into(),
-                height: bounds.size.height.into(), token: 0,
-                can_delete: false, chat_actions: 0, disabled_actions: 0,
-                kind: 0, leave_blocked: false,
+                height: bounds.size.height.into(),
+                clip_x: clip.origin.x.into(),
+                clip_y: clip.origin.y.into(),
+                clip_width: clip.size.width.into(),
+                clip_height: clip.size.height.into(), active,
             });
             if !text.is_null() && capacity >= length {
                 std::ptr::copy_nonoverlapping(value.as_ptr(), text,
@@ -323,7 +333,7 @@ pub unsafe extern "C" fn im_ios_list_search(
 pub unsafe extern "C" fn im_ios_list_search_edit(
     text: *const u8, length: usize, command: u32,
 ) -> bool {
-    if command > 2 || length > 65536 || (length > 0 && text.is_null()) {
+    if command > 3 || length > 65536 || (length > 0 && text.is_null()) {
         return false;
     }
     let bytes = if length == 0 { &[] } else {

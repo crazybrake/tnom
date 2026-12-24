@@ -73,6 +73,16 @@ updates already show the right chat ID, check the phone's `Narrow` state in
 behavior in GPUI tests. the phone code paths should preserve existing
 desktop and terminal behavior.
 
+## native message Send
+
+use the system UIButton in the native composer for visible Send. retain the
+GPUI layout anchor and keyboard bridge during migration. export the button
+bounds and enabled state through the composer snapshot. touch activation
+stays bound to its source document token and revision; do not retarget a
+held press after chat navigation. preserve the existing Rust preview-send,
+draft, read-only, and pending checks. run composer/root tests, the native
+composer suite, and a current-app local-peer send check.
+
 ## native server settings
 
 Connection contains only server names and subtitle statuses. the header
@@ -111,11 +121,21 @@ off switch stays off. other clients retain their default fallback policy.
 
 ## search header replacement
 
-on iPhone, active search replaces the complete header, including the
-ellipsis, in both the list and chat. closing restores it. a repeated
-chat-list downward pull closes search. use the shared ellipsis size for its
-close button. tests and current behavior are in the feature map; do not
-restore the older menu-during-search rule.
+on iPhone, the inactive search row is virtual list item zero, initially
+hidden above the scroll position. reveal it through normal list scrolling;
+it scrolls away with chats. never pin it outside the list or shrink the
+viewport when it appears. tapping Chats scrolls to it. keep the header and
+ellipsis, without keyboard focus, until the row is activated. the native
+row clips to the list viewport and forwards contacts to the existing
+scroller; a drag must cancel tap activation and retain its contact through
+scrolling. preserve the hidden-top anchor across keyboard/viewport changes.
+
+active search replaces the header and ellipsis in both list and chat.
+closing restores them and the hidden first row. native pull dismissal is
+for active header search only; do not intercept inactive-row scrolling. use
+standard UIKit press feedback, a single-line label with tail truncation,
+and Dynamic Type row height. keep the close circle and symbol sized to fit
+the header ellipsis control. see the feature map for tests.
 
 ## panel transitions
 

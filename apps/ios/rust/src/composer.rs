@@ -23,6 +23,11 @@ pub struct ComposerTarget {
     focused: bool,
     keyboard_focus: bool,
     history: bool,
+    send_x: f32,
+    send_y: f32,
+    send_width: f32,
+    send_height: f32,
+    send_enabled: bool,
 }
 
 fn color(c: gpui::Rgba) -> [f32; 4] { [c.r, c.g, c.b, c.a] }
@@ -49,6 +54,12 @@ impl From<&NativeComposerSnapshot> for ComposerTarget {
             focused: s.focused,
             keyboard_focus: s.keyboard_focus,
             history: s.history,
+            send_x: s.send_bounds.map_or(0., |b| b.origin.x.into()),
+            send_y: s.send_bounds.map_or(0., |b| b.origin.y.into()),
+            send_width: s.send_bounds.map_or(0., |b| b.size.width.into()),
+            send_height: s.send_bounds
+                .map_or(0., |b| b.size.height.into()),
+            send_enabled: s.send_enabled,
         }
     }
 }

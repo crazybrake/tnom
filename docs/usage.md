@@ -186,6 +186,10 @@ whose chat is gone closes.
 | Cmd-comma | the Status sheet |
 | Cmd-W | close the window |
 
+on iOS, Send appears beside a nonempty message field as a system button
+with standard press feedback. it sends the current draft and keeps the
+keyboard open. Return inserts a line; Cmd-Return sends.
+
 ## connection and history status
 
 iOS Invite someone uses a full-screen native page with a separate server
@@ -957,54 +961,57 @@ message draft available.
 iOS chat focus indicators appear for keyboard navigation and disappear
 after a touch. the text caret and draft remain available.
 
-pull down on the chat list at its top or tap Chats to reveal the list
-search. pull down again to close it. search replaces the header and its
-ellipsis; closing search restores both. use the magnifying glass inside a
-chat to search messages and move between matches with the outlined round
-arrow buttons. the keyboard stays open when you tap a match arrow or jump
-to the newest message. the message field and search use the same rounded
-outline and focus ring. on iOS, a message appears when you press Send. its
-status updates as it goes from the local outbox to the server. the worker
-starts sync after local writes, and you can send the next message while a
-write is pending. the action panel opens in the center from `+` in Chats
-for groups, invitations, entering a code, and **Settings**. tap outside the
-panel to close it. Settings opens in the center and scrolls if it is too
-tall. it shows the app version, device linking, and the app background
-color. saved colors are available on the first chat screen after unlock,
-even offline. chat circles get automatic colors and can be customized per
-chat. swipe the panel handle down or tap outside to close it. the iOS Chats
-header displays the connection state. chat rows keep titles and last
-messages together, omit an empty preview, and use a thin inset separator.
-other app-owned menus and dialogs open in the center of the available phone
-area, including above the keyboard. long content scrolls within the panel.
-hold a chat in the iOS list to lift the row and open native actions next to
-it, in the same style as a message menu. the preview keeps its title,
-circle, and text at their normal size. opening this menu does not open or
-mark the chat read. swipe a row left to reveal a red trash button; tap it
-to ask for deletion or leave. Rename edits the shared title for a group
-owner and the local name for other members. non-owners can only read the
-shared title. Delete chat and Leave group ask for confirmation. all actions
-except Info open directly over the current screen. cancel keeps the
-selected chat and list position. a drag scrolls without opening the menu.
-Shift-F10 opens the same actions with an external keyboard. verification
-opens above Info and chat Settings; the participant card closes first. Esc
-or Not now closes verification while the underlying page stays open. after
-accepting a direct invitation, setup waits for the other person to open the
-app. the chat explains this wait; phone Info keeps Verify disabled with an
-explanation until the connection is ready. new-chat notifications show the
-chat name; terminal keyboard hints stay in the terminal. after unlocking,
-iOS returns to the list or chat that was open before the app closed. tap
-the chat header to slide into Info. the first chat opened after startup has
-the same slide as later entries. chat Info shows the full server endpoint
-on a separate line from the invitation limit. a missing limit is reported
-as not received, without implying zero invitations. after a successful
-group leave, iOS returns to Chats. sending to the group pauses while the
-leave is pending. when other members remain, Info tells the owner to
-transfer ownership before leaving. the ellipsis opens a native menu beside
-its button when chat actions are available. active search covers the header
-and ellipsis in Chats and in a chat. native Search opens the first result;
-the circular cross or Esc clears and closes the field. its close button has
-the ellipsis size. the circular ellipsis replaces the plus button and opens
+pull down on the chat list at its top, or tap Chats, to reveal its hidden
+first search row without opening the keyboard. the row scrolls with the
+chats; it is not pinned under the header and does not resize the list. tap
+the row to activate search in the header with standard press feedback and
+keyboard focus. active search replaces the header and ellipsis; closing
+restores both. pull the list up to hide the inactive row, or down to reveal
+it again. Esc hides it too; a pull on active header search closes that
+search. use the magnifying glass inside a chat to search messages and move
+between matches with the outlined round arrow buttons. the keyboard stays
+open when you tap a match arrow or jump to the newest message. the message
+field and search use the same rounded outline and focus ring. on iOS, a
+message appears when you press Send. its status updates as it goes from the
+local outbox to the server. the worker starts sync after local writes, and
+you can send the next message while a write is pending. the Chats ellipsis
+menu contains groups, invitations, entering a code, and **Settings**.
+Settings opens native navigation with Back to the source screen. it shows
+app information, Devices, Connection, and Appearance. saved colors are
+available on the first chat screen after unlock, even offline. chat circles
+get automatic colors and can be customized per chat. the iOS Chats header
+displays the connection state. chat rows keep titles and last messages
+together, omit an empty preview, and use a thin inset separator. other
+app-owned menus and dialogs open in the center of the available phone area,
+including above the keyboard. long content scrolls within the panel. hold a
+chat in the iOS list to lift the row and open native actions next to it, in
+the same style as a message menu. the preview keeps its title, circle, and
+text at their normal size. opening this menu does not open or mark the chat
+read. swipe a row left to reveal a red trash button; tap it to ask for
+deletion or leave. Rename edits the shared title for a group owner and the
+local name for other members. non-owners can only read the shared title.
+Delete chat and Leave group ask for confirmation. all actions except Info
+open directly over the current screen. cancel keeps the selected chat and
+list position. a drag scrolls without opening the menu. Shift-F10 opens the
+same actions with an external keyboard. verification opens above Info and
+chat Settings; the participant card closes first. Esc or Not now closes
+verification while the underlying page stays open. after accepting a direct
+invitation, setup waits for the other person to open the app. the chat
+explains this wait; phone Info keeps Verify disabled with an explanation
+until the connection is ready. new-chat notifications show the chat name;
+terminal keyboard hints stay in the terminal. after unlocking, iOS returns
+to the list or chat that was open before the app closed. tap the chat
+header to slide into Info. the first chat opened after startup has the same
+slide as later entries. chat Info shows the full server endpoint on a
+separate line from the invitation limit. a missing limit is reported as not
+received, without implying zero invitations. after a successful group
+leave, iOS returns to Chats. sending to the group pauses while the leave is
+pending. when other members remain, Info tells the owner to transfer
+ownership before leaving. the ellipsis opens a native menu beside its
+button when chat actions are available. active search covers the header and
+ellipsis in Chats and in a chat. native Search opens the first result; the
+circular cross or Esc clears and closes the field. its close button has the
+ellipsis size. the circular ellipsis replaces the plus button and opens
 Create group, Invite someone, Saved messages, Paste the code, and Settings.
 these menu buttons remain available with larger system text. actions follow
 the current chat and role permissions. Create group opens the keyboard.

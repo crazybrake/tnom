@@ -29,6 +29,21 @@ focused worker/session/adapter/Tor checks, 25 native contracts and an
 actual-app Reconnect UI check on iOS 26.4, and five contract plus two UI
 checks on iOS 17.5. these checks add no live-device acceptance mark.
 
+the 2026-12-24 Send follow-up changes the iOS message-entry control to a
+system button. eight native contracts and two UI checks pass on iOS 17.5
+and 26.4. an actual-app local-peer check confirms one exact delivery and
+keyboard retention. this adds no release scope or live-device mark; phone
+acceptance remains pending.
+
+the 2026-12-24 chat-list search follow-up separates inactive reveal from
+active header search. the owner clarified that the inactive row must be
+part of the scrolling list. it is now the hidden first list item; revealing
+it does not resize the viewport, and it scrolls away with chats. native
+header/search checks pass on iOS 17.5 and 26.4; an actual-app
+swipe/tap/close check passes on iOS 26.4. this changes the iOS interaction
+only, adds no release scope, and grants no live mark. phone acceptance
+remains pending.
+
 ## scope
 
 the owner decided on 2026-11-21:

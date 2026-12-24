@@ -838,7 +838,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   [composer](../crates/im-gui/src/views/composer.rs) retains drafts, code
   paste checks, history, and preview-send behavior. tests: `native_input_`
   in document, composer, and shell modules; [native tests][composer-tests]
-  and [UI tests][composer-ui-tests].
+  and [UI tests][composer-ui-tests]. Send is a system UIButton over its
+  layout anchor, with standard press feedback and source-document binding.
+  `native_input_send_bounds_follow_nonempty_draft` checks its geometry.
+  [actual-app checks](../apps/ios/tests/settings/SettingsActualHostTests.m)
+  cover native hit testing, keyboard retention, and portrait layout in a
+  separate encrypted fixture; a local peer confirms exact delivered bytes
+  once.
 
 - iOS chat focus indicators: [mobile](../crates/im-gui/src/mobile.rs) uses
   the last input modality to show rings during keyboard navigation and hide
@@ -1218,14 +1224,26 @@ change. the state is of 2026-11-21. the file of each module is in the
   ellipsis, as it does inside a chat. closing restores the header. the
   close button and ellipsis have the same size and right inset. the shared
   row padding also contains the native search frame. pull down at the top
-  of the rows or tap Chats to open search; another downward pull closes it.
-  upward close remains available. scrolling elsewhere is unchanged.
-  matching title text is highlighted, with a result count. server sections
-  use aliases and keep Saved messages first, then recency within each
-  server. tests: `phone_downward_pull_toggles_list_search`,
+  of the rows or tap Chats to reveal an initially hidden first list item.
+  it shares the chats' scroll position and clips below the fixed header;
+  the list viewport does not shrink. short lists keep enough scroll extent
+  to hide it. native contacts go through the existing scroller and a drag
+  cancels button activation. the header menu stays and no keyboard opens.
+  tapping this system button gives standard press feedback and activates
+  the UISearchBar in the header. ordinary scrolling reveals and hides the
+  inactive row. Back/Esc hides it; header pull dismissal remains available
+  for active search. scrolling elsewhere is unchanged. matching title text
+  is highlighted, with a result count. server sections use aliases and keep
+  Saved messages first, then recency within each server. tests:
+  `phone_list_search_activation_and_header_pull_close`,
+  `phone_search_reveal_scrolls_as_first_list_item`,
+  `phone_closed_search_stays_hidden_after_viewport_grows`,
   `native_list_menu_hides_during_search`,
   `testNativeSearchReplacesHeaderWithMatchingCloseButton`,
   `testSearchReplacesHeaderAndCloseRestoresMenu`,
+  `testRevealedSearchKeepsHeaderAndWaitsForTap`,
+  `testRevealedSearchWaitsForTapBeforeFocusing`, and the actual-app
+  `testActualHostPullRevealsSearchWithoutKeyboard`;
   `phone_sections_keep_servers_separate_and_recency_inside`, and
   `phone_scroll_indicator_fades_after_scroll_stops`.
 - iOS message search: the magnifying glass opens the search header. the

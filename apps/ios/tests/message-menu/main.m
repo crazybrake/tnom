@@ -13,11 +13,21 @@ uint32_t probeDisabled;
 uint64_t probeToken = 7;
 NSArray<UILabel *> *fixtureMessages;
 BOOL listSearchProbeVisible = NO;
+BOOL listSearchProbeActive = YES;
+CGFloat listSearchProbeHeight = 44;
+CGRect listSearchProbeClip = {0, 0, 400, 900};
 NSString *listSearchProbeText = @"";
-size_t im_ios_list_search(ImMessageTarget *target, uint8_t *text,
+size_t im_ios_list_search(ImListSearchTarget *target, uint8_t *text,
                           size_t capacity) {
     if (!listSearchProbeVisible) return 0;
-    *target = (ImMessageTarget){16, 80, 350, 44};
+    *target = (ImListSearchTarget){
+        .x = 16, .y = listSearchProbeActive ? 80 : 140,
+        .width = 350, .height = listSearchProbeHeight,
+        .clipX = listSearchProbeClip.origin.x,
+        .clipY = listSearchProbeClip.origin.y,
+        .clipWidth = listSearchProbeClip.size.width,
+        .clipHeight = listSearchProbeClip.size.height,
+        .active = listSearchProbeActive};
     NSData *data = [listSearchProbeText
         dataUsingEncoding:NSUTF8StringEncoding];
     if (text && capacity >= data.length + 1) {
@@ -29,7 +39,8 @@ size_t im_ios_list_search(ImMessageTarget *target, uint8_t *text,
 bool im_ios_list_search_edit(const uint8_t *text, size_t length,
                              uint32_t command) {
     if (!listSearchProbeVisible) return false;
-    if (command == 0)
+    if (command == 3) listSearchProbeActive = YES;
+    else if (command == 0)
         listSearchProbeText = [[NSString alloc] initWithBytes:text
             length:length encoding:NSUTF8StringEncoding];
     else listSearchProbeVisible = NO;
@@ -184,11 +195,13 @@ void gpui_ios_hide_keyboard(void *window) {
         forControlEvents:UIControlEventTouchUpInside];
     [host addSubview:sender];
     NSArray *args = NSProcessInfo.processInfo.arguments;
-    if ([args containsObject:@"--header-search"] ||
+    BOOL revealed = [args containsObject:@"--header-search-reveal"];
+    if (revealed || [args containsObject:@"--header-search"] ||
         [args containsObject:@"--header-list"] ||
         [args containsObject:@"--header-chat"]) {
-        listSearchProbeVisible =
+        listSearchProbeVisible = revealed ||
             [args containsObject:@"--header-search"];
+        listSearchProbeActive = !revealed;
         headerProbeVisible = YES;
         BOOL chat = [args containsObject:@"--header-chat"];
         headerProbeSlot = chat ? 2 : 1;
@@ -219,3 +232,5 @@ int main(int argc, char **argv) {
         return UIApplicationMain(argc, argv, nil, @"BackgroundHost");
     }
 }
+
+void gpui_ios_handle_touch(void *window, void *touch, void *event) {}

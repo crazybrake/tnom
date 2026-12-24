@@ -476,7 +476,9 @@ impl Shell {
         {
             return false;
         }
-        if !self.layout(window, cx).list {
+        if !self.layout(window, cx).list
+            || !self.sidebar.read(cx).search_open
+        {
             return false;
         }
         let layers = self.layers(window, cx);
@@ -499,12 +501,7 @@ impl Shell {
                 return false;
             }
             if finish {
-                if self.sidebar.read(cx).search_open {
-                    self.close_layer(Layer::Search, window, cx);
-                } else {
-                    self.sidebar
-                        .update(cx, |list, cx| list.reveal_search(cx));
-                }
+                self.close_layer(Layer::Search, window, cx);
             }
         }
         true
@@ -602,7 +599,12 @@ impl Shell {
         if !crate::mobile::is_phone(cx) || self.covered(cx) {
             return false;
         }
-        let layer = self.layers(window, cx).last().copied();
+        let layer =
+            self.layers(window, cx).last().copied().or_else(|| {
+                (self.layout(window, cx).list
+                    && self.sidebar.read(cx).search_revealed())
+                .then_some(Layer::Search)
+            });
         if layer.is_none() && !self.layout(window, cx).back {
             return false;
         }

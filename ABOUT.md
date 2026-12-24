@@ -118,11 +118,16 @@ reason for waiting. after a pause, the app checks the connection again; the
 last online state is not a new confirmation. the header keeps its height,
 and the online mark stays beside Chats when connected.
 
+on iOS, Send uses a system button with standard press feedback. sending
+keeps the message keyboard open.
+
 on iOS, the circular ellipsis in Chats opens the native actions menu beside
 the button, including when you use larger system text. the chat header uses
-the same kind of menu, with actions for your role. search replaces the
-header and ellipsis in Chats and inside a chat; closing search restores
-them.
+the same kind of menu, with actions for your role. pulling down the Chats
+list reveals a hidden first search row that scrolls with the chats, without
+opening the keyboard. tap it to activate search in the header. active
+search replaces the header and ellipsis in Chats and inside a chat; closing
+search restores them.
 
 on iOS, Invite someone opens a full-screen page like chat Info. it shows
 which server you chose and whether the invitation gives a private chat or

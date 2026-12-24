@@ -3,27 +3,14 @@
 open defects that the owner found on live devices. each entry says what a
 person sees, the cause if it is known, and the fix that is proposed.
 
-## the Send button in chats has no press animation
+## iOS chat-list search does not alternate on repeated pulls
 
-owner report on 2026-12-21: pressing Send in a chat gives no button
-animation. the platform and app build were not supplied.
-
-cause: not investigated.
-
-proposed fix: animate the Send button on press so that the person can see
-that the press was received.
-
-## chat-list search opens unexpectedly
-
-owner report on 2026-12-21: the search menu appears unexpectedly. the
-platform, app build, and exact trigger were not supplied.
-
-cause: not investigated.
-
-proposed fix: pulling down the chat list reveals a search field in the
-list. tapping that field gives press feedback and moves it into the window
-header, where active search appears now. revealing the field must not
-activate search; activation requires a tap on the field.
+owner clarification on 2026-12-24: the first downward pull reveals the
+inactive search row, the second hides it, the third reveals it again, and
+so on. the current first-item scrolling implementation does not provide
+this alternating toggle. the owner explicitly deferred this follow-up and
+asked to keep the current behavior for now. do not change it as part of the
+next iOS task.
 
 ## iOS cannot reset the own displayed name in a group
 
@@ -31,7 +18,13 @@ owner report on 2026-12-22: the person cannot clear or reset their own
 displayed name in a group through My name in this group. the exact app
 build and response to an empty field were not supplied.
 
-cause: not investigated.
+current-source check on 2026-12-24: the native form saves an empty name and
+reopens it empty; the Rust adapter maps it to removal. a focused core test
+confirms removal at the peer. the report did not reproduce in these checks.
+the owner checked the latest iPhone build on 2026-12-24 and confirmed that
+the name still does not reset. the isolated checks do not cover this live
+failure. trace the actual app entry path, dispatched value, completion and
+persisted state before changing the UI or core. keep this entry open.
 
 proposed fix: allow clearing the optional own name in that group and
 restore the default defined by the existing name rules. verify the save
@@ -78,6 +71,12 @@ normal 60-second dial budget. this transient error does not establish the
 cause of the owner's prolonged failure. do not treat it as a confirmed
 permanent Snowflake defect or close the live report from the diagnostic
 success.
+
+owner follow-up on 2026-12-24: the current iPhone build works, and the
+owner tentatively reports that switching through Snowflake works too.
+retain this positive live result without treating it as a diagnosis of the
+earlier failure; exact bridge state, connection duration, and repeat runs
+were not supplied.
 
 ## iOS Appearance mixes the theme and chat background
 

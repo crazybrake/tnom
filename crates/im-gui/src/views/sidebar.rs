@@ -98,6 +98,9 @@ pub struct Sidebar {
     view: ViewId,
     pub(crate) search: Entity<InputState>,
     pub(crate) search_open: bool,
+    search_prefix: Pixels,
+    search_reveal_requested: bool,
+    search_hide_requested: bool,
     /// The focus of the rows, apart from the search field.
     pub(crate) focus: FocusHandle,
     pub(crate) status_focus: FocusHandle,
@@ -159,6 +162,9 @@ impl Sidebar {
             view,
             search,
             search_open: false,
+            search_prefix: px(0.),
+            search_reveal_requested: false,
+            search_hide_requested: true,
             focus: cx.focus_handle(),
             status_focus: cx.focus_handle(),
             cursor: None,
@@ -433,7 +439,10 @@ impl Sidebar {
         };
         self.cursor = Some(next);
         self.keyboard = true;
-        self.scroll.scroll_to_item(next, ScrollStrategy::Center);
+        self.scroll.scroll_to_item(
+            next + usize::from(self.search_prefix > px(0.)),
+            ScrollStrategy::Center,
+        );
         cx.notify();
     }
 
@@ -454,6 +463,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         self.reveal_search(cx);
+        self.search_open = true;
         if !cfg!(target_os = "ios") {
             self.search.update(cx, |search, cx| search.focus(window, cx));
         }
@@ -461,13 +471,55 @@ impl Sidebar {
 
     pub(super) fn can_pull_search(&self, y: Pixels) -> bool {
         let bounds = self.phone_scroll_bounds.get();
-        self.scroll.offset().y >= px(-1.)
+        self.scroll.offset().y >= -self.search_prefix - px(1.)
             && (bounds.origin.y..bounds.bottom()).contains(&y)
     }
 
     pub(super) fn reveal_search(&mut self, cx: &mut Context<Self>) {
-        self.search_open = true;
+        self.search_reveal_requested = true;
+        self.search_hide_requested = false;
+        self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
+    }
+
+    pub(crate) fn search_revealed(&self) -> bool {
+        self.search_open
+            || (!self.search_hide_requested
+                && (self.search_reveal_requested
+                    || (self.search_prefix > px(0.)
+                        && self.scroll.offset().y
+                            > -self.search_prefix + px(0.5))))
+    }
+
+    pub(crate) fn search_viewport(&self) -> Bounds<Pixels> {
+        self.phone_scroll_bounds.get()
+    }
+
+    fn measure_scroll_viewport(
+        &mut self,
+        viewport: Bounds<Pixels>,
+        hidden_top: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed =
+            self.phone_scroll_bounds.replace(viewport) != viewport;
+        if changed && hidden_top {
+            self.search_hide_requested = true;
+        }
+        let mut adjust = false;
+        if self.search_hide_requested && self.search_prefix > px(0.) {
+            adjust = (self.scroll.offset().y + self.search_prefix).abs()
+                > px(0.5);
+            if adjust {
+                self.scroll.set_offset(point(px(0.), -self.search_prefix));
+            } else if !changed {
+                self.search_hide_requested = false;
+            }
+        }
+        if changed || adjust {
+            cx.notify();
+        }
+        changed || adjust
     }
 
     pub(crate) fn hide_search(
@@ -476,6 +528,9 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         self.search_open = false;
+        self.search_reveal_requested = false;
+        self.search_hide_requested = true;
+        self.scroll.set_offset(point(px(0.), -self.search_prefix));
         self.clear_filter(window, cx);
         if crate::mobile::is_phone(cx) {
             window.dismiss_virtual_keyboard();
@@ -502,6 +557,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         self.search_open = true;
+        self.search_reveal_requested = false;
         let text = letter.to_string();
         self.search.update(cx, |search, cx| {
             search.set_value(text, window, cx);
@@ -671,7 +727,7 @@ impl Sidebar {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .h(t.row_height)
+            .h(t.row_height.ceil())
             .px(t.space[2])
             .rounded(t.radius_small)
             .flex()
@@ -870,10 +926,58 @@ impl Sidebar {
         div()
             .relative()
             .w_full()
-            .h(t.row_height)
+            .h(t.row_height.ceil())
             .overflow_hidden()
             .when(swipe_offset > px(0.), |wrapper| wrapper.child(trash))
             .child(content.relative().left(-swipe_offset))
+            .into_any_element()
+    }
+}
+
+impl Sidebar {
+    fn search_list_row(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = theme::text_tokens(cx);
+        let place = self.native_search_bounds.clone();
+        div()
+            .w_full()
+            .px(t.space[1])
+            .py(t.space[1])
+            .child(
+                div()
+                    .relative()
+                    .when(cfg!(target_os = "ios"), |row| row.opacity(0.))
+                    .child(
+                        Button::new("reveal-list-search")
+                            .label("Search chats")
+                            .w_full()
+                            .h(theme::phone_control_height(cx))
+                            .focus_ring(crate::mobile::focus_visible(
+                                window, cx,
+                            ))
+                            .debug_selector(|| {
+                                "chat-list-search-reveal".into()
+                            })
+                            .on_click(cx.listener(
+                                |list, _, window, cx| {
+                                    list.show_search(window, cx);
+                                },
+                            )),
+                    )
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                place.set(Some(bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
             .into_any_element()
     }
 }
@@ -889,13 +993,40 @@ impl Render for Sidebar {
         let t = theme::text_tokens(cx);
         let section_height =
             (t.text_title * 1.35 + t.space[2] * 2.).ceil();
-        let sizes: Vec<_> = self
+        let phone = crate::mobile::is_phone(cx);
+        let prefix = phone && !self.search_open;
+        let height = if prefix {
+            (theme::phone_control_height(cx) + t.space[1] * 2.).ceil()
+        } else {
+            px(0.)
+        };
+        if height != self.search_prefix {
+            let old = self.search_prefix;
+            let y = self.scroll.offset().y;
+            let y = if height == px(0.) {
+                (y + old).min(px(0.))
+            } else if old > px(0.) && y >= -old {
+                y * (height / old)
+            } else {
+                y + old - height
+            };
+            self.search_prefix = height;
+            self.scroll.set_offset(point(px(0.), y));
+        }
+        if prefix && self.search_reveal_requested {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+            self.search_reveal_requested = false;
+        }
+        if prefix && self.search_hide_requested {
+            self.scroll.set_offset(point(px(0.), -height));
+        }
+        let mut sizes: Vec<_> = self
             .sections
             .iter()
             .map(|section| {
                 size(
                     px(1.),
-                    t.row_height
+                    t.row_height.ceil()
                         + if section.is_some() {
                             section_height
                         } else {
@@ -904,13 +1035,25 @@ impl Render for Sidebar {
                 )
             })
             .collect();
+        let viewport = self.phone_scroll_bounds.get().size.height;
+        let viewport = if viewport > px(0.) {
+            viewport
+        } else {
+            crate::mobile::content_bounds(window, cx).size.height
+        };
+        let content =
+            sizes.iter().fold(px(0.), |sum, row| sum + row.height);
+        let footer = (viewport - content).max(px(0.));
+        if prefix {
+            sizes.insert(0, size(px(1.), height));
+            sizes.push(size(px(1.), footer));
+        }
         if self.sizes.as_ref() != &sizes {
             self.sizes = Rc::new(sizes);
         }
         let keyboard_focus = crate::mobile::focus_visible(window, cx);
         self.list_focused =
             self.focus.is_focused(window) && keyboard_focus;
-        let phone = crate::mobile::is_phone(cx);
         let theme = cx.theme();
         let list = v_virtual_list(
             cx.entity(),
@@ -919,6 +1062,16 @@ impl Render for Sidebar {
             move |this, range, window, cx| {
                 range
                     .map(|index| {
+                        if prefix && index == 0 {
+                            return this.search_list_row(window, cx);
+                        }
+                        let index = index - usize::from(prefix);
+                        if index >= this.rows.len() {
+                            return div()
+                                .w_full()
+                                .h(footer)
+                                .into_any_element();
+                        }
                         let row = this.row(index, window, cx);
                         if let Some(title) = &this.sections[index] {
                             div()
@@ -1177,15 +1330,18 @@ impl Render for Sidebar {
                     });
                 let row = if phone && cfg!(target_os = "ios") {
                     let place = self.native_search_bounds.clone();
-                    div().h(theme::PHONE_CONTROL_SIZE).w_full().child(
-                        canvas(
-                            move |bounds, _, _| {
-                                place.set(Some(bounds));
-                            },
-                            |_, _, _, _| {},
+                    div()
+                        .h(theme::phone_control_height(cx))
+                        .w_full()
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    place.set(Some(bounds));
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .size_full(),
                         )
-                        .size_full(),
-                    )
                 } else {
                     row
                 };
@@ -1214,18 +1370,35 @@ impl Render for Sidebar {
                     .min_h_0()
                     .overflow_hidden()
                     .px(t.space[0])
+                    .debug_selector(|| "chat-list-viewport".into())
                     .track_focus(&self.focus)
                     .key_context("ChatList")
                     .relative()
                     .child(list)
                     .when(phone, |list| {
                         let scroll = self.scroll.clone();
-                        let bounds = self.phone_scroll_bounds.clone();
+                        let view = cx.entity().downgrade();
+                        let hidden_top = self.search_prefix > px(0.)
+                            && (self.scroll.offset().y
+                                + self.search_prefix)
+                                .abs()
+                                < px(0.5);
                         let color = theme.muted_foreground;
                         let activity = self.scroll_activity.clone();
                         list.child(
                             canvas(
-                                move |viewport, _, _| bounds.set(viewport),
+                                move |viewport, window, cx| {
+                                    let redraw = view
+                                        .update(cx, |list, cx| {
+                                            list.measure_scroll_viewport(
+                                                viewport, hidden_top, cx,
+                                            )
+                                        })
+                                        .unwrap_or(false);
+                                    if redraw {
+                                        window.request_animation_frame();
+                                    }
+                                },
                                 move |viewport, _, window, _| {
                                     let now = Instant::now();
                                     let offset = scroll.offset().y;

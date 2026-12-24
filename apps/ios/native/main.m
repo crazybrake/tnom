@@ -235,6 +235,7 @@ static void wakeFrame(void *context) {
     self.messageMenu = [[ImMessageMenu alloc]
         initWithView:controller.view window:self.gpuiWindow];
     self.headerMenus = [[ImHeaderMenus alloc] initWithView:controller.view];
+    self.headerMenus.gpuiWindow = self.gpuiWindow;
     __weak ImApp *settingsApp = self;
     self.headerMenus.settingsOpen = ^(uint64_t source) {
         ImApp *app = settingsApp;

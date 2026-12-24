@@ -43,6 +43,11 @@ Chat background. native pages keep the selected theme, and status rows
 resize with text and system text size. final integration checks remain. see
 [the plan](docs/superpowers/plans/2026-12-20-ios-native-settings.md).
 
+iOS message Send uses a system button with standard press feedback and
+keeps the message keyboard open. chat-list scrolling reveals a hidden first
+search row; the row scrolls with the chats. tapping it activates header
+search and opens the keyboard. phone acceptance of these updates remains.
+
 the source of tnom is public, and the programs work: a few people use them.
 version 0.1.0 has no release tag yet. the details are in other documents:
 the [release criteria](docs/release.md), the [known defects](BUGS.md), and

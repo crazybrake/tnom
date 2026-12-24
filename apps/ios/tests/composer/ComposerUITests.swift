@@ -15,7 +15,7 @@ final class ComposerUITests: XCTestCase {
         input.tap()
         input.typeText("hello\nworld")
         XCTAssertEqual(input.value as? String, "hello\nworld")
-        app.buttons["Send"].tap()
+        app.buttons["native-message-send"].tap()
         XCTAssertEqual(app.staticTexts["sent-message"].label,
             "hello\nworld")
         XCTAssertTrue(app.keyboards.firstMatch.exists)

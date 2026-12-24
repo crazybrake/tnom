@@ -81,15 +81,19 @@ stays available when you tap the input again. sheets scroll in the usable
 area.
 
 pull down on the chat rows at the top of the list, or tap Chats, to reveal
-the list search. it expands without focusing the field. tap the field to
-filter chat titles as you type. matching title text is highlighted, and the
-count shows the number of chats. swipe up on the search row or tap the
-cross to close the filter. another downward pull at the top closes it too.
-search replaces the header and ellipsis; closing restores them in both the
-list and chat. its close button has the same size as the ellipsis. a pull
-elsewhere in a scrolled list scrolls it. swipe up from the top to scroll
-toward later chats. the indicator on the right shows the position within a
-long list. the search gesture leaves scroll touches available to the list.
+the hidden first search row inside the list. it moves with the chats and
+scrolls out of view with them; the header and list viewport stay fixed. the
+header and ellipsis stay, and the keyboard stays closed. tap this row for
+standard press feedback and to move search into the header, open the
+keyboard, and filter titles. matching title text is highlighted, and the
+count shows the number of chats. swipe up to scroll the inactive row out of
+view. once search is active, the cross or Esc closes the filter; a pull on
+its header can close it too. search replaces the header and ellipsis;
+closing restores them in both the list and chat. its close button has the
+same size as the ellipsis. a pull elsewhere in a scrolled list scrolls it.
+swipe up from the top to scroll toward later chats. the indicator on the
+right shows the position within a long list. inactive reveal uses ordinary
+list scrolling.
 
 the iOS interface follows the Dynamic Type setting in Settings and Control
 Center. the chat feed, composer, titles, and captions use the system text
@@ -132,7 +136,10 @@ inserts plain text and retains the existing refusal of device-link codes.
 the field grows from one to five lines, then scrolls. Return inserts a
 line; Cmd-Return sends. the empty field's Up recalls history; while walking
 history, Up and Down move between drafts. Tab and Shift-Tab leave the
-native field through the chat's existing focus order.
+native field through the chat's existing focus order. Send is a system
+UIKit button with standard press feedback; it keeps the keyboard open. its
+touch action belongs to the document where the press began. the button is
+hidden for an empty draft and over covered or read-only chats.
 
 Rust holds the per-chat draft and preview-send rules. an opaque document
 token and replacement revision reject stale native callbacks. ordinary sync
@@ -144,11 +151,14 @@ without adding a timer or I/O to typing.
 
 ## chats, invitations, and settings
 
-the Chats search field uses a native UISearchBar. pull down or tap Chats to
-open it. native text editing and the clear button update the shared
-chat-name filter. Search opens the first result; the circular cross or Esc
-clears the filter and closes the field. search replaces the whole header,
-including its ellipsis. closing search restores them.
+the Chats search row is the first list item, initially scrolled out of
+view. a top-of-list pull reveals it with the chats; tapping Chats also
+scrolls to it. it is a system button with press feedback, without keyboard
+focus. tap it to activate the native UISearchBar in the header. native text
+editing and the clear button update the shared chat-name filter. Search
+opens the first result; the circular cross or Esc clears the filter and
+closes the field. search replaces the whole header, including its ellipsis.
+closing search restores them.
 
 
 the chat-list actions include Saved messages for a profile with server
@@ -1034,11 +1044,18 @@ and [push capability][apns-register].
 [the native composer suite](../apps/ios/tests/composer/ComposerTests.m)
 checks selection, emoji replacement, native cut/paste, undo/redo, document
 reset, marked text, send ordering, privacy hiding, five-line growth, and
-text size. [UI tests](../apps/ios/tests/composer/ComposerUITests.swift)
-exercise actual typing, multiline Return, Send, and message menus with an
-open keyboard. these use a profile-free fixture with the production native
-adapter. Rust `native_input_` tests cover revisions, stale edits, per-chat
-drafts, paste refusal, preview send, and newer typing after send.
+text size. system Send checks cover the latest text, disabled actions,
+keyboard retention, and a chat change during a press.
+[UI tests](../apps/ios/tests/composer/ComposerUITests.swift) exercise
+actual typing, multiline Return, Send, and message menus with an open
+keyboard. these use a profile-free fixture with the production native
+adapter. actual-app Send checks use a separate encrypted fixture and
+confirm exact local-peer delivery, retained keyboard, and portrait geometry
+at normal and largest text sizes. the largest size exposes
+[legacy screen layout limits](backlog.md#ios-legacy-screens-overlap-at-the-largest-accessibility-text-size);
+full-app landscape geometry remains unconfirmed. Rust `native_input_` tests
+cover revisions, stale edits, per-chat drafts, paste refusal, preview send,
+and newer typing after send.
 
 ```sh
 # Run the profile-free native composer checks on an explicit simulator.

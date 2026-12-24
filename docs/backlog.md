@@ -372,6 +372,22 @@ release beyond the devices of the owner.
 - a rotated waiting commit with no `seq` is dropped at `left`, and the new
   write token never reaches the others (as before stage 3a).
 
+## iOS legacy screens overlap at the largest accessibility text size
+
+a current-source simulator check on 2026-12-24 found that the legacy GPUI
+password screen overlaps its biometric label and Continue action at the
+largest accessibility text size. the enlarged password title also pushes
+the field down. this blocked the fixed-coordinate login test before it
+reached the chat; it is not evidence of a Send failure. use native
+scrollable form layout during entry-screen migration. check the largest
+text size with the keyboard open and in both orientations. no owner profile
+was used. after unlocking at normal size, changing to the largest size also
+makes the chat header and verification banner consume the feed; the growing
+composer covers part of that banner. the system Send control remains
+visible and separate from input, but this is not acceptance of the full
+chat layout. a device rotation request left the actual-app fixture in
+portrait; full-app landscape geometry was not confirmed.
+
 ## iOS keyboard and modal findings
 
 owner reports from 2026-11-14; work stopped at the owner's request. record
@@ -1871,14 +1887,27 @@ script detect a stale runner rather than count an omitted test as a pass.
 XCTest entry of the public fixture password also needs a reliable input
 driver; this did not establish a production password defect.
 
-## iOS standalone dependency deprecation warnings
+## align rustls versions and migrate the shared TLS provider
 
-the first native Settings Simulator build on 2026-12-20 passed but emitted
-five existing `im-net` deprecation warnings after resolving the separate
-iOS Cargo package. the warnings concern the `ring::default_provider`
-selection in TLS. the workspace build did not emit these warnings.
-reconcile the standalone and workspace dependency selections before a
-release; do not change the crypto provider as part of the UI migration.
+the owner confirmed these warnings in an iPhone build on 2026-12-24. the
+current locked dependency graphs select rustls 0.23.46 in the workspace and
+0.23.49 in the separate iOS package. five production calls in
+[the TLS adapter](../crates/im-net/src/tls.rs) use
+`ring::default_provider`. rustls
+[deprecated that provider in 0.23.48][rustls-ring-deprecation] because it
+has no post-quantum key exchange; this is not a renamed API.
+
+owner decision on 2026-12-24: defer this shared project task until after
+merging the current iOS branch. it is not part of the current iOS work.
+then align the compatible rustls versions in the workspace and standalone
+iOS package and migrate the explicitly selected shared TLS provider to
+`aws-lc-rs`. use the current supported patch version when implementation
+starts, rather than treating today's 0.23.49 as a permanent pin. do not
+downgrade rustls or suppress the warnings as a substitute for that choice.
+a provider migration needs shared client/server interoperability,
+certificate-pin and handshake-signature rejection, TLS 1.2 refusal, Tor
+transport, and iOS device/simulator build checks. the current UI work does
+not change the provider. no TLS failure was established by this warning.
 
 ## links and references
 
@@ -2490,3 +2519,5 @@ the stored or wire form. the desktop Devices view and terminal screen still
 show the older coarse transfer text. use the destination and step in those
 presentations too, without combining equal names or promising that a
 pending transfer finishes soon. this is outside the native iOS stage.
+
+[rustls-ring-deprecation]: https://github.com/rustls/rustls/releases/tag/v%2F0.23.48

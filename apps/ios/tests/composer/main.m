@@ -4,9 +4,11 @@
 ImComposerTarget fixture = { .token = 1, .revision = 1,
     .x = 24, .y = 140, .width = 280, .height = 44, .fontSize = 17,
     .foreground = {0, 0, 0, 1}, .background = {1, 1, 1, 1},
-    .border = {0.5, 0.5, 0.5, 1}, .accent = {0, 0.3, 1, 1} };
+    .border = {0.5, 0.5, 0.5, 1}, .accent = {0, 0.3, 1, 1},
+    .sendEnabled = YES };
 NSString *draft = @"";
 NSString *sent;
+NSUInteger sendCount;
 UILabel *status;
 BOOL visible = YES;
 BOOL pastedAllowed = YES;
@@ -15,6 +17,10 @@ bool im_ios_composer_snapshot(ImComposerTarget *target,
     if (!visible) return NO;
     NSData *data = [draft dataUsingEncoding:NSUTF8StringEncoding];
     fixture.length = data.length;
+    BOOL hasText = [draft stringByTrimmingCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet].length != 0;
+    fixture.sendX = 312; fixture.sendY = 140;
+    fixture.sendWidth = hasText ? 64 : 0; fixture.sendHeight = 44;
     *target = fixture;
     if (text && capacity >= data.length)
         memcpy(text, data.bytes, data.length);
@@ -33,6 +39,7 @@ bool im_ios_composer_event(uint64_t token, uint64_t revision,
     draft = [[NSString alloc] initWithBytes:text length:length
         encoding:NSUTF8StringEncoding] ?: @"";
     if (command == 1) {
+        sendCount++;
         sent = draft;
         status.text = draft;
     }
@@ -82,12 +89,6 @@ bool im_ios_message_menu_action(uint64_t token, uint32_t action) {
     message.accessibilityIdentifier = @"fixture-message";
     [view addSubview:message];
     self.menu = [[ImMessageMenu alloc] initWithView:view window:NULL];
-    UIButton *send = [UIButton buttonWithType:UIButtonTypeSystem];
-    send.frame = CGRectMake(310, 140, 70, 44);
-    [send setTitle:@"Send" forState:UIControlStateNormal];
-    [send addTarget:self action:@selector(send)
-        forControlEvents:UIControlEventTouchUpInside];
-    [view addSubview:send];
     status = [[UILabel alloc] initWithFrame:CGRectMake(24, 240, 350, 60)];
     status.numberOfLines = 0;
     status.accessibilityIdentifier = @"sent-message";
@@ -100,7 +101,6 @@ bool im_ios_message_menu_action(uint64_t token, uint32_t action) {
     }
 }
 - (void)frame { [self.composer poll]; }
-- (void)send { [self.composer send]; }
 @end
 int main(int argc, char *argv[]) {
     @autoreleasepool {

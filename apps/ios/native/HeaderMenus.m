@@ -1,4 +1,5 @@
 #import "HeaderMenus.h"
+#import "Bridge.h"
 #import <math.h>
 
 @interface ImListSearchBar : UISearchBar
@@ -14,6 +15,57 @@
 }
 @end
 
+// A native row forwards contacts to the existing list scroller too.
+@interface ImSearchListButton : UIButton
+@property(nonatomic, weak) ImHeaderMenus *owner;
+@property(nonatomic) CGPoint pressStart;
+@property(nonatomic) BOOL forwardingTouch;
+@end
+@implementation ImSearchListButton
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch
+                    withEvent:(UIEvent *)event {
+    self.pressStart = [touch locationInView:self.window];
+    return [super beginTrackingWithTouch:touch withEvent:event];
+}
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch
+                       withEvent:(UIEvent *)event {
+    CGPoint at = [touch locationInView:self.window];
+    if (hypot(at.x - self.pressStart.x, at.y - self.pressStart.y) > 8)
+        return NO;
+    return [super continueTrackingWithTouch:touch withEvent:event];
+}
+- (void)forward:(NSSet<UITouch *> *)touches event:(UIEvent *)event {
+    for (UITouch *touch in touches)
+        gpui_ios_handle_touch(self.owner.gpuiWindow,
+            (__bridge void *)touch, (__bridge void *)event);
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches
+          withEvent:(UIEvent *)event {
+    self.forwardingTouch = YES;
+    [self forward:touches event:event];
+    [super touchesBegan:touches withEvent:event];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches
+          withEvent:(UIEvent *)event {
+    [self forward:touches event:event];
+    [super touchesMoved:touches withEvent:event];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches
+          withEvent:(UIEvent *)event {
+    self.forwardingTouch = NO;
+    [self forward:touches event:event];
+    [super touchesEnded:touches withEvent:event];
+    [self.owner poll];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches
+              withEvent:(UIEvent *)event {
+    self.forwardingTouch = NO;
+    [self forward:touches event:event];
+    [super touchesCancelled:touches withEvent:event];
+    [self.owner poll];
+}
+@end
+
 @interface ImHeaderMenus () <UISearchBarDelegate> {
     UIButton *_buttons[2];
     uint64_t _tokens[2];
@@ -21,6 +73,8 @@
 @property(nonatomic, weak) UIView *host;
 @property(nonatomic, strong) UISearchBar *searchBar;
 @property(nonatomic, strong) UIButton *searchClose;
+@property(nonatomic, strong) UIButton *searchReveal;
+@property(nonatomic, strong) UIView *searchRevealClip;
 @end
 
 @implementation ImHeaderMenus
@@ -132,9 +186,21 @@
     self.searchBar = nil;
     [self.searchClose removeFromSuperview];
     self.searchClose = nil;
+    if (((ImSearchListButton *)self.searchReveal).forwardingTouch
+        && self.gpuiWindow) {
+        self.searchRevealClip.frame = CGRectZero;
+        return;
+    }
+    [self.searchReveal removeFromSuperview];
+    self.searchReveal = nil;
+    [self.searchRevealClip removeFromSuperview];
+    self.searchRevealClip = nil;
+}
+- (void)activateSearch:(UIButton *)sender {
+    if (im_ios_list_search_edit(NULL, 0, 3)) [self poll];
 }
 - (void)pollSearch {
-    ImMessageTarget target = {0};
+    ImListSearchTarget target = {0};
     size_t length = im_ios_list_search(&target, NULL, 0);
     if (!length || length > 65537 || !self.host.window) {
         [self closeSearch];
@@ -146,6 +212,52 @@
     NSString *text = [[NSString alloc] initWithBytes:data.bytes
         length:length - 1 encoding:NSUTF8StringEncoding];
     if (!text) return;
+    if (!target.active) {
+        if (self.searchBar) [self closeSearch];
+        if (!self.searchReveal) {
+            ImSearchListButton *button =
+                [ImSearchListButton buttonWithType:UIButtonTypeSystem];
+            button.owner = self;
+            UIButtonConfiguration *style =
+                [UIButtonConfiguration plainButtonConfiguration];
+            style.title = @"Search chats";
+            style.titleLineBreakMode = NSLineBreakByTruncatingTail;
+            style.image = [UIImage systemImageNamed:@"magnifyingglass"];
+            style.imagePadding = 8;
+            style.baseForegroundColor = UIColor.secondaryLabelColor;
+            UIBackgroundConfiguration *background = style.background;
+            background.backgroundColor = UIColor.secondarySystemFillColor;
+            background.cornerRadius = 10;
+            style.background = background;
+            button.configuration = style;
+            button.titleLabel.numberOfLines = 1;
+            button.contentHorizontalAlignment =
+                UIControlContentHorizontalAlignmentLeading;
+            button.accessibilityIdentifier = @"reveal-chat-list-search";
+            button.accessibilityLabel = @"Search chats";
+            [button addTarget:self action:@selector(activateSearch:)
+                forControlEvents:UIControlEventPrimaryActionTriggered];
+            self.searchReveal = button;
+            self.searchRevealClip = [UIView new];
+            self.searchRevealClip.clipsToBounds = YES;
+            [self.searchRevealClip addSubview:button];
+            [self.host addSubview:self.searchRevealClip];
+        }
+        CGRect row = CGRectMake(target.x, target.y,
+            target.width, target.height);
+        CGRect clip = CGRectIntersection(row, CGRectMake(
+            target.clipX, target.clipY, target.clipWidth,
+            target.clipHeight));
+        if (CGRectIsNull(clip)) clip = CGRectZero;
+        self.searchRevealClip.frame = clip;
+        self.searchReveal.frame = CGRectOffset(row,
+            -clip.origin.x, -clip.origin.y);
+        return;
+    }
+    [self.searchReveal removeFromSuperview];
+    self.searchReveal = nil;
+    [self.searchRevealClip removeFromSuperview];
+    self.searchRevealClip = nil;
     BOOL created = !self.searchBar;
     if (created) {
         UISearchBar *bar = [ImListSearchBar new];
@@ -161,6 +273,8 @@
         UIButtonConfiguration *style =
             [UIButtonConfiguration filledButtonConfiguration];
         style.image = [UIImage systemImageNamed:@"xmark"];
+        style.preferredSymbolConfigurationForImage =
+            [UIImageSymbolConfiguration configurationWithPointSize:20];
         style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
         style.contentInsets = NSDirectionalEdgeInsetsZero;
         close.configuration = style;
@@ -171,12 +285,12 @@
         self.searchClose = close;
         [self.host addSubview:close];
     }
-    CGFloat diameter = target.height;
+    CGFloat diameter = MIN(44, target.height);
     self.searchBar.frame = CGRectMake(target.x, target.y,
         MAX(0, target.width - diameter - 8), target.height);
     self.searchClose.frame = CGRectMake(
-        target.x + target.width - diameter, target.y,
-        diameter, diameter);
+        target.x + target.width - diameter,
+        target.y + (target.height - diameter) / 2, diameter, diameter);
     if (![self.searchBar.text isEqual:text]
         && !self.searchBar.searchTextField.markedTextRange)
         self.searchBar.text = text;

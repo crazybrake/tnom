@@ -478,7 +478,8 @@ impl Root {
         &self,
         window: &Window,
         cx: &App,
-    ) -> Option<(gpui::Bounds<Pixels>, String)> {
+    ) -> Option<(gpui::Bounds<Pixels>, String, bool, gpui::Bounds<Pixels>)>
+    {
         if !self.header_menus_allowed(cx) {
             return None;
         }
@@ -492,12 +493,23 @@ impl Root {
             return None;
         }
         let list = shell.sidebar.read(cx);
-        if !list.search_open {
+        if !list.search_revealed() {
+            return None;
+        }
+        let bounds = list.native_search_bounds.get()?;
+        let clip =
+            if list.search_open { bounds } else { list.search_viewport() };
+        let visible = bounds.intersect(&clip);
+        if visible.size.width <= gpui::px(0.)
+            || visible.size.height <= gpui::px(0.)
+        {
             return None;
         }
         Some((
-            list.native_search_bounds.get()?,
+            bounds,
             list.search.read(cx).value().to_string(),
+            list.search_open,
+            clip,
         ))
     }
 
@@ -508,7 +520,11 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.phone_list_search(window, cx).is_none() {
+        let Some((_, _, active, _)) = self.phone_list_search(window, cx)
+        else {
+            return false;
+        };
+        if !matches!((command, active), (0..=2, true) | (3, false)) {
             return false;
         }
         let list = self.chats.as_ref().unwrap().read(cx).sidebar.clone();
@@ -518,6 +534,7 @@ impl Root {
             }),
             1 => list.hide_search(window, cx),
             2 => list.open_first(cx),
+            3 => list.show_search(window, cx),
             _ => (),
         });
         true
@@ -1408,16 +1425,26 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
         cx.run_until_parked();
-        root.update_in(cx, |r, w, cx| {
+        root.update(cx, |r, cx| {
             r.chats.as_ref().unwrap().update(cx, |s, cx| s.back(cx));
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |r, w, cx| {
             let list = r.chats.as_ref().unwrap().read(cx).sidebar.clone();
             list.update(cx, |list, cx| {
-                list.show_search(w, cx);
+                list.reveal_search(cx);
+                // The real viewport was measured by the first layout.
                 list.native_search_bounds.set(Some(gpui::Bounds::new(
-                    gpui::point(gpui::px(0.), gpui::px(90.)),
+                    list.search_viewport().origin,
                     gpui::size(gpui::px(390.), gpui::px(44.)),
                 )));
             });
+            assert!(!r.phone_list_search(w, cx).unwrap().2);
+            assert!(!r.phone_list_search_edit("late", 0, w, cx));
+            assert!(!r.phone_list_search_edit("", 2, w, cx));
+            assert!(r.phone_list_search_edit("", 3, w, cx));
+            assert!(r.phone_list_search(w, cx).unwrap().2);
+            assert!(!r.phone_list_search_edit("", 3, w, cx));
             assert!(r.phone_list_search_edit("שלום", 0, w, cx));
             assert_eq!(r.phone_list_search(w, cx).unwrap().1, "שלום");
             r.phase = super::Seen::Locked;

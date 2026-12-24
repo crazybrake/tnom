@@ -492,6 +492,27 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
         waitForExistenceWithTimeout:3]);
     XCTAssertFalse(self.app.buttons[@"Send"].exists);
 }
+- (void)testGroupOwnNameCanBeClearedAndReopened {
+    [self.app.cells[@"group-info-51"] tap];
+    XCUIElement *field = self.app.textFields[@"group-info-name"];
+    XCTAssertTrue([field waitForExistenceWithTimeout:3]);
+    XCTAssertEqualObjects(field.value, @"Tony");
+    [field tap];
+    [field typeText:[@"" stringByPaddingToLength:4
+        withString:XCUIKeyboardKeyDelete startingAtIndex:0]];
+    [self.app.navigationBars.buttons[@"Save"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"group-info-51"] tap];
+    XCTAssertTrue([field waitForExistenceWithTimeout:3]);
+    // An empty UITextField exposes its placeholder as its value.
+    XCTAssertEqualObjects(field.value, @"group-info-name");
+    [field typeText:@"New name\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"group-info-51"] tap];
+    XCTAssertEqualObjects(field.value, @"New name");
+}
 - (void)testGroupMemberReturnsToGroup {
     [self.app.cells[@"group-info-56"] tap];
     [self.app.cells[@"group-info-64"] tap];

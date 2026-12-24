@@ -1,6 +1,9 @@
 #import <XCTest/XCTest.h>
 #import "../../native/HeaderMenus.h"
 extern BOOL listSearchProbeVisible;
+extern BOOL listSearchProbeActive;
+extern CGFloat listSearchProbeHeight;
+extern CGRect listSearchProbeClip;
 extern NSString *listSearchProbeText;
 extern BOOL headerProbeVisible;
 extern uint64_t headerProbeToken;
@@ -15,11 +18,17 @@ extern CGRect headerProbeFrame;
             return ((UIWindowScene *)scene).windows.firstObject.rootViewController.view;
     return nil;
 }
-- (UIButton *)button:(NSString *)identifier {
-    for (UIView *view in self.host.subviews)
-        if ([view.accessibilityIdentifier isEqual:identifier] && [view isKindOfClass:UIButton.class])
-            return (UIButton *)view;
+- (UIButton *)findButton:(NSString *)identifier in:(UIView *)parent {
+    for (UIView *view in parent.subviews) {
+        if ([view.accessibilityIdentifier isEqual:identifier] &&
+            [view isKindOfClass:UIButton.class]) return (id)view;
+        UIButton *found = [self findButton:identifier in:view];
+        if (found) return found;
+    }
     return nil;
+}
+- (UIButton *)button:(NSString *)identifier {
+    return [self findButton:identifier in:self.host];
 }
 - (void)setUp {
     headerProbeVisible = YES;
@@ -33,6 +42,9 @@ extern CGRect headerProbeFrame;
 - (void)tearDown {
     headerProbeVisible = NO;
     listSearchProbeVisible = NO;
+    listSearchProbeActive = YES;
+    listSearchProbeHeight = 44;
+    listSearchProbeClip = CGRectMake(0, 0, 400, 900);
 }
 - (void)testHeaderListUsesNativeMenuAndHidesWhenSourceDisappears {
     ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
@@ -101,6 +113,64 @@ extern CGRect headerProbeFrame;
         }
         [menus suspend];
     }
+}
+- (void)testRevealedSearchKeepsHeaderAndWaitsForTap {
+    listSearchProbeVisible = YES;
+    listSearchProbeActive = NO;
+    listSearchProbeText = @"";
+    ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
+    [menus poll];
+    UIButton *reveal = [self button:@"reveal-chat-list-search"];
+    XCTAssertNotNil(reveal);
+    XCTAssertEqual(reveal.buttonType, UIButtonTypeSystem);
+    XCTAssertEqual(reveal.titleLabel.numberOfLines, 1);
+    XCTAssertNotNil([self button:@"header-menu-list"]);
+    XCTAssertNil([menus valueForKey:@"searchBar"]);
+    for (NSUInteger tick = 0; tick < 5; tick++) {
+        [menus poll];
+        XCTAssertEqual([self button:@"reveal-chat-list-search"], reveal);
+    }
+    [reveal sendActionsForControlEvents:
+        UIControlEventPrimaryActionTriggered];
+    [menus poll];
+    UISearchBar *bar = [menus valueForKey:@"searchBar"];
+    XCTAssertNotNil(bar);
+    XCTAssertTrue(bar.searchTextField.isFirstResponder);
+    XCTAssertNil([self button:@"header-menu-list"]);
+    XCTAssertNil(reveal.superview);
+    XCTAssertLessThan(bar.frame.origin.y, 140);
+    [menus suspend];
+}
+- (void)testSearchListRowClipsBelowTheFixedHeader {
+    listSearchProbeVisible = YES;
+    listSearchProbeActive = NO;
+    listSearchProbeClip = CGRectMake(0, 150, 400, 500);
+    ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
+    [menus poll];
+    UIButton *reveal = [self button:@"reveal-chat-list-search"];
+    XCTAssertNotNil(reveal);
+    XCTAssertTrue(reveal.superview.clipsToBounds);
+    XCTAssertEqualWithAccuracy(reveal.superview.frame.origin.y, 150, .1);
+    XCTAssertEqualWithAccuracy(reveal.superview.frame.size.height, 34, .1);
+    XCTAssertEqualWithAccuracy(reveal.frame.origin.y, -10, .1);
+    [menus suspend];
+    XCTAssertNil(reveal.superview);
+}
+- (void)testTallSearchKeepsTheStandardCloseSize {
+    listSearchProbeVisible = YES;
+    listSearchProbeActive = YES;
+    listSearchProbeHeight = 88;
+    ImHeaderMenus *menus = [[ImHeaderMenus alloc] initWithView:self.host];
+    [menus poll];
+    UISearchBar *bar = [menus valueForKey:@"searchBar"];
+    UIButton *close = [self button:@"close-list-search"];
+    XCTAssertEqualWithAccuracy(bar.frame.size.height, 88, .1);
+    XCTAssertEqualWithAccuracy(close.frame.size.height, 44, .1);
+    XCTAssertEqualWithAccuracy(CGRectGetMidY(close.frame),
+        CGRectGetMidY(bar.frame), .1);
+    XCTAssertLessThanOrEqual(CGRectGetMaxX(bar.frame),
+        CGRectGetMinX(close.frame));
+    [menus suspend];
 }
 - (void)testNativeSearchReplacesHeaderWithMatchingCloseButton {
     ImHeaderMenus *baseline = [[ImHeaderMenus alloc]

@@ -32,6 +32,45 @@ validation passed in a separate disposable Simulator container. the owner
 authorized commit and push after review; per-scenario phone acceptance and
 merge remain separate.
 
+## Send follow-up of 2026-12-24
+
+the next bounded defect fix replaces visible GPUI Send with a system
+UIButton and its standard press feedback. the existing Rust send path,
+drafts, validation, keyboard operation and standalone GUI remain. the
+internal composer snapshot adds button geometry and enabled state. touch
+activation stays bound to the document where it began.
+
+focused composer and Root checks, native contracts and UI checks on iOS
+17.5 and 26.4, and an actual-app local-peer send check pass. the peer
+received the exact multilingual text once; the keyboard stayed open. phone
+acceptance remains pending. own group-name removal passes a native form
+check and an existing core peer test; the live report remains open: the
+owner confirmed in the latest iPhone build that removal still fails.
+actual-app diagnosis is the next task.
+
+## search reveal follow-up of 2026-12-24
+
+the owner clarified that inactive search is the hidden first item of the
+scrolling chat list. it is now virtual item zero, revealed by ordinary
+scrolling or by tapping Chats; it scrolls away with chats. the viewport and
+header do not move or shrink. native clipping and contact forwarding keep
+the system row inside the viewport and allow a drag that begins on it to
+scroll without activation. partial-motion and resize regressions cover the
+row and chat moving together and the hidden-top anchor after close.
+
+tapping the row activates UISearchBar in the header. the snapshot carries
+bounds, clip viewport, active state and filter; inactive edit/submit is
+rejected. Back/Esc hides the inactive row, ordinary scrolling reveals or
+hides it, and the native pull recognizer dismisses active header search
+only. row sizes use matching rounded layout/virtual metrics. focused Rust,
+native and current-app checks pass; phone acceptance is pending. TLS
+version/provider migration remains deferred until after merge.
+
+the owner later clarified an alternating pull toggle for the inactive row:
+second pull hides it, third reveals it. the owner explicitly deferred this
+follow-up and kept the current scrolling behavior for now. it remains in
+[the live defect list](../../../BUGS.md#ios-chat-list-search-does-not-alternate-on-repeated-pulls).
+
 ## required behavior
 
 - active search replaces the header and ellipsis in both Chats and a chat.
@@ -39,8 +78,10 @@ merge remain separate.
   search. closing search restores the header.
 - the search close button has the same control size and right inset as the
   ellipsis. shared padding also applies to the native search frame.
-- a repeated downward pull closes an open chat-list search, using the
-  existing close/query policy and preserving ordinary scrolling.
+- the inactive search row is the hidden first scrollable list item. a
+  downward list scroll reveals it; scrolling up hides it. tapping Chats
+  scrolls to it. only tapping the row or an explicit keyboard search action
+  activates header search and the keyboard. keep the viewport fixed.
 - Connection is only a server list with status below each name and tail
   truncation. the header connection label opens this native page directly,
   with Back to the source chat/list; entry through Settings keeps its Back

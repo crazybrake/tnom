@@ -115,6 +115,96 @@
     XCTAssertTrue([self.app.buttons[@"header-menu-list"]
         waitForExistenceWithTimeout:5]);
 }
+- (void)testActualHostPullRevealsSearchWithoutKeyboard {
+    [self unlock]; [self showList];
+    [self checkSearchRevealAndActivation];
+}
+- (void)testActualHostSearchAccessibilityLayout {
+    [self unlock]; [self showList];
+    [self waitForSignal:@"layout"];
+    [self checkSearchRevealAndActivation];
+}
+- (void)checkSearchRevealAndActivation {
+    XCUIElement *menu = self.app.buttons[@"header-menu-list"];
+    XCUIElement *reveal = self.app.buttons[@"reveal-chat-list-search"];
+    XCTAssertFalse(reveal.exists);
+    XCUICoordinate *start = [self.app coordinateWithNormalizedOffset:
+        CGVectorMake(.5, .38)];
+    XCUICoordinate *end = [self.app coordinateWithNormalizedOffset:
+        CGVectorMake(.5, .58)];
+    [start pressForDuration:.1 thenDragToCoordinate:end];
+    XCTAssertTrue([reveal waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(menu.exists);
+    XCTAssertFalse(self.app.keyboards.firstMatch.exists);
+    XCTAssertFalse(self.app.searchFields.firstMatch.exists);
+    [self capture:@"Actual host revealed search without keyboard"];
+    CGRect header = menu.frame;
+    XCUICoordinate *row = [reveal coordinateWithNormalizedOffset:
+        CGVectorMake(.5, .5)];
+    [row pressForDuration:.1 thenDragToCoordinate:
+        [row coordinateWithOffset:CGVectorMake(0, -140)]];
+    XCTNSPredicateExpectation *hidden = [[XCTNSPredicateExpectation alloc]
+        initWithPredicate:[NSPredicate predicateWithFormat:@"exists == NO"]
+        object:reveal];
+    [self waitForExpectations:@[hidden] timeout:5];
+    XCTAssertTrue(CGRectEqualToRect(menu.frame, header));
+    XCTAssertFalse(self.app.keyboards.firstMatch.exists);
+    [start pressForDuration:.1 thenDragToCoordinate:end];
+    XCTAssertTrue([reveal waitForExistenceWithTimeout:5]);
+    [reveal tap];
+    XCUIElement *search = self.app.searchFields.firstMatch;
+    XCTAssertTrue([search waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(self.app.keyboards.firstMatch.exists);
+    XCTAssertFalse(menu.exists);
+    [self capture:@"Actual host active search in header"];
+    [search typeText:@"peer"];
+    [self.app.buttons[@"close-list-search"] tap];
+    XCTAssertTrue([menu waitForExistenceWithTimeout:5]);
+    XCTAssertFalse(reveal.exists);
+    XCTAssertFalse(self.app.keyboards.firstMatch.exists);
+    [[[self.app coordinateWithNormalizedOffset:CGVectorMake(0, 0)]
+        coordinateWithOffset:CGVectorMake(30,
+            CGRectGetMidY(menu.frame))] tap];
+    XCTAssertTrue([reveal waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(menu.exists);
+    XCTAssertFalse(self.app.keyboards.firstMatch.exists);
+}
+- (void)testActualHostNativeSendRoundTrip {
+    [self unlock]; [self selectReachableFixture];
+    XCUIElement *input = self.app.textViews[@"native-message-input"];
+    XCTAssertTrue([input waitForExistenceWithTimeout:5]);
+    [self replace:input with:@"iOS probe: Привет שלום 👋"];
+    [self touchSend:input];
+    [self waitForEmpty:input];
+    XCTAssertTrue(self.app.keyboards.firstMatch.exists);
+    [self capture:@"Actual host native Send after submission"];
+}
+- (void)testActualHostNativeSendLayout {
+    [self unlock]; [self selectReachableFixture];
+    [self checkNativeSendLayout];
+}
+- (void)testActualHostNativeSendAccessibilityLayout {
+    [self unlock]; [self selectReachableFixture];
+    // The driver changes system text size after the legacy login screen.
+    [self waitForSignal:@"layout"];
+    [self checkNativeSendLayout];
+}
+- (void)checkNativeSendLayout {
+    XCUIElement *input = self.app.textViews[@"native-message-input"];
+    XCTAssertTrue([input waitForExistenceWithTimeout:5]);
+    [self replace:input with:@"Send layout"];
+    XCUIElement *send = self.app.buttons[@"native-message-send"];
+    XCTAssertTrue([send waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(send.hittable);
+    XCTAssertGreaterThanOrEqual(send.frame.size.width, 44);
+    XCTAssertGreaterThanOrEqual(send.frame.size.height, 44);
+    XCTAssertGreaterThanOrEqual(CGRectGetMinX(send.frame),
+        CGRectGetMaxX(input.frame));
+    XCTAssertLessThanOrEqual(CGRectGetMaxX(send.frame),
+        CGRectGetMaxX(self.app.frame));
+    [self capture:@"Actual host native Send portrait layout"];
+    [self replace:input with:@""];
+}
 - (void)testActualHostMessagesAndRecovery {
     [self unlock]; [self selectReachableFixture];
     XCUIElement *input = self.app.textViews[@"native-message-input"];
@@ -162,8 +252,10 @@
     [self waitForExpectations:@[empty] timeout:15];
 }
 - (void)touchSend:(XCUIElement *)input {
-    [[[input coordinateWithNormalizedOffset:CGVectorMake(1,0.5)]
-        coordinateWithOffset:CGVectorMake(36,0)] tap];
+    XCUIElement *send = self.app.buttons[@"native-message-send"];
+    XCTAssertTrue([send waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(send.hittable);
+    [send tap];
 }
 - (void)replace:(XCUIElement *)input with:(NSString *)text {
     [input tap];

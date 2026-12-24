@@ -439,9 +439,13 @@ on iOS, the message composer is a visible UIKit text view over a GPUI
 layout anchor. UIKit owns editing positions and marked text. the native
 adapter sends full UTF-8 edits with a document token, replacement revision,
 and increasing edit sequence to the current Rust composer. the session
-continues to own per-chat drafts and send rules. the Send button queues a
-native flush; UIKit commits composition before the existing preview-send
-path runs. ordinary model sync does not replace the native document.
+continues to own per-chat drafts and send rules. a system UIKit Send button
+over a separate layout anchor owns press feedback and touch activation. the
+snapshot supplies its bounds and enabled state. a touch is bound to the
+source document token and revision, so a chat change during the press
+cannot send in the next chat. UIKit commits composition before the existing
+preview-send path runs. keyboard sends use the same path. ordinary model
+sync does not replace the native document.
 
 existing main-thread host frame and poll callbacks read metadata and update
 native bounds/style. text is copied from Rust only for document
@@ -473,15 +477,29 @@ separate presenter button or custom highlight implementation. a palette
 snapshot takes the button colors from the same theme as the rendered
 header, preserving color when navigation hides the native control.
 unchanged polls do not reset button configuration, geometry, or enabled
-state. an open list search does not block header menus.
+state. an inactive revealed search row keeps the header menu. active list
+search replaces the header and hides that menu.
 
-the iOS chat-list search uses a UISearchBar over a GPUI layout anchor.
-UIKit owns selection, marked text, the clear action, and keyboard input.
-main-thread polling obtains bounds and the current filter only while the
-list search is visible and no blocking panel covers it. edits update the
-existing Rust input state and row filter; Return opens the first result,
-and Cancel or Esc clears and closes search. navigation and lock remove the
-native field. desktop search retains its existing path.
+the iOS chat-list search has separate revealed and active states. the
+inactive row is virtual item zero, initially above the visible scroll
+position. it shares list scrolling, not an outer pinned layout block. short
+lists keep enough trailing extent to hide that first row. the keyboard
+cursor uses the matching virtual row offset. the hidden-top anchor survives
+keyboard and viewport changes through layout callbacks. a pull at the top,
+or a tap on Chats, reveals a system UIButton styled as a search row at the
+start of the scrolling content, without focus or a filter change. pressing
+it activates the UISearchBar in the header. the native snapshot carries the
+bounds, clip viewport, filter, and active flag; inactive rows reject
+edit/submit events. the native row clips at the fixed list viewport and
+forwards contacts to the existing GPUI scroller. a drag cancels button
+activation but retains the contact until it ends. UIKit owns press
+feedback, selection, marked text, clear, and keyboard input. edits update
+the existing Rust filter; Return opens the first result, and Cancel or Esc
+clears and closes search. Back/Esc hides an inactive row too. the native
+pull recognizer dismisses active header search only; ordinary list
+scrolling reveals and hides the inactive row. navigation and lock remove
+native controls. no timer or I/O is added; desktop search keeps its
+existing path.
 
 ## one sync pass
 

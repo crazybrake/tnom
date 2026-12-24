@@ -24,6 +24,32 @@ final class MessageMenuUITests: XCTestCase {
         }
     }
 
+    func testRevealedSearchWaitsForTapBeforeFocusing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-search-reveal"]
+        app.launch()
+        let reveal = app.buttons["reveal-chat-list-search"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["header-menu-list"].exists)
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        let row = reveal.coordinate(withNormalizedOffset:
+            CGVector(dx: 0.5, dy: 0.5))
+        row.press(forDuration: 0.1, thenDragTo:
+            row.withOffset(CGVector(dx: 0, dy: -18)))
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        reveal.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(app.buttons["header-menu-list"].exists)
+        search.typeText("Alpha")
+        app.buttons["close-list-search"].tap()
+        XCTAssertTrue(app.buttons["header-menu-list"].exists)
+        XCTAssertFalse(reveal.exists)
+    }
+
     func testSearchReplacesHeaderAndCloseRestoresMenu() {
         let app = XCUIApplication()
         app.launchArguments = ["--header-search"]

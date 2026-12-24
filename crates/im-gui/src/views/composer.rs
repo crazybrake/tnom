@@ -53,6 +53,8 @@ pub struct NativeComposerSnapshot {
     pub dismiss_request: u64,
     pub send_request: u64,
     pub bounds: Bounds<Pixels>,
+    pub send_bounds: Option<Bounds<Pixels>>,
+    pub send_enabled: bool,
     pub text: Zeroizing<String>,
     pub length: usize,
     pub font_size: f32,
@@ -70,6 +72,7 @@ pub struct ComposerView {
     view: ViewId,
     pub(crate) input: Entity<TextareaState>,
     phone_input_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    phone_send_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) model: Composer,
     histories: HashMap<ChatId, InputHistory>,
     chat: Option<ChatId>,
@@ -130,6 +133,7 @@ impl ComposerView {
             view,
             input,
             phone_input_bounds: Rc::default(),
+            phone_send_bounds: Rc::default(),
             model: Composer::default(),
             histories: HashMap::new(),
             chat: None,
@@ -167,6 +171,12 @@ impl ComposerView {
             dismiss_request: self.native.dismiss_request,
             send_request: self.native.send_request,
             bounds,
+            send_bounds: self
+                .phone_send_bounds
+                .get()
+                .filter(|_| !self.model.text.trim().is_empty()),
+            send_enabled: !self.leave_pending(cx)
+                && !self.model.text.trim().is_empty(),
             text: if include_text {
                 self.model.text.clone()
             } else {
@@ -578,6 +588,8 @@ impl Render for ComposerView {
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let border = theme.border;
         let phone = crate::mobile::is_phone(cx);
+        let native = crate::mobile::native_composer(cx);
+        self.phone_send_bounds.set(None);
         let keyboard_focus = crate::mobile::focus_visible(window, cx);
         let mut column = div()
             .flex()
@@ -673,9 +685,22 @@ impl Render for ComposerView {
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(input))
                     .when(!self.model.text.trim().is_empty(), |row| {
+                        let place = self.phone_send_bounds.clone();
                         row.child(
                             div()
                                 .debug_selector(|| "mobile-send".into())
+                                .relative()
+                                .when(native, |slot| slot.opacity(0.))
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            place.set(Some(bounds))
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
                                 .child(
                                     super::form_button("mobile-send", cx)
                                         .focus_ring(keyboard_focus)
@@ -888,6 +913,64 @@ mod notice_tests {
             );
             assert!(bridge.read(cx).session.state.notice.is_none());
         });
+    }
+
+    #[gpui::test]
+    fn native_input_send_bounds_follow_nonempty_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeComposer);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = state(vec![chat("a", "Alpha")]);
+        model.dispatch(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = model;
+            bridge
+        });
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ComposerView::new(bridge, ViewId::MAIN, window, cx)
+        });
+        for (sequence, text) in [(1, "hello"), (2, "   ")] {
+            cx.update(|window, cx| {
+                view.update(cx, |v, cx| {
+                    assert!(v.native_event(
+                        NativeComposerEvent {
+                            token: v.native.token,
+                            revision: v.native.revision,
+                            sequence,
+                            text,
+                            command: 0,
+                            height: 44.,
+                            focused: true,
+                        },
+                        window,
+                        cx
+                    ));
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                view.update(cx, |v, cx| {
+                    let shot =
+                        v.native_snapshot(window, cx, false).unwrap();
+                    if text.trim().is_empty() {
+                        assert!(shot.send_bounds.is_none());
+                    } else {
+                        let send = shot.send_bounds.expect("no send slot");
+                        assert!(send.origin.x >= shot.bounds.right());
+                        assert!(send.size.width >= gpui::px(44.));
+                        assert!(send.size.height >= gpui::px(44.));
+                        assert!(shot.send_enabled);
+                    }
+                });
+            });
+        }
     }
 
     #[gpui::test]

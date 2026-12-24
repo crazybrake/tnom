@@ -49,6 +49,14 @@ pub fn server_lines(state: &AppState) -> Vec<(String, String)> {
                 "Checking connection…"
             } else if state.online.is_none() {
                 "Connecting…"
+            } else if gateway.problem
+                == Some(im_core::client::Problem::WaitingForTor)
+            {
+                "Waiting for Tor…"
+            } else if gateway.problem
+                == Some(im_core::client::Problem::Connecting)
+            {
+                "Connecting…"
             } else if gateway.problem.is_some() {
                 if state.connecting {
                     "Reconnecting… · Retrying automatically"

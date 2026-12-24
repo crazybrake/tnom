@@ -33,9 +33,10 @@ pub(crate) use group::seal_to_member;
 pub(crate) use group::tests as group_tests;
 pub(crate) use group::{
     commit, commit_proposals, departure, epoch, join_group, keep_signer,
-    leaf_map, leave_all, open_from_group, open_group, own_names,
-    raw_private, root_signer, seal_to_leaf, update_group_capabilities,
-    Departure, Opened, Plan, RuleBroken,
+    leaf_map, leave_all, open_from_group, open_group,
+    own_name_legacy_matches, own_name_revision, own_names, raw_private,
+    root_signer, seal_to_leaf, update_group_capabilities, Departure,
+    Opened, Plan, RuleBroken,
 };
 
 pub(crate) struct KeyChange {

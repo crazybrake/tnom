@@ -111,8 +111,10 @@ pub(super) fn devices_on(group: &MlsGroup) -> bool {
 fn own_extensions(
     group: &MlsGroup,
     name: Option<&str>,
+    revision: u64,
 ) -> Result<Extensions<LeafNode>> {
-    let mut extensions = extension::member_extensions(name, None)?;
+    let mut extensions =
+        extension::member_extensions_at(name, None, Some(revision))?;
     let link = group.own_leaf_node().and_then(|leaf| {
         leaf.extensions().unknown(device::DEVICE_EXTENSION_TYPE)
     });
@@ -289,16 +291,36 @@ pub(crate) fn commit(
         new.roles.remove(id);
     }
     let current = group.own_leaf_node().and_then(extension::member_bytes);
-    let renamed = match &plan.own_name {
+    let next_extensions = match &plan.own_name {
         Some(name) => {
-            let next =
-                extension::member_extensions(name.as_deref(), None)?;
-            next.unknown(extension::MEMBER_EXTENSION_TYPE)
-                .map(|found| found.0.clone())
-                != current
+            let revision = group
+                .epoch()
+                .as_u64()
+                .checked_add(1)
+                .ok_or_else(invalid)?;
+            Some(own_extensions(&group, name.as_deref(), revision)?)
         }
-        None => false,
+        None => {
+            let own =
+                group.own_leaf_node().and_then(extension::own_name_record);
+            name_records_of(&group)?
+                .into_iter()
+                .find(|(root, _, _)| root == &committer)
+                .filter(|(_, name, revision)| {
+                    *revision > 0
+                        && own.as_ref() != Some(&(name.clone(), *revision))
+                })
+                .map(|(_, name, revision)| {
+                    own_extensions(&group, name.as_deref(), revision)
+                })
+                .transpose()?
+        }
     };
+    let renamed = next_extensions.as_ref().is_some_and(|next| {
+        next.unknown(extension::MEMBER_EXTENSION_TYPE)
+            .map(|found| found.0.clone())
+            != current
+    });
     check(&Change {
         old: &old,
         new: &new,
@@ -312,15 +334,12 @@ pub(crate) fn commit(
         leaves: roster.leaves,
     })
     .map_err(RuleBroken)?;
-    let parameters = match &plan.own_name {
-        Some(name) => Some(
-            LeafNodeParameters::builder()
-                .with_extensions(own_extensions(&group, name.as_deref())?)
-                .with_capabilities(extension::capabilities())
-                .build(),
-        ),
-        None => None,
-    };
+    let parameters = next_extensions.map(|extensions| {
+        LeafNodeParameters::builder()
+            .with_extensions(extensions)
+            .with_capabilities(extension::capabilities())
+            .build()
+    });
     // The first device makes MLS refuse key packages of old clients.
     let was = devices_on(&group);
     let devices = was || roster.devices.iter().any(|change| change.added);
@@ -455,25 +474,72 @@ pub(crate) struct Committed {
     pub leaving: Vec<MemberId>,
 }
 
-/// The valid own names in the leaves of a group, by root. A root with
-/// more leaves takes the name of the first leaf that has one.
+/// The latest name per root, including explicit removals on a device.
 pub(crate) fn own_names(
     conn: &Connection,
     gid: &[u8],
 ) -> Result<Vec<(MemberId, String)>> {
+    Ok(name_records(conn, gid)?
+        .into_iter()
+        .filter_map(|(id, name, _)| name.map(|name| (id, name)))
+        .collect())
+}
+
+/// A same-value save can repair an experimental, unreadable record.
+pub(crate) fn own_name_legacy_matches(
+    conn: &Connection,
+    gid: &[u8],
+    name: Option<&str>,
+) -> Result<bool> {
     let group = load(conn, gid)?;
-    let roots = leaf_roots(&group)?;
-    let mut names: Vec<(MemberId, String)> = Vec::new();
+    Ok(group.own_leaf_node().is_some_and(|leaf| {
+        extension::own_name_legacy_matches(leaf, name)
+    }))
+}
+
+/// Preserve the current name revision when another own device joins.
+pub(crate) fn own_name_revision(
+    conn: &Connection,
+    gid: &[u8],
+    root: &MemberId,
+) -> Result<Option<u64>> {
+    Ok(name_records(conn, gid)?
+        .into_iter()
+        .find(|(id, _, _)| id == root)
+        .and_then(|(_, _, revision)| (revision > 0).then_some(revision)))
+}
+
+fn name_records(
+    conn: &Connection,
+    gid: &[u8],
+) -> Result<Vec<(MemberId, Option<String>, u64)>> {
+    let group = load(conn, gid)?;
+    name_records_of(&group)
+}
+
+fn name_records_of(
+    group: &MlsGroup,
+) -> Result<Vec<(MemberId, Option<String>, u64)>> {
+    let roots = leaf_roots(group)?;
+    let mut names: Vec<(MemberId, Option<String>, u64)> = Vec::new();
     for member in group.members() {
         let name = group
             .public_group()
             .leaf(member.index)
-            .and_then(extension::own_name_of);
+            .and_then(extension::own_name_record);
         let root = roots.get(&member_id(&member)?).ok_or_else(invalid)?;
-        if let Some(name) = name {
-            if !names.iter().any(|(id, _)| id == root) {
-                names.push((root.clone(), name));
+        let Some((name, revision)) = name else { continue };
+        if revision > group.epoch().as_u64() {
+            continue;
+        }
+        if let Some(current) =
+            names.iter_mut().find(|(id, _, _)| id == root)
+        {
+            if revision > current.2 {
+                *current = (root.clone(), name, revision);
             }
+        } else {
+            names.push((root.clone(), name, revision));
         }
     }
     Ok(names)

@@ -3,6 +3,7 @@
 extern ImComposerTarget fixture;
 extern NSString *draft, *sent;
 extern BOOL visible, pastedAllowed;
+extern NSUInteger sendCount;
 
 @interface ComposerTests : XCTestCase
 @property(nonatomic, strong) ImComposer *composer;
@@ -18,6 +19,8 @@ extern BOOL visible, pastedAllowed;
     fixture.focusRequest = 1;
     fixture.dismissRequest = 0;
     fixture.sendRequest = 0;
+    fixture.sendEnabled = YES;
+    sendCount = 0;
     draft = @"";
     sent = nil;
     visible = pastedAllowed = YES;
@@ -43,6 +46,53 @@ extern BOOL visible, pastedAllowed;
     [self.composer send];
     XCTAssertEqualObjects(sent, @"abXcd");
     XCTAssertTrue(input.isFirstResponder);
+}
+- (UIButton *)nativeSend {
+    for (UIView *view in self.composer.input.superview.subviews
+        .reverseObjectEnumerator)
+        if ([view.accessibilityIdentifier isEqual:@"native-message-send"]
+            && [view isKindOfClass:UIButton.class]) return (id)view;
+    return nil;
+}
+- (void)testSystemSendUsesTheLatestDocumentAndKeepsKeyboard {
+    [self.composer.input insertText:@"hello 🌍"];
+    [self.composer poll];
+    UIButton *button = [self nativeSend];
+    XCTAssertNotNil(button);
+    XCTAssertEqual(button.buttonType,UIButtonTypeSystem);
+    XCTAssertNotNil(button.configuration);
+    XCTAssertFalse(button.hidden);
+    XCTAssertTrue(button.enabled);
+    [button sendActionsForControlEvents:UIControlEventTouchDown];
+    [button sendActionsForControlEvents:
+        UIControlEventPrimaryActionTriggered];
+    XCTAssertEqualObjects(sent,@"hello 🌍");
+    XCTAssertEqual(sendCount,1u);
+    XCTAssertTrue(self.composer.input.isFirstResponder);
+    fixture.sendEnabled = NO;
+    [self.composer poll];
+    XCTAssertFalse(button.enabled);
+    [button sendActionsForControlEvents:
+        UIControlEventPrimaryActionTriggered];
+    XCTAssertEqual(sendCount,1u);
+}
+- (void)testSendPressCannotRetargetAnotherChat {
+    [self.composer.input insertText:@"old draft"];
+    [self.composer poll];
+    UIButton *button = [self nativeSend];
+    XCTAssertNotNil(button);
+    [button sendActionsForControlEvents:UIControlEventTouchDown];
+    fixture.token++;
+    fixture.revision++;
+    draft = @"another chat";
+    [self.composer poll];
+    [button sendActionsForControlEvents:
+        UIControlEventPrimaryActionTriggered];
+    XCTAssertEqual(sendCount,0u);
+    XCTAssertEqualObjects(draft,@"another chat");
+    visible = NO;
+    [self.composer poll];
+    XCTAssertTrue(button.hidden);
 }
 - (void)testNativePasteCutUndoAndDocumentReset {
     UITextView *input = self.composer.input;

@@ -15,7 +15,8 @@ tnom is still in development. its source code is public, but there is no
 release to install, and it is not ready for everyday use that you depend
 on. there is a Mac app, a terminal app for macOS and Linux, and an iPhone
 app. the iPhone app is part of the first release, but it is not in the App
-Store.
+Store. the local installation command keeps the installed iPhone profile
+and leaves the app closed.
 
 ## your conversations, on your terms
 
@@ -86,24 +87,64 @@ changing. people with the right permissions can remove members or delete
 messages. a local name helps you recognize someone without changing what
 the rest of the group sees. a group can have up to 300 members.
 
+you can set or clear the displayed name you give other people in a group.
+clearing it must not restore an old copy from another device. use current
+builds on your devices so that they agree on name changes and removals.
+older clients can still show a nonempty name; an old receiver may need an
+update to remove a stale name copied on another device.
+
 ## using tnom on your devices
+
+on iPhone, starting a vertical scroll in a chat row closes its revealed
+delete or leave action.
+
+the iOS Settings screen is being moved to standard iPhone navigation.
+Appearance, Connection, and Devices are connected; remaining live checks
+are tracked in GitHub Issues. Connection lists your servers with a short
+status below each name. a direct server can become Connected while an onion
+server still waits for Tor. each Connected status needs a server reply. tap
+a server to see its address and connection status or use Reconnect. for an
+onion server, its settings include a Snowflake switch, Tor progress, and
+custom bridge input without another page. Reconnect shows progress and
+keeps its confirmed result or failure visible. tapping the connection
+status in the chat header opens Connection directly; Back returns to the
+chat or list where you opened it. the pencil next to a server's Name edits
+its name on this device. native pages keep your theme. Appearance separates
+the light/dark theme from the chat background color; background colors do
+not recolor menus. device rows show their registration date and identity,
+so equal names are distinct. successful link authorization opens the QR on
+its own screen. theme changes show a saving state and report a failed save.
 
 the welcome and password screens use the same icon as the app. your Saved
 messages keeps its name and its place; you can edit and delete individual
-notes. message text keeps the full width of its bubble. the time moves
-below it when needed, so it does not force words to break early.
+notes. on iOS, deleted messages disappear from the conversation without a
+Message deleted placeholder. deleting a saved note says Delete and explains
+that it removes the note on your own devices. message text keeps the full
+width of its bubble. the time moves below it when needed, so it does not
+force words to break early.
 
-on iOS, the chat list and the open chat show when the app connects or
-reconnects to a server. if a server does not answer, the app tells you that
-it will try again automatically. after a pause, the app checks the
-connection again; the last online state is not a new confirmation. an onion
-connection also shows progress while Tor starts. when connected, the online
-mark stays beside Chats.
+on iOS, Connecting appears in the header while a connection is pending,
+also when the app tries again or starts Tor. tap it for each server and the
+reason for waiting. after a pause, the app checks the connection again; the
+last online state is not a new confirmation. the header keeps its height,
+and the online mark stays beside Chats when connected.
+
+on iOS, Send uses a system button with standard press feedback. sending
+keeps the message keyboard open.
+
+on iOS, the circular ellipsis in Chats opens the native actions menu beside
+the button, including when you use larger system text. the chat header uses
+the same kind of menu, with actions for your role. pulling down the Chats
+list reveals a hidden first search row that scrolls with the chats, without
+opening the keyboard. tap it to activate search in the header. active
+search replaces the header and ellipsis in Chats and inside a chat; closing
+search restores them.
 
 on iOS, Invite someone opens a full-screen page like chat Info. it shows
 which server you chose and whether the invitation gives a private chat or
-also server access. a failed attempt keeps your fields so you can retry.
-copy, share, or scan the ready code.
+also server access. a failed attempt shows its reason above the keyboard
+and keeps your fields so you can retry. the result shows the compact code
+above a square QR image on a plain page. copy and share keep the full code.
 
 on every client, connection state and the move of older messages are shown
 separately. you can see which servers work, which are unavailable, and
@@ -123,6 +164,10 @@ read stay the same on all your devices. leaving or deleting a chat applies
 to all your linked devices. one of your devices can remove another, for
 example a lost one: the removed device leaves your chats and cannot read
 the new messages in them.
+
+when the iPhone app keeps an unlocked profile in the background, returning
+to it restarts the old Tor connection automatically and keeps your bridge
+choice.
 
 ## reaching a server through Tor
 
@@ -167,4 +212,5 @@ from someone who can; there is no release to install yet.
 - [each command and option](docs/usage.md)
 - [current development status](README.md#current-status)
 - [planned work and known limitations](docs/backlog.md)
+- [bug reports](https://github.com/crazybrake/tnom/issues)
 - [detailed security limits](docs/threat-model.md)

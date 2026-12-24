@@ -32,10 +32,36 @@ built in, which hides where the people and the servers are. the
 
 ## current status
 
+the iOS interface is moving to native screens in stages, starting with
+Settings. native navigation, Appearance, Connection, and Devices are
+connected. Connection lists servers with status below each name; each
+server has its own details, inline Name editing, and Reconnect with visible
+progress and an outcome. onion details include a Snowflake switch and
+custom bridge input on the same page. the header connection label opens
+Connection and returns to its source screen. Appearance separates Theme and
+Chat background. native pages keep the selected theme, and status rows
+resize with text and system text size. automated integration checks pass;
+remaining live checks are tracked in GitHub Issues. see
+[the plan](docs/superpowers/plans/2026-12-20-ios-native-settings.md).
+
+iOS message Send uses a system button with standard press feedback and
+keeps the message keyboard open. chat-list scrolling reveals a hidden first
+search row; the row scrolls with the chats. tapping it activates header
+search and opens the keyboard. phone acceptance of these updates remains.
+vertical scrolling in a chat row closes its revealed swipe action.
+
+group name changes and removals now use the latest change across your
+devices. clearing a name suppresses older copied names. older peers can
+still show nonempty names. all own devices need current builds for
+consistent ordering; old receivers need a reader update to suppress stale
+names on clear. the owner confirmed name reset with new GUI and TUI
+receivers on 2026-12-25; broader phone checks remain separate.
+
 the source of tnom is public, and the programs work: a few people use them.
 version 0.1.0 has no release tag yet. the details are in other documents:
-the [release criteria](docs/release.md), the [known defects](BUGS.md), and
-the [open tasks](docs/backlog.md).
+the [release criteria](docs/release.md), the
+[known defects](https://github.com/crazybrake/tnom/issues), and the
+[open tasks](docs/backlog.md).
 
 | program | systems |
 | --- | --- |
@@ -51,12 +77,23 @@ history on a new device, removal), access to a server by a voucher or an
 invitation, and onion servers through Tor with bridges.
 
 all clients show per-server connection and initial history-transfer status.
-the iOS client shows connection retries and Tor progress, and Invite
-someone uses a full-screen native page with an explicit server choice. see
-the
+shared app workers establish direct and Tor transports independently: a
+pending Tor dial does not hold up direct-server confirmation. message RPCs
+and profile updates still run on one worker. the iOS client shows
+Connecting in its header, with details on tap, and restarts Tor when
+returning to a retained open profile. Invite someone uses a full-screen
+native page with an explicit server choice, a visible error on failure, and
+a plain QR result page. header menus open beside circular ellipsis buttons,
+including with larger system text. search replaces the header and ellipsis
+in Chats and inside a chat; closing search restores them. iOS group Info
+omits forbidden role actions, and saved notes use Delete with an
+explanation of the effect on your own devices. see the
 [usage reference](docs/usage.md#connection-and-history-status).
 
 ### known limitations
+
+- bug reports and acceptance are tracked in
+  [GitHub Issues](https://github.com/crazybrake/tnom/issues).
 
 - a profile has no backup: if you lose all your devices, the profile and
   its chats are gone.
@@ -112,6 +149,11 @@ cargo --version
 ```
 
 the observed build platform is Apple Silicon.
+
+for an iPhone development build after local signing setup, run
+`make ios-build`, then `make ios-install`. installation uses a private
+local target and leaves the app closed. see
+[iOS build and run](docs/ios.md#build-and-run).
 
 for `tnom-gui` install Xcode (not only the command line tools) and the
 Metal Toolchain, because GPUI builds Metal shaders:
@@ -352,7 +394,7 @@ contributor: tests, documentation, navigation, and git.
 - [code map](docs/code-map.md)
 - [plans and designs](docs/superpowers/README.md)
 - [backlog](docs/backlog.md)
-- [open defects](BUGS.md)
+- [open defects](https://github.com/crazybrake/tnom/issues)
 - [group admission plan][admission]
 - [project overview](PROJECT.md)
 - [repository instructions](AGENTS.md)

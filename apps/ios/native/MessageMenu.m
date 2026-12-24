@@ -116,7 +116,7 @@
         return [UIMenu menuWithTitle:self.memberData[@"title"] ?: @""
             children:items];
     }
-    if (self.kind != 0) {
+    if (self.kind == 1 || self.kind == 2) {
         NSArray *titles = @[@"", @"Info", @"Invite",
             @"Invite to my server", @"Rename…", @"Rename group",
             @"Reset Name",
@@ -155,7 +155,7 @@
     NSMutableArray<UIMenuElement *> *items =
         [NSMutableArray arrayWithObject:copy];
     if (self.canDelete) {
-        UIAction *remove = [UIAction actionWithTitle:@"Delete for all"
+        UIAction *remove = [UIAction actionWithTitle:(self.kind == 4 ? @"Delete" : @"Delete for all")
             image:[UIImage systemImageNamed:@"trash"] identifier:nil
             handler:^(__unused UIAction *action) {
                 [weakSelf choose:2 token:token];
@@ -206,7 +206,7 @@
     CGRect rect = CGRectIntersection(self.host.bounds,
         CGRectMake(target.x, target.y, target.width, target.height));
     if (CGRectIsEmpty(rect) || CGRectIsNull(rect)) return nil;
-    if (target.kind != 0) {
+    if (target.kind >= 1 && target.kind <= 3) {
         UIEdgeInsets safe = self.host.safeAreaInsets;
         CGFloat available = self.host.bounds.size.width
             - safe.left - safe.right;

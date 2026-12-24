@@ -21,6 +21,10 @@ pub struct PersonalInvitation {
 }
 
 pub struct ViewState {
+    pub(crate) settings_bridge_error: Option<&'static str>,
+    pub(crate) settings_code: Option<(u64, Zeroizing<String>)>,
+    pub(crate) settings_result:
+        Option<crate::native_settings::SettingsCompletion>,
     pub(crate) action_context: bool,
     pub active: Option<ChatId>,
     pub panel: Panel,
@@ -68,6 +72,9 @@ pub struct CodeConfirm {
 impl ViewState {
     pub fn new(auto_select: bool) -> Self {
         Self {
+            settings_bridge_error: None,
+            settings_code: None,
+            settings_result: None,
             action_context: false,
             active: None,
             panel: Panel::None,

@@ -167,6 +167,10 @@ struct InvitationOutput {
 }
 
 pub struct AppState {
+    pub(crate) settings_background: Option<Option<u32>>,
+    pub(crate) settings_bridges_pending: Option<(ViewId, u64)>,
+    pub(crate) profile_generation: u64,
+    pub(crate) settings_pending: Option<(ViewId, u64)>,
     pub phase: Phase,
     pub snapshot: Snapshot,
     pub appearance: Appearance,
@@ -257,6 +261,10 @@ fn is_command_text(text: &str) -> bool {
 impl AppState {
     pub fn new(first: bool, path: PathBuf, debug: bool) -> Self {
         Self {
+            profile_generation: 0,
+            settings_pending: None,
+            settings_background: None,
+            settings_bridges_pending: None,
             phase: Phase::Locked { first },
             snapshot: Snapshot {
                 chats: Vec::new(),
@@ -1336,15 +1344,70 @@ impl AppState {
         self.current = ViewId::MAIN;
     }
 
+    pub(crate) fn preview_settings_background(
+        &mut self,
+        color: Option<u32>,
+    ) {
+        self.settings_background = Some(color);
+        self.refresh_appearance();
+    }
+
     fn refresh_appearance(&mut self) {
         self.appearance.clone_from(&self.saved_appearance);
         for (chat, field, color) in &self.pending_appearance {
             self.appearance.set(chat.as_deref(), *field, *color);
         }
+        if let Some(color) = self.settings_background {
+            self.appearance.set(None, AppearanceField::Background, color);
+        }
     }
 
     fn apply_current(&mut self, event: Event) {
         match event {
+            Event::NativeSettings { view, request, result } => {
+                let bridges =
+                    self.settings_bridges_pending == Some((view, request));
+                if !bridges
+                    && self.settings_pending != Some((view, request))
+                {
+                    return;
+                }
+                if bridges {
+                    self.settings_bridges_pending = None;
+                } else {
+                    self.settings_pending = None;
+                    self.settings_background = None;
+                    self.refresh_appearance();
+                }
+                let result = result.map(|applied| {
+                    self.adopt(applied.snapshot);
+                    if let Some(appearance) = applied.appearance {
+                        self.saved_appearance = appearance;
+                        self.refresh_appearance();
+                    }
+                    if let Some(bridges) = applied.bridges {
+                        self.bridges = bridges;
+                    }
+                    applied.code
+                });
+                if let Some(output) = self.views.get_mut(&view) {
+                    let result = result.map(|code| {
+                        if let Some(code) = code {
+                            output.settings_code = Some((request, code));
+                        }
+                    });
+                    if bridges {
+                        output.settings_bridge_error = result.err();
+                    } else {
+                        output.settings_result = Some(
+                            crate::native_settings::SettingsCompletion {
+                                request,
+                                result,
+                            },
+                        );
+                    }
+                }
+            }
             Event::AccessAnswerFailed(chat, message) => {
                 self.apply_current(Event::Failed(false, message));
                 self.notice_chat = Some(chat);
@@ -1762,6 +1825,10 @@ impl AppState {
                     view.link_pending = false;
                     view.link_error = None;
                 }
+                let profile_generation = self
+                    .profile_generation
+                    .checked_add(1)
+                    .expect("profile generations exhausted");
                 let generation = self.generation.wrapping_add(1);
                 *self = Self::new(
                     !self.path.exists(),
@@ -1769,6 +1836,7 @@ impl AppState {
                     self.debug.is_some(),
                 );
                 self.generation = generation;
+                self.profile_generation = profile_generation;
             }
             Event::Connecting(active) => self.connecting = active,
             Event::NetworkResumed(_) => {}

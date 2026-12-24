@@ -371,6 +371,38 @@ fn an_explicit_ineligible_server_never_falls_back() -> Result<()> {
 }
 
 #[test]
+fn reconnect_keeps_other_servers_and_saved_access() -> Result<()> {
+    let (fixture, b) = two()?;
+    let mut alice = client(&fixture, &b, "reconnect", true)?;
+    alice.create_group_on(0, "First")?;
+    alice.create_group_on(B, "Second")?;
+    alice.sync()?;
+    let before = alice.snapshot()?;
+    let a = view(&before, 0);
+    let target = view(&before, B);
+    assert!(a.confirmed && target.confirmed);
+    let requests = (fixture.shared.requests(), b.shared.requests());
+    alice.reconnect_server(target.key)?;
+    let after = alice.snapshot()?;
+    assert_eq!(view(&after, 0), a);
+    let changed = view(&after, B);
+    assert!(!changed.confirmed);
+    assert_eq!(changed.key, target.key);
+    assert_eq!(changed.endpoint, target.endpoint);
+    assert_eq!(changed.registered, target.registered);
+    assert_eq!(changed.chat_tokens, target.chat_tokens);
+    assert_eq!(after.chats.len(), before.chats.len());
+    assert_eq!((fixture.shared.requests(), b.shared.requests()), requests);
+    assert!(alice
+        .reconnect_server(im_core::client::ServerKey([255; 32]))
+        .is_err());
+    assert_eq!(alice.snapshot()?.gateways, after.gateways);
+    alice.sync()?;
+    assert!(view(&alice.snapshot()?, B).confirmed);
+    Ok(())
+}
+
+#[test]
 fn server_alias_is_local_persistent_and_does_not_change_routing(
 ) -> Result<()> {
     let (fixture, b) = two()?;
@@ -521,6 +553,9 @@ fn a_removed_server_key_never_selects_a_different_server_after_reopen(
     assert!(alice
         .create_group_at(removed_key, "Stale selection")
         .is_err());
+    let snapshot = alice.snapshot()?;
+    assert!(alice.reconnect_server(removed_key).is_err());
+    assert_eq!(alice.snapshot()?.gateways, snapshot.gateways);
     assert_eq!(
         (
             fixture.shared.requests(),

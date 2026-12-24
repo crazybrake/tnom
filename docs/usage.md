@@ -186,29 +186,38 @@ whose chat is gone closes.
 | Cmd-comma | the Status sheet |
 | Cmd-W | close the window |
 
+on iOS, Send appears beside a nonempty message field as a system button
+with standard press feedback. it sends the current draft and keeps the
+keyboard open. Return inserts a line; Cmd-Return sends.
+
 ## connection and history status
 
 iOS Invite someone uses a full-screen native page with a separate server
-list, explicit invitation kinds, inline retry, and QR/Copy/Share.
+list, explicit invitation kinds, inline retry, and QR/Copy/Share. the
+compact code summary is above the QR; Copy and Share retain the full value.
 
 the first-start and password screens show the app icon. Saved messages has
-no chat-delete or rename action; notes can still be edited or deleted.
-message text uses the full bubble width; the time moves to the next row
-when it would otherwise force an early text wrap.
+no chat-delete or rename action; notes can still be edited or deleted. on
+iOS, a note uses Delete, and confirmation explains removal on your own
+devices. group Info shows the shared name as plain information to
+non-owners and omits actions their role cannot perform. message text uses
+the full bubble width; the time moves to the next row when it would
+otherwise force an early text wrap.
 
-the iOS chat list and chat header show the first connection, reconnection,
-and automatic retry waits. opening a profile or returning from a network
-pause shows progress before the fresh server answer. onion connections show
-Tor bootstrap progress. an unavailable server does not mark chats on other
-working servers as offline. the normal online indicator stays beside Chats.
+the iOS headers show `Connecting…` while connection is pending, including
+Tor startup and automatic retries. the label stays in the existing header
+space and opens Status when tapped. the normal online indicator stays
+beside Chats. the chat subtitle uses only that chat's server, so a failure
+on another server does not make a working chat look offline.
 
-all clients separate connection state from initial history transfer. the
-main screen shows how many servers are connected and whether older messages
-are waiting or arriving. Status lists each server and known blocking chats.
-verified parts are counted without an estimated percentage; completion
-appears only after the final part is checked in this session. the terminal
-opens details with `/status` and retries failed history with `/history`;
-the GUI opens Status from the connection and history strip.
+all clients separate connection state from initial history transfer.
+initial history remains visible when waiting or arriving. Status lists each
+server and known blocking chats. verified parts are counted without an
+estimated percentage; completion appears only after the final part is
+checked in this session. the terminal opens details with `/status` and
+retries failed history with `/history`. the desktop GUI opens Status from
+the connection and history strip; iOS opens it from the header status and
+omits the permanent connected-server count.
 
 ## chats and groups
 
@@ -392,6 +401,10 @@ turns the warning off.
 
 ## own devices
 
+the iOS native Settings migration keeps the existing device operations and
+password/biometric policy. native Appearance, Connection, and Devices are
+connected; final integration checks remain. it adds no command or option.
+
 a leaf binds to a person with `im.device.v1`, and `/device link` (or
 "Devices..." in the GUI) links a new device with a link code and a 6-digit
 compare. a new profile can start from the link code alone, with no server
@@ -432,6 +445,70 @@ the log of your devices. Another device may have taken it. Remove the
 devices that you do not trust."), and when a removal did not go through
 ("The removal of NAME did not go through. Try again.").
 
+## iOS Settings
+
+open Chats > ellipsis > Settings. Appearance has separate Theme and Chat
+background groups. Theme offers System (default), Light, and Dark. for
+example, choose Dark and wait for Saving appearance to end. the choice is
+saved on this device. a failed save keeps the earlier choice and shows an
+error. Chat background starts at Default; the existing eight named colors
+remain available. they tint chats, not native menus. waiting or saving
+appears once in the matching group footer, not below every choice.
+
+Connection lists only servers, with a short status below each name.
+transport waits are independent: a direct server can show Connected while
+an onion server shows Waiting for Tor. Connected needs an actual reply from
+that server; old confirmation is discarded after a network pause. long
+names end with an ellipsis. the header connection label opens this page
+directly; Back returns to the chat or chat list. entry through Settings
+keeps Back to Settings. select a server to see its name, address, and
+status as standard label/value rows. changing status text or system text
+size recalculates row height; ordinary text wraps at words. Reconnect is a
+separate blue native action row, with no nested button or busy-state
+overlay. it resets only that server's cached connection and watcher, then
+requests sync; it keeps access, chats, and bridge choices. for example,
+open Connection, choose an unavailable server, and tap Reconnect.
+
+onion-server details show a Snowflake switch, Tor progress, and custom
+bridge input on the same page. there is no separate Tor settings page.
+bridge choices apply to all onion servers on this device. direct Tor is the
+default. turning Snowflake off selects direct Tor and native iOS does not
+automatically re-enable Snowflake. desktop and terminal fallback is
+unchanged. for example, choose an onion server and enable Snowflake, or
+enter an obfs4 or webtunnel line and press Return or Add bridge line.
+bridge choices can restart Tor while the shared worker waits.
+
+Reconnect shows a native activity indicator and Reconnecting footer until
+the selected server confirms the new connection or the operation reports a
+failure. its result remains visible. a temporary TorNotReady does not end
+the request before the normal 60-second Tor startup budget; normal network
+deadlines still bound each attempt. moving to the background ends the
+visible request as paused. normal recovery needs no Settings action.
+
+the pencil beside Name starts editing in the same Server section. Done or
+Return saves; Cancel discards the edit. saving keeps its input and shows an
+error on failure. the name is only on this device. by default no local name
+is set; an empty field restores the server name. no separate Local name
+section is shown. internal token counts and protocol versions are not
+shown. native Settings pages apply the saved System (default), Light, or
+Dark choice before navigation and after a successful theme save.
+
+Warn before a code goes into a chat is on by default. Notifications is off
+by default; opening Settings does not ask for permission or start delivery.
+open Notifications explicitly to use its existing opt-in flow.
+
+Devices shows this device, the primary device, and registration dates. an
+unknown date is shown as unknown. removal shows the chosen identity again
+and requires the profile password. for example, choose Remove Phone, check
+its date and ID, then enter the password and press Return. Add a device
+uses the existing biometric opt-in or the profile password. after success,
+Device link opens with the QR visible. Copy full link code copies the
+current code until it expires. compare the SAS on both devices before
+choosing They match. an empty profile also offers Link to my other device;
+enter its code and a device name, then press Return. transfer rows name the
+destination device and waiting step; Get older messages retries history
+separately. Back cancels an unfinished authorization form.
+
 ## Tor
 
 Tor: `tnom` and `tnom-gui` reach a server with a `.onion` address through
@@ -443,9 +520,11 @@ publishes it (see "Tor: onion servers and bridges" below). the iOS
 development client also embeds Arti and in-process Snowflake, obfs4, and
 WebTunnel transports. the iOS client is part of release 0.1; it is not
 published in the App Store. its chat and app headers show Connecting while
-Tor starts. open Tor settings before login or in Devices to choose bridges.
-the system camera can open a `tnom:` invitation in the installed iOS app;
-review and confirm it in the existing code form.
+Tor starts. returning to a retained open profile restarts stale Tor
+connections automatically, keeping the selected bridges. open Tor settings
+before login or in Devices to choose bridges. the system camera can open a
+`tnom:` invitation in the installed iOS app; review and confirm it in the
+existing code form.
 
 ### onion servers and bridges
 
@@ -513,7 +592,8 @@ messages, verification, restart, recovery, and a group of four people with
 titles, names, aliases, and deletion. each chat has its own identity and
 its own log on the server. the project is not published and not ready for
 production use: the open work is in [docs/backlog.md](backlog.md), and the
-open defects found on live devices are in [BUGS.md](../BUGS.md).
+bugs are tracked in
+[GitHub Issues](https://github.com/crazybrake/tnom/issues).
 
 ### commands
 
@@ -586,6 +666,11 @@ name never selects a member, because anyone can choose any own name; it
 shows only as a grey hint after the name, with `!` when two members use the
 same one. the same own name in two of your groups links them for people in
 both, and the client warns about it.
+
+`/name` with no argument removes the optional group name. in iOS, clear My
+name in this group and tap Save. older copies on linked devices must not
+restore it. name edits use revisioned records; update the clients on your
+devices for consistent display and editing.
 
 a command must start the composer. an unknown command is not sent as a
 message. `//text` sends text that starts with `/`. a text with line breaks
@@ -751,25 +836,34 @@ app with `bash apps/ios/build.sh` (default: `simulator`, Debug, arm64, iOS
 17 minimum), then use `bash apps/ios/run.sh` (default device: `booted`; it
 launches the bundle ID from the built app). `bash apps/ios/build.sh device`
 compiles for a physical phone; signing and installation can use a free
-Apple Personal Team (seven-day profile). after setup,
-`bash apps/ios/install.sh YOUR-IPHONE-UDID` signs and installs the Debug
-build; the device argument is required. see the iOS document for defaults,
-device selection, and verification limits. the iOS launcher shows the
-Matrix brushstroke icon under Trust No One. a failed first device link
-resumes setup after unlock instead of opening an empty client. setup errors
-distinguish local storage, server connection, server refusal, and known
-device-link failures. the GUI lists chats by their newest message, with the
-newest at the top and empty chats at the end. on iOS, the Chats list shows
-a scroll indicator when more rows are available. tapping a chat briefly
-highlights its row before the chat opens. chats slide in from the right and
-back out over the list with Reduce Motion off. swipe right to close the top
-sheet or return from Info to a chat and from a chat to the list. with
-Reduce Motion off, Info and the chat follow the finger and reveal the
-previous screen. profile biometrics start only when the app is active and
-protected data is available. a protected-data lock blocks profile resume
-until iOS signals that the data is available. each iOS biometric unlock
-makes one request. a refusal leaves the profile locked and offers password
-entry. iOS text follows the system text-size setting, including in chats.
+Apple Personal Team (seven-day profile). after setup, `make ios-build`
+compiles and signs, then `make ios-install` installs the signed Debug app
+without building or launching it. the private default phone ID is the
+single line of ignored `apps/ios/Device.local`; there is no automatic
+fallback. `make ios-sign` signs an existing device build.
+`bash apps/ios/install.sh [DEVICE-ID]` signs and installs by default;
+`--prepare-only` signs only, and `--install-only` installs only. both flags
+default to off and cannot be combined. an explicit ID overrides the local
+default. for example, use `make ios-sign ios-install` after a raw device
+build. see the iOS document for setup and verification limits. the iOS
+launcher shows the Matrix brushstroke icon under Trust No One. a failed
+first device link resumes setup after unlock instead of opening an empty
+client. setup errors distinguish local storage, server connection, server
+refusal, and known device-link failures. the GUI lists chats by their
+newest message, with the newest at the top and empty chats at the end. on
+iOS, the Chats list shows server sections, with Saved messages first and
+newest chats next within each server. section titles use the server alias
+when set. a scroll indicator appears while scrolling an overflowing list
+and fades after scrolling stops. tapping a chat briefly highlights its row
+before the chat opens. chats slide in from the right and back out over the
+list with Reduce Motion off. swipe right to close the top sheet or return
+from Info to a chat and from a chat to the list. with Reduce Motion off,
+Info and the chat follow the finger and reveal the previous screen. profile
+biometrics start only when the app is active and protected data is
+available. a protected-data lock blocks profile resume until iOS signals
+that the data is available. each iOS biometric unlock makes one request. a
+refusal leaves the profile locked and offers password entry. iOS text
+follows the system text-size setting, including in chats.
 
 the iOS client uses Rust and GPUI with native UIKit input. the old
 standalone input experiment is retired; current checks use the production
@@ -876,64 +970,76 @@ message draft available.
 iOS chat focus indicators appear for keyboard navigation and disappear
 after a touch. the text caret and draft remain available.
 
-pull down on the chat list at its top or tap Chats to reveal the list
+pull down on the chat list at its top, or tap Chats, to reveal its hidden
+first search row without opening the keyboard. the row scrolls with the
+chats; it is not pinned under the header and does not resize the list. tap
+the row to activate search in the header with standard press feedback and
+keyboard focus. active search replaces the header and ellipsis; closing
+restores both. pull the list up to hide the inactive row, or down to reveal
+it again. Esc hides it too; a pull on active header search closes that
 search. use the magnifying glass inside a chat to search messages and move
 between matches with the outlined round arrow buttons. the keyboard stays
 open when you tap a match arrow or jump to the newest message. the message
 field and search use the same rounded outline and focus ring. on iOS, a
 message appears when you press Send. its status updates as it goes from the
 local outbox to the server. the worker starts sync after local writes, and
-you can send the next message while a write is pending. the action panel
-opens in the center from `+` in Chats for groups, invitations, entering a
-code, and **Settings**. tap outside the panel to close it. Settings opens
-in the center and scrolls if it is too tall. it shows the app version,
-device linking, and the app background color. saved colors are available on
-the first chat screen after unlock, even offline. chat circles get
-automatic colors and can be customized per chat. swipe the panel handle
-down or tap outside to close it. the iOS Chats header displays the
-connection state. chat rows keep titles and last messages together, omit an
-empty preview, and use a thin inset separator. other app-owned menus and
-dialogs open in the center of the available phone area, including above the
-keyboard. long content scrolls within the panel. hold a chat in the iOS
-list to lift the row and open native actions next to it, in the same style
-as a message menu. the preview keeps its title, circle, and text at their
-normal size. opening this menu does not open or mark the chat read. swipe a
-row left to reveal a red trash button; tap it to ask for deletion or leave.
-Rename edits the shared title for a group owner and the local name for
-other members. non-owners can only read the shared title. Delete chat and
-Leave group ask for confirmation. all actions except Info open directly
-over the current screen. cancel keeps the selected chat and list position.
-a drag scrolls without opening the menu. Shift-F10 opens the same actions
-with an external keyboard. verification opens above Info and chat Settings;
-the participant card closes first. Esc or Not now closes verification while
-the underlying page stays open. after accepting a direct invitation, setup
-waits for the other person to open the app. the chat explains this wait;
-phone Info keeps Verify disabled with an explanation until the connection
-is ready. new-chat notifications show the chat name; terminal keyboard
-hints stay in the terminal. after unlocking, iOS returns to the list or
-chat that was open before the app closed. tap the chat header to slide into
-Info. the first chat opened after startup has the same slide as later
-entries. chat Info shows the full server endpoint on a separate line from
-the invitation limit. a missing limit is reported as not received, without
-implying zero invitations. after a successful group leave, iOS returns to
-Chats. sending to the group pauses while the leave is pending. when other
-members remain, Info tells the owner to transfer ownership before leaving.
-the ellipsis highlights while pressed and opens a centered sheet when chat
-actions are available. Create group opens the keyboard. Return submits the
-title and opens the new group after creation if you are still in the chat
-list. if you open another chat while creation is pending, the new group
-appears in the list and your current chat stays open. the chat list springs
-back at its scroll limits. the native navigation bar keeps Create above the
-keyboard. Invite someone opens a native page like chat Info. choose the
-server first; a sole eligible server is selected visibly, while several
-require a choice. Private chat is the default kind; Server access also
-gives access and uses one invitation. enter a name (up to 64 UTF-8 bytes)
-and an optional recipient note (up to 32 UTF-8 bytes). the fields stay on
-the page after a failed request. the ready code has QR, Copy, and Share
-controls. the rename forms open the keyboard for the name. **Rename** opens
-over the current screen and shows the new title locally once saved. in the
-`+` panel, choose **Paste the code** to use a code from the clipboard. a
-group link offers an optional note before joining. on iOS, invitation and
+you can send the next message while a write is pending. the Chats ellipsis
+menu contains groups, invitations, entering a code, and **Settings**.
+Settings opens native navigation with Back to the source screen. it shows
+app information, Devices, Connection, and Appearance. saved colors are
+available on the first chat screen after unlock, even offline. chat circles
+get automatic colors and can be customized per chat. the iOS Chats header
+displays the connection state. chat rows keep titles and last messages
+together, omit an empty preview, and use a thin inset separator. other
+app-owned menus and dialogs open in the center of the available phone area,
+including above the keyboard. long content scrolls within the panel. hold a
+chat in the iOS list to lift the row and open native actions next to it, in
+the same style as a message menu. the preview keeps its title, circle, and
+text at their normal size. opening this menu does not open or mark the chat
+read. swipe a row left to reveal a red trash button; tap it to ask for
+deletion or leave. Rename edits the shared title for a group owner and the
+local name for other members. non-owners can only read the shared title.
+Delete chat and Leave group ask for confirmation. all actions except Info
+open directly over the current screen. cancel keeps the selected chat and
+list position. a drag scrolls without opening the menu. Shift-F10 opens the
+same actions with an external keyboard. verification opens above Info and
+chat Settings; the participant card closes first. Esc or Not now closes
+verification while the underlying page stays open. after accepting a direct
+invitation, setup waits for the other person to open the app. the chat
+explains this wait; phone Info keeps Verify disabled with an explanation
+until the connection is ready. new-chat notifications show the chat name;
+terminal keyboard hints stay in the terminal. after unlocking, iOS returns
+to the list or chat that was open before the app closed. tap the chat
+header to slide into Info. the first chat opened after startup has the same
+slide as later entries. chat Info shows the full server endpoint on a
+separate line from the invitation limit. a missing limit is reported as not
+received, without implying zero invitations. after a successful group
+leave, iOS returns to Chats. sending to the group pauses while the leave is
+pending. when other members remain, Info tells the owner to transfer
+ownership before leaving. the ellipsis opens a native menu beside its
+button when chat actions are available. active search covers the header and
+ellipsis in Chats and in a chat. native Search opens the first result; the
+circular cross or Esc clears and closes the field. its close button has the
+ellipsis size. the circular ellipsis replaces the plus button and opens
+Create group, Invite someone, Saved messages, Paste the code, and Settings.
+these menu buttons remain available with larger system text. actions follow
+the current chat and role permissions. Create group opens the keyboard.
+Return submits the title and opens the new group after creation if you are
+still in the chat list. if you open another chat while creation is pending,
+the new group appears in the list and your current chat stays open. the
+chat list springs back at its scroll limits. the native navigation bar
+keeps Create above the keyboard. Invite someone opens a native page like
+chat Info. choose the server first; a sole eligible server is selected
+visibly, while several require a choice. Private chat is the default kind;
+Server access also gives access and uses one invitation. enter a name (up
+to 64 UTF-8 bytes) and an optional recipient note (up to 32 UTF-8 bytes).
+the fields stay on the page after a failed request; its error appears above
+the form and keyboard without scrolling. the ready code opens a plain page
+with a square QR sized to the available area, plus Copy and Share controls.
+the rename forms open the keyboard for the name. **Rename** opens over the
+current screen and shows the new title locally once saved. in the Chats
+menu, choose **Paste the code** to use a code from the clipboard. a group
+link offers an optional note before joining. on iOS, invitation and
 device-link codes use the system font and can be copied or scanned as QR
 codes. tap outside an input sheet to dismiss it. the password screen has a
 switch for biometric unlock on future opens. open Info from the chat header

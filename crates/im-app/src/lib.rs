@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod commands;
+mod connections;
 pub mod history;
 pub mod onboard;
 pub mod search;
@@ -17,3 +18,5 @@ pub mod watcher;
 pub mod worker;
 
 pub mod servers;
+
+pub mod native_settings;

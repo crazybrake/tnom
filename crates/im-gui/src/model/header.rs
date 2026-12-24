@@ -146,30 +146,11 @@ impl PhoneConnection {
     }
 
     pub fn short_text(&self) -> String {
-        match self {
-            Self::Attempt { retry: true, .. } => "Reconnecting…".into(),
-            Self::Attempt { .. } => "Connecting…".into(),
-            Self::Tor(progress) => {
-                format!("Connecting to Tor… {}%", (*progress).min(100))
-            }
-            Self::Waiting { partial: true } => {
-                "Some servers unavailable".into()
-            }
-            Self::Waiting { .. } => "Server unavailable".into(),
-        }
-    }
-
-    pub fn detail(&self) -> Option<&'static str> {
-        matches!(self, Self::Waiting { .. })
-            .then_some("Retrying automatically")
+        "Connecting…".into()
     }
 
     pub fn text(&self) -> String {
-        let primary = self.short_text();
-        match self.detail() {
-            Some(detail) => format!("{primary} · {detail}"),
-            None => primary,
-        }
+        self.short_text()
     }
 }
 
@@ -363,7 +344,7 @@ mod phone_connection_tests {
         state.online = Some(true);
         state.connection_pending = true;
         let hint = phone_connection(&state, Some(&chat)).unwrap();
-        assert_eq!(hint.text(), "Reconnecting…");
+        assert_eq!(hint.text(), "Connecting…");
         assert!(!hint.connecting());
         state.connecting = true;
         assert!(phone_connection(&state, Some(&chat))
@@ -385,14 +366,11 @@ mod phone_connection_tests {
         state.online = Some(false);
         state.connecting = false;
         let hint = phone_connection(&state, Some(&chat)).unwrap();
-        assert_eq!(
-            hint.text(),
-            "Server unavailable · Retrying automatically"
-        );
+        assert_eq!(hint.text(), "Connecting…");
         assert!(!hint.connecting());
         state.connecting = true;
         let hint = phone_connection(&state, Some(&chat)).unwrap();
-        assert_eq!(hint.text(), "Reconnecting…");
+        assert_eq!(hint.text(), "Connecting…");
         assert!(hint.connecting());
         state.online = Some(true);
         assert!(phone_connection(&state, Some(&chat)).is_none());
@@ -413,17 +391,17 @@ mod phone_connection_tests {
         assert!(phone_connection(&state, Some(&good)).is_none());
         assert_eq!(
             phone_connection(&state, Some(&bad)).unwrap().text(),
-            "Server unavailable · Retrying automatically"
+            "Connecting…"
         );
         assert_eq!(
             phone_connection(&state, None).unwrap().text(),
-            "Some servers unavailable · Retrying automatically"
+            "Connecting…"
         );
         state.connecting = true;
         assert!(phone_connection(&state, Some(&good)).is_none());
         assert_eq!(
             phone_connection(&state, Some(&bad)).unwrap().text(),
-            "Reconnecting…"
+            "Connecting…"
         );
     }
 
@@ -443,14 +421,14 @@ mod phone_connection_tests {
         state.connecting = true;
         assert_eq!(
             phone_connection(&state, Some(&onion)).unwrap().text(),
-            "Connecting to Tor… 37%"
+            "Connecting…"
         );
         assert!(phone_connection(&state, Some(&direct)).is_none());
         state.connecting = false;
         state.tor = im_app::state::TorStatus::Failed("fixture".into());
         let hint = phone_connection(&state, Some(&onion)).unwrap();
         assert!(!hint.connecting());
-        assert!(hint.text().contains("Retrying automatically"));
+        assert_eq!(hint.text(), "Connecting…");
         state.tor = im_app::state::TorStatus::Connecting(37);
         assert!(!phone_connection(&state, Some(&onion))
             .unwrap()
@@ -510,6 +488,9 @@ mod sync_visibility_tests {
         state.online = Some(true);
         state.snapshot.gateways = vec![gateway(1, "First")];
         state.snapshot.transfers = vec![TransferView {
+            device: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            progress: im_core::client::TransferProgress::Waiting,
+
             chat: "room".into(),
             state: TransferState::OldPeer("Ann".into()),
         }];

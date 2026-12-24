@@ -22,19 +22,32 @@
    read the "current status" of README.md and ABOUT.md against the work of
    the branch. a stale text that the agent finds out of the task goes into
    the same branch as a separate commit, or into the backlog.
+1. agent information: each change updates or removes the matching agent
+   guidance, index entries, and local handoff in the same change. keep
+   paths, module responsibilities, test names, status, and next actions
+   current. remove obsolete information instead of appending a second,
+   conflicting version. the next session must be able to find the changed
+   area without scanning the whole codebase. see
+   [the agent entry index](docs/agent-start.md).
 1. plans: [`docs/superpowers/README.md`](docs/superpowers/README.md) is the
    start point: the order of the stages, the state of each, and the next
    step. update its table when a stage starts, ends, or merges.
-1. backlog: read [`docs/backlog.md`](docs/backlog.md) by its outline
-   (`rg -n '^#' docs/backlog.md`) at the start of each stage or plan and
-   before each merge to `master`. remove the done items. tell the owner
-   each item that is a defect or that the current work touches. write each
-   new finding that is out of the current task into it in the same session.
-1. defects: [`BUGS.md`](BUGS.md) holds the open defects that the owner
-   found on live devices: what a person sees, the cause if known, the
-   proposed fix. read its outline (`rg -n '^#' BUGS.md`) with the backlog.
-   remove an entry in the commit that fixes it. a defect found in a review
-   or a test goes to [`docs/backlog.md`](docs/backlog.md).
+1. backlog: [`docs/backlog.md`](docs/backlog.md) holds feature ideas,
+   designs, and technical follow-ups without a plan. read its outline at
+   the start of a stage and before a merge. defects go to GitHub Issues,
+   not to a new local bug list. mixed review notes may keep design context;
+   link any defect selected for work to its issue.
+1. defects: [GitHub Issues](https://github.com/crazybrake/tnom/issues) is
+   the source of truth for all bugs, including owner, review, and test
+   findings. search open and closed issues before creating one. keep the
+   symptom, affected client/build, reproduction, expected result, known
+   cause, and evidence in the issue. label bugs `bug`. link commits and
+   plans to the issue. distinguish implementation, automated checks, and
+   owner acceptance; keep a live-device report open while its live check
+   remains pending. close it after the matching check or owner acceptance.
+   [`BUGS.md`](BUGS.md) is a migration link index only; do not add bug
+   reports there or duplicate their status in the backlog. sanitize logs
+   and never attach profiles, credentials, or invitation codes.
 1. release: [`docs/release.md`](docs/release.md) gives the scope of the
    next release and its scenarios. read it at the start of each stage and
    before each merge to `master`: tell the owner which scenarios the work
@@ -60,6 +73,11 @@ work on this machine is development, not CI. run the smallest set of tests
 that can show a defect of the change. a slow run that shows nothing new
 costs the owner time.
 
+1. tests that bind a local TCP server need loopback networking in the
+   execution environment. use an allowed test environment from the start.
+   `Operation not permitted` at a loopback bind is an environment failure,
+   not evidence of a code defect. inspect the failed call before changing
+   code or repeating a broad run.
 1. while you write code: one test by its name,
    `cargo test -q -p CRATE --test FILE NAME` or
    `cargo test -q -p CRATE --lib NAME`.
@@ -93,6 +111,9 @@ costs the owner time.
 
 # workspace
 
+create worktrees only under this repository's `gwt/` directory. do not use
+`~/.codex/worktrees` for this project. keep the original checkout intact.
+
 eleven crates under `crates/`; [`docs/code-map.md`](docs/code-map.md) gives
 each module in one line. the executables: `tnom` (crate `im-tui`),
 `tnom-gui` (macOS only), and `tnomd` (crate `im-server`).
@@ -111,6 +132,10 @@ install the hook against secrets once in each clone (its worktrees share
 it): `git config core.hooksPath scripts/hooks` (it needs gitleaks).
 
 # navigation
+
+start with [the short agent entry index](docs/agent-start.md). when
+resuming work, read the local `.superpowers/CURRENT.md` checkpoint first,
+if it exists, and verify its worktree and HEAD before using its evidence.
 
 for iOS client work, start with [the iOS agent guide](apps/ios/AGENTS.md).
 
@@ -183,7 +208,7 @@ do not read whole directories. read only the lines that the task needs.
 | tests across crates | [`crates/im-evidence/tests/`](crates/im-evidence/tests/) |
 | GUI check with live data | [`tools/gui-stand/README.md`](tools/gui-stand/README.md) |
 | schema versions, stored samples of releases | [`schema.rs`](crates/im-server/src/schema.rs), [`vault.rs`](crates/im-core/src/vault.rs), [`samples.rs`](crates/im-evidence/tests/samples.rs) |
-| open work, defects | [`docs/backlog.md`](docs/backlog.md), [`BUGS.md`](BUGS.md) |
+| open work, defects | [feature backlog](docs/backlog.md), [GitHub Issues](https://github.com/crazybrake/tnom/issues) |
 | terminal proof | [`scripts/prove_first_chat.py`](scripts/prove_first_chat.py) |
 | protocol, storage, threats | [`protocol.md`](docs/protocol.md), [`storage.md`](docs/storage.md), [`threat-model.md`](docs/threat-model.md) |
 | design and open questions | [`PROJECT.md`](PROJECT.md) (read by section) |
@@ -214,5 +239,5 @@ do not read whole directories. read only the lines that the task needs.
 - [markdown rules](docs/rules/markdown.md)
 - [coding style](docs/rules/code.md)
 - [backlog](docs/backlog.md)
-- [defects](BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 - [release](docs/release.md)

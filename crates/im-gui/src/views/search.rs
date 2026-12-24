@@ -438,6 +438,9 @@ impl Render for SearchBar {
             .items_center()
             .gap_2()
             .px_4()
+            .when(phone, |row| {
+                row.px(super::theme::text_tokens(cx).space[2])
+            })
             .py_1()
             .border_b_1()
             .border_color(border)

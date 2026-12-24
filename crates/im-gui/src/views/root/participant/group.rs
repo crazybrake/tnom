@@ -124,17 +124,16 @@ impl NativeParticipant {
             .then_some("Wait for the current operation to finish");
         let ready = (chat.setup != Setup::Ready)
             .then_some("The group is not ready");
-        let title_reason = group_title_block(chat).or_else(|| {
-            (chat.role != Some(Role::Owner))
-                .then_some("Only the owner can edit the group title here")
-        });
+        let owner = chat.role == Some(Role::Owner);
+        let title_reason =
+            owner.then(|| group_title_block(chat).or(busy)).flatten();
         let mut details = vec![
             row(
-                50,
+                if owner { 50 } else { 0 },
                 "Group name",
                 &im_app::text::clean_text(&chat.title),
                 "",
-                title_reason.or(busy),
+                title_reason,
             ),
             row(
                 51,
@@ -545,6 +544,40 @@ mod tests {
             NativeParticipant::new_group(&state, ViewId::MAIN, false)
                 .unwrap();
         (state, target)
+    }
+
+    #[test]
+    fn group_info_non_owner_has_read_only_title_without_permission_reason()
+    {
+        let (mut state, mut target) = fixture();
+        state.snapshot.chats[0].role = Some(Role::Member);
+        state.snapshot.chats[0].rights = Rights(0);
+        let data = target.snapshot(&state).unwrap();
+        let rows: Vec<_> = data["group_info"]["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .collect();
+        assert!(!rows.iter().any(|row| row["code"] == 50));
+        let title =
+            rows.iter().find(|row| row["title"] == "Group name").unwrap();
+        assert_eq!(title["code"], 0);
+        assert!(title["reason"].is_null());
+        assert!(!rows.iter().any(|row| [52, 53, 57, 59]
+            .iter()
+            .any(|code| row["code"] == *code)));
+        assert!(target.command(50, "Other name", &state).is_none());
+        assert!(target.command(52, "", &state).is_none());
+        state.snapshot.chats[0].role = Some(Role::Admin);
+        state.snapshot.chats[0].rights = Rights(Rights::INVITE);
+        let data = target.snapshot(&state).unwrap();
+        assert!(data["group_info"]["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .any(|row| row["code"] == 52));
     }
 
     #[test]

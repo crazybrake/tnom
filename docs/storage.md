@@ -402,9 +402,16 @@ application tables, all inside the encrypted database, represent:
   `data` events of the self group, and to no one else. `synced` holds, for
   each of these values, the self log seq of the record that set it, or the
   largest number while a local change waits in the self outbox.
-- the own names from the group leaves, the hash chain of the group log with
-  its last 1024 points, and flags for a changed history and a missed
-  history.
+- the own names resolved from the latest revision in the group leaves.
+  explicit removals suppress stale copies on other own devices. revision
+  metadata remains in encrypted MLS state and chat transfer offers; no
+  separate plaintext file or vault schema version is added. opening a
+  writable profile refreshes this derived cache from available ready-group
+  MLS state before the first snapshot, without network work. closed or
+  unavailable group state keeps its cache; read-only opens do not rewrite
+  it. this repairs hints saved by an older reader.
+- the hash chain of the group log with its last 1024 points, and flags for
+  a changed history and a missed history.
 - signers: the private key of each chat in the encrypted MLS key storage.
 - verification: exact local and remote key snapshots, code format version,
   local comparison result, and time.

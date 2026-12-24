@@ -1,6 +1,105 @@
 import XCTest
 
 final class MessageMenuUITests: XCTestCase {
+    func testBothHeaderButtonsKeepPixelsAfterMenuDismissal() {
+        for flag in ["--header-list", "--header-chat"] {
+            let app = XCUIApplication()
+            app.launchArguments = [flag]
+            app.launch()
+            let trigger = app.buttons[flag == "--header-list"
+                ? "header-menu-list" : "header-menu-chat"]
+            XCTAssertTrue(trigger.waitForExistence(timeout: 5))
+            let before = trigger.screenshot().pngRepresentation
+            for _ in 0..<3 {
+                trigger.tap()
+                let action = app.buttons[flag == "--header-list"
+                    ? "Settings" : "Info"].firstMatch
+                XCTAssertTrue(action.waitForExistence(timeout: 3))
+                app.coordinate(withNormalizedOffset:
+                    CGVector(dx: 0.05, dy: 0.65)).tap()
+                XCTAssertFalse(action.exists)
+                XCTAssertEqual(trigger.screenshot().pngRepresentation,
+                    before)
+            }
+        }
+    }
+
+    func testRevealedSearchWaitsForTapBeforeFocusing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-search-reveal"]
+        app.launch()
+        let reveal = app.buttons["reveal-chat-list-search"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["header-menu-list"].exists)
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        let row = reveal.coordinate(withNormalizedOffset:
+            CGVector(dx: 0.5, dy: 0.5))
+        row.press(forDuration: 0.1, thenDragTo:
+            row.withOffset(CGVector(dx: 0, dy: -18)))
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        reveal.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(app.buttons["header-menu-list"].exists)
+        search.typeText("Alpha")
+        app.buttons["close-list-search"].tap()
+        XCTAssertTrue(app.buttons["header-menu-list"].exists)
+        XCTAssertFalse(reveal.exists)
+    }
+
+    func testSearchReplacesHeaderAndCloseRestoresMenu() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-search"]
+        app.launch()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Alpha")
+        XCTAssertFalse(app.buttons["header-menu-list"].exists)
+        let close = app.buttons["close-list-search"]
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        let menu = app.buttons["header-menu-list"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        menu.tap()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        settings.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "header chosen 5")
+    }
+
+    func testHeaderListTapShowsNativeMenuAndRoutesSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-list"]
+        app.launch()
+        let trigger = app.buttons["header-menu-list"]
+        XCTAssertTrue(trigger.waitForExistence(timeout: 5))
+        trigger.tap()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "header chosen 5")
+    }
+
+    func testHeaderChatProgrammaticOpenUsesPermittedActions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--header-chat"]
+        app.launch()
+        app.buttons["Open header menu"].tap()
+        let info = app.buttons["Info"].firstMatch
+        XCTAssertTrue(info.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Rename group"].exists)
+        info.tap()
+        XCTAssertEqual(app.staticTexts["fixture-message-0"].value
+            as? String, "header chosen 1")
+    }
+
     func testLongPressShowsNativeActionsAndCopyDismisses() {
         let app = XCUIApplication()
         app.launch()

@@ -22,6 +22,7 @@ void im_ios_text_sizes(float body, float footnote, float subheadline,
                        float headline, bool accessibility);
 void gpui_ios_set_embedded(void);
 void *gpui_ios_get_window(void);
+void gpui_ios_handle_touch(void *window, void *touch, void *event);
 void *gpui_ios_view_controller(void *window);
 void gpui_ios_handle_key_event(void *window, uint32_t code,
                                uint32_t modifiers, bool down);

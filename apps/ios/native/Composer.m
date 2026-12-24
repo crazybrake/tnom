@@ -7,6 +7,9 @@
 @property(nonatomic, assign) void *gpuiWindow;
 @property(nonatomic, strong, readwrite) UITextView *input;
 @property(nonatomic, strong) UILabel *placeholder;
+@property(nonatomic, strong) UIButton *sendButton;
+@property(nonatomic) uint64_t sendToken;
+@property(nonatomic) uint64_t sendRevision;
 @property(nonatomic, assign) ImComposerTarget target;
 @property(nonatomic, assign) uint64_t sequence;
 @property(nonatomic, assign) uint64_t focusRequest;
@@ -100,6 +103,25 @@ static UIColor *composerColor(const float rgba[4]) {
         self.placeholder.isAccessibilityElement = NO;
         [input addSubview:self.placeholder];
         [view addSubview:input];
+        UIButton *send = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIButtonConfiguration *style =
+            [UIButtonConfiguration filledButtonConfiguration];
+        style.title = @"Send";
+        style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        style.contentInsets = NSDirectionalEdgeInsetsZero;
+        send.configuration = style;
+        send.hidden = YES;
+        send.accessibilityIdentifier = @"native-message-send";
+        send.accessibilityLabel = @"Send message";
+        [send addTarget:self action:@selector(beginSendPress:)
+            forControlEvents:UIControlEventTouchDown];
+        [send addTarget:self action:@selector(cancelSendPress:)
+            forControlEvents:UIControlEventTouchCancel |
+                UIControlEventTouchUpOutside];
+        [send addTarget:self action:@selector(pressedSend:)
+            forControlEvents:UIControlEventPrimaryActionTriggered];
+        self.sendButton = send;
+        [view addSubview:send];
     }
     return self;
 }
@@ -180,6 +202,18 @@ static UIColor *composerColor(const float rgba[4]) {
     self.input.layer.cornerRadius = MIN(22, next.height / 2);
     [self updateBorder];
     self.input.hidden = NO;
+    self.sendButton.frame = CGRectMake(next.sendX, next.sendY,
+        next.sendWidth, next.sendHeight);
+    self.sendButton.hidden = next.sendWidth <= 0 || next.sendHeight <= 0;
+    self.sendButton.enabled = next.sendEnabled && !self.sendButton.hidden;
+    UIColor *accent = composerColor(next.accent);
+    if (![self.sendButton.configuration.baseBackgroundColor
+        isEqual:accent]) {
+        UIButtonConfiguration *style =
+            [self.sendButton.configuration copy];
+        style.baseBackgroundColor = accent;
+        self.sendButton.configuration = style;
+    }
     if (self.dismissRequest != next.dismissRequest) {
         self.dismissRequest = next.dismissRequest;
         self.restoreFocus = NO;
@@ -204,6 +238,8 @@ static UIColor *composerColor(const float rgba[4]) {
     }
 }
 - (void)suspend:(BOOL)clear {
+    if (!self.sendButton.hidden) self.sendButton.hidden = YES;
+    if (self.sendButton.enabled) self.sendButton.enabled = NO;
     if (!self.input.hidden) {
         self.restoreFocus = self.input.isFirstResponder;
         self.input.hidden = YES;
@@ -254,6 +290,19 @@ static UIColor *composerColor(const float rgba[4]) {
     [self event:0 text:self.input.text];
 }
 - (BOOL)isFocused { return self.input.isFirstResponder; }
+- (void)beginSendPress:(UIButton *)button {
+    self.sendToken = self.target.token;
+    self.sendRevision = self.target.revision;
+}
+- (void)cancelSendPress:(UIButton *)button {
+    self.sendToken = self.sendRevision = 0;
+}
+- (void)pressedSend:(UIButton *)button {
+    BOOL current = !self.sendToken || (self.sendToken == self.target.token
+        && self.sendRevision == self.target.revision);
+    [self cancelSendPress:button];
+    if (current && button.enabled && !button.hidden) [self send];
+}
 - (void)send {
     if (self.input.hidden || !self.target.token) return;
     [self.input unmarkText];
@@ -287,5 +336,6 @@ static UIColor *composerColor(const float rgba[4]) {
 - (void)dealloc {
     self.input.delegate = nil;
     [self.input removeFromSuperview];
+    [self.sendButton removeFromSuperview];
 }
 @end

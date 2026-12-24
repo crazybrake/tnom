@@ -309,6 +309,14 @@ fn a_peer_with_an_old_client_keeps_the_chat_waiting() -> Result<()> {
     assert_eq!(
         alice.snapshot()?.transfers,
         vec![TransferView {
+            device: alice
+                .snapshot()?
+                .devices
+                .into_iter()
+                .find(|d| !d.this && d.name == "Phone")
+                .unwrap()
+                .leaf,
+            progress: im_core::client::TransferProgress::Waiting,
             chat: a_chat.clone(),
             state: TransferState::OldPeer(label),
         }]
@@ -366,6 +374,14 @@ fn a_group_waits_for_the_member_with_an_old_leaf() -> Result<()> {
     assert_eq!(
         snapshot.transfers,
         vec![TransferView {
+            device: alice
+                .snapshot()?
+                .devices
+                .into_iter()
+                .find(|d| !d.this && d.name == "Phone")
+                .unwrap()
+                .leaf,
+            progress: im_core::client::TransferProgress::Waiting,
             chat: group.clone(),
             state: TransferState::OldPeer(carol_name),
         }]
@@ -633,6 +649,14 @@ fn a_reader_group_waits_and_joins_after_promotion() -> Result<()> {
     assert_eq!(
         alice.snapshot()?.transfers,
         vec![TransferView {
+            device: alice
+                .snapshot()?
+                .devices
+                .into_iter()
+                .find(|d| !d.this && d.name == "Phone")
+                .unwrap()
+                .leaf,
+            progress: im_core::client::TransferProgress::Waiting,
             chat: ids[1].clone(),
             state: TransferState::ReadOnly,
         }]
@@ -742,6 +766,14 @@ fn the_new_device_gets_the_tokens_of_the_add() -> Result<()> {
     assert_eq!(
         alice.snapshot()?.transfers,
         vec![TransferView {
+            device: alice
+                .snapshot()?
+                .devices
+                .into_iter()
+                .find(|d| !d.this && d.name == "Phone")
+                .unwrap()
+                .leaf,
+            progress: im_core::client::TransferProgress::Offered,
             chat: ids[1].clone(),
             state: TransferState::Soon,
         }]
@@ -2546,5 +2578,49 @@ fn an_ask_in_a_lost_chat_is_refused() -> Result<()> {
         }
         assert_eq!(fixture.appends_to(&log), before);
     }
+    Ok(())
+}
+
+#[test]
+fn transfer_views_keep_equal_name_devices_distinct() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (alice, bob, chat, _) = fixture.pair()?;
+    drop(alice);
+    fixture.edit_state("a", |state| {
+        state["chats"][0]["caps"] = serde_json::json!([])
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    let mut bob = bob;
+    let mut first = fixture.client("a2")?;
+    let mut second = fixture.client("a3")?;
+    alice.set_link_pause(Duration::ZERO);
+    link(&mut alice, &mut first, &mut [&mut bob], "Phone")?;
+    link(&mut alice, &mut second, &mut [&mut bob, &mut first], "Phone")?;
+    settle(&mut [&mut alice, &mut bob, &mut first, &mut second])?;
+    let first_id = first
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|d| d.this)
+        .unwrap()
+        .leaf;
+    let second_id = second
+        .snapshot()?
+        .devices
+        .into_iter()
+        .find(|d| d.this)
+        .unwrap()
+        .leaf;
+    let transfers = alice.snapshot()?.transfers;
+    assert_eq!(transfers.len(), 2);
+    assert!(transfers.iter().all(|t| t.chat == chat));
+    assert!(transfers.iter().any(|t| t.device == first_id));
+    assert!(transfers.iter().any(|t| t.device == second_id));
+    assert!(
+        transfers
+            .iter()
+            .all(|t| t.progress
+                == im_core::client::TransferProgress::Waiting)
+    );
     Ok(())
 }

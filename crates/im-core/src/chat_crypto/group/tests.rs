@@ -12,6 +12,78 @@ use im_wire::{Blob, Fixed};
 const PASSWORD: &[u8] = b"synthetic group crypto password";
 const NOW: u64 = 1_800_000_000;
 
+#[test]
+fn name_records_keep_legacy_names_and_explicit_removal() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut vault = Vault::create(&directory.path().join("a"), PASSWORD)?;
+    vault.transaction(|conn| {
+        for (name, revision, expected) in [
+            (Some("Legacy"), None, Some((Some("Legacy".into()), 0))),
+            (None, None, None),
+            (Some("Current"), Some(7), Some((Some("Current".into()), 7))),
+            (None, Some(8), Some((None, 8))),
+        ] {
+            let (signer, credential, _) = new_identity(conn)?;
+            let extensions =
+                extension::member_extensions_at(name, None, revision)?;
+            let package =
+                key_package(conn, &signer, credential, extensions)?;
+            if let Some(bytes) =
+                extension::member_bytes(package.leaf_node())
+            {
+                // The deployed text client reads only version and name.
+                #[derive(serde::Deserialize)]
+                struct LegacyName {
+                    version: u16,
+                    name: String,
+                }
+                let legacy: LegacyName = serde_json::from_slice(&bytes)?;
+                assert_eq!(legacy.version, 1);
+                assert_eq!(legacy.name, name.unwrap_or(""));
+            }
+            assert_eq!(
+                extension::own_name_record(package.leaf_node()),
+                expected
+            );
+            assert_eq!(
+                extension::own_name_of(package.leaf_node()),
+                name.map(str::to_owned)
+            );
+            assert!(extension::own_name_legacy_matches(
+                package.leaf_node(),
+                name
+            ));
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn experimental_name_records_request_a_legacy_readable_rewrite(
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut vault = Vault::create(&directory.path().join("a"), PASSWORD)?;
+    vault.transaction(|conn| {
+        let (signer, credential, _) = new_identity(conn)?;
+        let extensions = Extensions::from_vec(vec![Extension::Unknown(
+            extension::MEMBER_EXTENSION_TYPE,
+            UnknownExtension(
+                br#"{"version":2,"name":"Current","revision":7}"#.to_vec(),
+            ),
+        )])?;
+        let package = key_package(conn, &signer, credential, extensions)?;
+        assert_eq!(
+            extension::own_name_record(package.leaf_node()),
+            Some((Some("Current".into()), 7))
+        );
+        assert!(!extension::own_name_legacy_matches(
+            package.leaf_node(),
+            Some("Current")
+        ));
+        Ok(())
+    })
+}
+
 pub(crate) struct Member {
     pub vault: Vault,
     pub id: MemberId,
@@ -652,6 +724,15 @@ fn new_device(
     gid: &[u8],
     bad: bool,
 ) -> Result<(Member, KeyPackage)> {
+    new_device_named(root, gid, bad, None)
+}
+
+fn new_device_named(
+    root: &mut Member,
+    gid: &[u8],
+    bad: bool,
+    name: Option<&str>,
+) -> Result<(Member, KeyPackage)> {
     let home = tempfile::tempdir()?;
     let mut vault = Vault::create(&home.path().join("d"), PASSWORD)?;
     let root_id = root.id.clone();
@@ -665,7 +746,7 @@ fn new_device(
             bytes[0] ^= 1;
             link.signature = Blob::new(bytes)?;
         }
-        let extensions = extension::member_extensions(None, Some(&link))?;
+        let extensions = extension::member_extensions(name, Some(&link))?;
         let package = key_package(conn, &signer, credential, extensions)?;
         Ok((id, package))
     })?;
@@ -678,7 +759,16 @@ pub(crate) fn device_of(
     member: &mut Member,
     gid: &[u8],
 ) -> Result<(Member, Vec<u8>)> {
-    let (mut device, package) = new_device(member, gid, false)?;
+    device_of_named(member, gid, None)
+}
+
+fn device_of_named(
+    member: &mut Member,
+    gid: &[u8],
+    name: Option<&str>,
+) -> Result<(Member, Vec<u8>)> {
+    let (mut device, package) =
+        new_device_named(member, gid, false, name)?;
     let id = member.id.clone();
     let committed = member.vault.transaction(|conn| {
         let signer = load_signer(conn, &id)?;
@@ -933,6 +1023,74 @@ fn a_device_removes_another_own_device() -> Result<()> {
 fn rename(member: &mut Member, gid: &[u8], name: &str) -> Result<Vec<u8>> {
     let plan = Plan { own_name: Some(Some(name.into())), ..empty() };
     make_commit(member, gid, plan)
+}
+
+#[test]
+fn a_legacy_peer_reads_the_new_nonempty_name() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (_a2, added) =
+        device_of_named(&mut t.a, &gid, Some("First name"))?;
+    merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+    let named = rename(&mut t.a, &gid, "Latest name")?;
+    merge_all(vec![&mut t.b, &mut t.c], &gid, &named)?;
+    let seen = t.b.vault.transaction(|conn| {
+        #[derive(serde::Deserialize)]
+        struct LegacyName {
+            version: u16,
+            name: String,
+        }
+        let group = load(conn, &gid)?;
+        let roots = leaf_roots(&group)?;
+        for member in group.members() {
+            if roots.get(&member_id(&member)?) != Some(&t.a.id) {
+                continue;
+            }
+            let Some(bytes) = group
+                .public_group()
+                .leaf(member.index)
+                .and_then(extension::member_bytes)
+            else {
+                continue;
+            };
+            let info: LegacyName = serde_json::from_slice(&bytes)?;
+            if info.version == 1 && extension::valid_own_name(&info.name) {
+                return Ok(Some(info.name));
+            }
+        }
+        Ok(None)
+    })?;
+    assert_eq!(seen.as_deref(), Some("Latest name"));
+    Ok(())
+}
+
+#[test]
+fn removing_the_name_editing_device_keeps_the_removal() -> Result<()> {
+    let mut t = trio()?;
+    let gid = t.gid.clone();
+    let (mut a2, added) =
+        device_of_named(&mut t.a, &gid, Some("First name"))?;
+    merge_all(vec![&mut t.b, &mut t.c], &gid, &added)?;
+    let named = rename(&mut t.a, &gid, "Latest name")?;
+    merge_all(vec![&mut a2, &mut t.b, &mut t.c], &gid, &named)?;
+    let cleared = make_commit(
+        &mut t.a,
+        &gid,
+        Plan { own_name: Some(None), ..empty() },
+    )?;
+    merge_all(vec![&mut a2, &mut t.b, &mut t.c], &gid, &cleared)?;
+    let removed = make_commit(
+        &mut a2,
+        &gid,
+        Plan { remove_leaves: vec![t.a.id.clone()], ..empty() },
+    )?;
+    merge_all(vec![&mut t.b, &mut t.c], &gid, &removed)?;
+    assert!(t
+        .b
+        .vault
+        .transaction(|conn| own_names(conn, &gid))?
+        .is_empty());
+    Ok(())
 }
 
 /// Alice with the name "anna" on her root leaf and on a2; then a2

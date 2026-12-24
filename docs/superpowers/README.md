@@ -5,7 +5,7 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-12-12.
+of 2026-12-25.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
@@ -20,15 +20,17 @@ fixes from the load tests are merged to `master`. the iOS branches
 
 Tor (onion servers and bridges) is merged to `master` (2026-12-11).
 
-next: the GUI defects of [BUGS.md](../../BUGS.md), the change of the server
-code from `ims1:` to `tnom:`, then the live checks of the owner, then the
-release steps; the order is in [release 0.1](../release.md), "blockers". an
-async client core is out of 0.1. see [the next stages](#the-next-stages).
+next: the GUI defects of
+[BUGS.md](https://github.com/crazybrake/tnom/issues), the change of the
+server code from `ims1:` to `tnom:`, then the live checks of the owner,
+then the release steps; the order is in [release 0.1](../release.md),
+"blockers". an async client core is out of 0.1. see
+[the next stages](#the-next-stages).
 
 ## how a stage goes
 
-1. an idea or a defect goes to the [backlog](../backlog.md) or to
-   [defects](../../BUGS.md).
+1. feature ideas go to the [backlog](../backlog.md). bugs go to
+   [GitHub Issues](https://github.com/crazybrake/tnom/issues).
 1. the owner picks a stage. a design (`specs/DATE-NAME-design.md`) records
    the decisions of the owner discussion.
 1. a plan (`plans/DATE-NAME.md`) splits the design into tasks. each task
@@ -36,8 +38,8 @@ async client core is out of 0.1. see [the next stages](#the-next-stages).
 1. the work goes on a branch `feat/NAME`. the work files of the plan
    (ledger, task briefs, reports) are in `.superpowers/`, out of git.
 1. at the end: the full workspace tests, a final review, and the owner
-   merges to `master`. the residual findings go to the
-   [backlog](../backlog.md).
+   merges to `master`. residual defects go to GitHub Issues; ideas and
+   design follow-ups go to the [backlog](../backlog.md).
 
 the date in a file name is the day that the file started, not a state. the
 state is in the table below.
@@ -46,6 +48,15 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| GitHub bug tracking | owner decision, 2026-12-25 | [GitHub Issues](https://github.com/crazybrake/tnom/issues) | merged into master on 2026-12-25; 70 reports migrated and verified; BUGS.md preserves heading links only; feature backlog remains local; intake template and agent rules use Issues; #9 records owner acceptance of new GUI/TUI name reset |
+| iOS server sections and header feedback | owner request, 2026-12-18 | matching circular native header buttons, server sections, transient scroll indicator | implemented with native list search, standard UIButton/UIMenu behavior, shared header colors, and centered private titles; targeted Rust and iOS 26.4 native checks passed; standard controls installed and accepted by the owner on iPhone; menu dismissal restoration feels too strong and is recorded in backlog; other live acceptance remains pending |
+| iPhone Settings and search feedback | owner feedback of 2026-12-21 | [bounded follow-up](plans/2026-12-21-ios-feedback.md) | implementation merged into master on 2026-12-25; native Send, hidden first search row, native Connection/server details, request-owned Reconnect and inline bridges; independent direct/Tor transport setup; revisioned names and cache refresh with legacy nonempty-name compatibility; owner confirms new GUI/TUI name reset; workspace 2397 passed/16 ignored, full Clippy/build and Simulator build passed; actual Send and isolated search passed on iOS 26.4; intermittent combined search check is #80; remaining live checks stay in Issues |
+| Native iOS interface migration | [owner direction and staged boundary](specs/2026-12-18-ios-native-interface.md) | [Settings and session adapter](plans/2026-12-20-ios-native-settings.md) | stage 1 Settings/session implementation and selected native controls merged into master on 2026-12-25; navigation, Appearance, Connection, Devices and source-bound adapter preserve one Rust session; automated and Simulator evidence recorded in release; remaining owner checks in Issues; next bounded migration stages cover chat list, chat screen and remaining legacy pages; GPUI removal is not complete |
+| iOS automatic Tor recovery | retained foreground recovery through the Tor control thread | live report in [bugs](../../BUGS.md#ios-tor-needs-a-manual-no-bridge-tap-to-recover) | blocked-dial regression fixed; im-app 99 passed; isolated simulator build passed; real onion Simulator cold unlock and two exact-byte echo exchanges passed across automatic network pause/resume; long OS suspension acceptance pending |
+| iOS fractional header bounds | real app regression and edge containment | [check report](../release.md#ios-fractional-header-bounds-fix-of-2026-12-18) | fixed list-button rejection with large text; GUI 538 passed/1 ignored, scoped Clippy and actual app tap passed; 9f97bf8 installed on iPhone without launch; owner acceptance pending |
+| iOS menu placement and invitation results | [selected behavior](specs/2026-12-16-ios-menu-layout-design.md) | [plan](plans/2026-12-16-ios-menu-layout.md) | items 14 and 37 implemented; personal result now plain, square, and full width, with failure above keyboard; GUI 533 passed/1 ignored; seven focused native invitation checks passed; items 33 and 35 implemented; GUI 537 passed/1 ignored, native contract 8 passed and UI 2 passed, iOS bridge check, scoped Clippy, and full Simulator build passed; workspace gate 2330 passed/16 ignored and whole-branch review passed; physical acceptance pending |
+| iOS menu action corrections | [owner-requested behavior](specs/2026-12-16-ios-menu-action-corrections-design.md) | [plan](plans/2026-12-16-ios-menu-action-corrections.md) | implemented items 34 and 36; GUI 530 passed/1 ignored; native menu unit tests 5 passed; physical acceptance pending |
+| Compact iOS connection status | [approved direction](specs/2026-12-16-ios-compact-status-design.md) | [plan](plans/2026-12-16-ios-compact-status.md) | implemented on `feat/ios-usability`; GUI 527 passed/1 ignored; scoped Clippy clean; review fixes checked; physical acceptance pending |
 | Connection and history visibility, all clients | owner approval, 2026-12-13 | [plan](plans/2026-12-13-sync-visibility.md) | implemented 2026-12-13; workspace 2304 passed/16 ignored before review fixes; history 22 passed and GUI 519 passed/1 ignored after fixes; iOS build checked; live mixed-server check pending |
 | Native Invite someone and saved-chat actions | [approved design](specs/2026-12-13-ios-invite-someone-design.md) | [plan](plans/2026-12-13-ios-invite-someone.md) | implemented; workspace 2314 passed/16 ignored, GUI 525 passed/1 ignored, native 15 passed/1 hardware-Escape skip; installed on both requested phones; live acceptance pending |
 | iOS connection status | [approved design](specs/2026-12-13-ios-connection-status-design.md) | [plan](plans/2026-12-13-ios-connection-status.md) | implemented on `feat/ios-connection-status`; workspace 2285 passed/16 ignored before review; late-health review fix passed 426 scoped checks; Clippy clean; online placement restored after owner feedback, GUI 507 passed/1 ignored; simulator build and login icon checked; owner phone check pending |
@@ -62,7 +73,7 @@ state is in the table below.
 | iOS direct-chat Info | reuse the native UIKit navigation flow | [plan](plans/2026-12-11-ios-direct-info.md) | merged to `master` on 2026-12-11; owner accepted iPhone UI; integration `72c2d10`: workspace 2255 passed/16 ignored; iPhone and simulator builds passed |
 | iOS participant screen | native profile and child pages with swipe navigation | [plan](plans/2026-12-10-ios-participant-screen.md) | implemented on `feat/ios-native-participant-screen`; GUI 455 passed/1 ignored; UIKit 8 passed/1 hardware skip; review fix accepted; signed source `70acf8c` installed on iPhone without launch; owner accepted the screen; physical-keyboard check pending; merged to `master`; merged workspace 2134 passed/14 ignored |
 | iOS native participant menus | reuse UIKit style and member permissions | [plan](plans/2026-12-10-ios-native-member-menu.md) | implemented on `fix/ios-native-member-menu`; workspace 2093 passed/14 ignored; dynamic Send GUI 446 passed/1 ignored; new UIKit cases passed; signed dynamic-Send update installed on iPhone without launch; participant entry superseded by the accepted UIKit profile; merged to `master` |
-| iOS native composer | [design](specs/2026-12-08-ios-native-composer-design.md) | [plan](plans/2026-12-08-ios-native-composer.md) | implemented at `4fdd7a3` on `feat/ios-message-menu`; 434 GUI checks passed, one ignored; native composer 8 passed; installed without launch; owner positive iPhone check on 2026-12-08; legacy fixture failures recorded; merged to `master` at `33e1a33` |
+| iOS native composer | [design](specs/2026-12-08-ios-native-composer-design.md) | [plan](plans/2026-12-08-ios-native-composer.md) | implemented at `4fdd7a3` on `feat/ios-message-menu`; 434 GUI checks passed, one ignored; native composer 8 passed; installed without launch; owner positive iPhone check on 2026-12-08; legacy fixture failures recorded; merged to `master` at `33e1a33`; 2026-12-24 system Send follow-up implemented and simulator checked; owner phone acceptance pending |
 | iOS menu keyboard | retain open composer keyboard across message menus | [menu plan](plans/2026-12-08-ios-message-menu.md) | fixed on `feat/ios-message-menu`; native suite 7 passed plus explicit keyboard regression passed; signed iPhone update installed without launch; owner confirmed keyboard retention on 2026-12-08 (`11221a9`); merged to `master` at `33e1a33` |
 | iOS touch focus | keyboard indicators retained; touch indicators hidden | [plan](plans/2026-12-08-ios-touch-focus.md) | implemented on `feat/ios-message-menu`; 427 GUI tests passed, one ignored; signed iPhone update installed without launch; owner touch and external-keyboard recheck pending; merged to `master` at `33e1a33` |
 | iOS native chat-list menu | same UIKit presentation as message menu | [plan](plans/2026-12-08-ios-chat-list-native-menu.md) | implemented on `feat/ios-message-menu`; GUI and native checks passed; signed iPhone update installed; landscape preview-scale fix checked and installed; not launched; owner visual recheck pending; merged to `master` at `33e1a33` |
@@ -126,7 +137,8 @@ state is in the table below.
 ## the next stages
 
 the order: Tor, live checks, the release ([release 0.1](../release.md)).
-the iOS client comes later.
+the iOS client is in release 0.1; native interface migration is in
+progress.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last
@@ -160,7 +172,7 @@ are open. the iOS client is in release 0.1, not in the App Store.
 - [Android client discussion](../android.md) (feasibility note)
 - [release 0.1](../release.md)
 - [backlog](../backlog.md)
-- [defects](../../BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 - [feature map](../features.md)
 - [project instructions](../../AGENTS.md)
 

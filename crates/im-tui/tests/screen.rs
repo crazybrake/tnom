@@ -1175,12 +1175,23 @@ fn the_devices_panel_shows_the_code_and_the_new_device_sas() {
 fn the_devices_panel_lists_the_chats_that_wait() {
     let (mut state, mut ui) = devices_state();
     state.snapshot.transfers = vec![
-        TransferView { chat: "ann".into(), state: TransferState::Soon },
         TransferView {
+            device: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            progress: im_core::client::TransferProgress::Offered,
+            chat: "ann".into(),
+            state: TransferState::Soon,
+        },
+        TransferView {
+            device: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            progress: im_core::client::TransferProgress::Waiting,
+
             chat: "bob".into(),
             state: TransferState::OldPeer("carol".into()),
         },
         TransferView {
+            device: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            progress: im_core::client::TransferProgress::Waiting,
+
             chat: "dan".into(),
             state: TransferState::ReadOnly,
         },

@@ -1,7 +1,9 @@
 //! One mailbox for each gateway of a profile, opened at first use.
 
 use super::{gateway::GatewayId, state::State, ConnectionInfo, Problem};
-use crate::mailbox::{is_tor_wait, Mailbox, ServiceError};
+use crate::mailbox::{
+    is_connection_pending, is_tor_wait, Mailbox, ServiceError,
+};
 use anyhow::{anyhow, Result};
 use im_wire::{Code, LogId, Operation, Reply};
 use std::{
@@ -20,6 +22,32 @@ pub trait Connector: Send {
         &mut self,
         connection: &ConnectionInfo,
     ) -> Result<Box<dyn Mailbox>>;
+
+    /// Background passes may defer dials; explicit RPCs keep waiting.
+    fn background(&mut self, _enabled: bool) {}
+
+    /// Start independent transport dials without sending profile data.
+    fn prepare(&mut self, _connections: &[ConnectionInfo]) {}
+
+    /// A dial completed since the last check.
+    fn changed(&mut self) -> bool {
+        false
+    }
+
+    /// Cancel pending dials on pause; old attempts cannot resume later.
+    fn pause(&mut self) {}
+
+    fn forget(&mut self, _connection: &ConnectionInfo) {}
+
+    fn retry(&mut self, _connection: &ConnectionInfo) {}
+
+    /// A private operation must get a new, unshared connection.
+    fn apart(
+        &mut self,
+        connection: &ConnectionInfo,
+    ) -> Result<Box<dyn Mailbox>> {
+        self.connect(connection)
+    }
 }
 
 impl<F> Connector for F
@@ -59,6 +87,7 @@ struct Watched {
     down: bool,
     /// The gateway was down because Tor is not ready.
     tor_wait: bool,
+    pending: bool,
     /// A request got a reply since the start of the pass.
     answered: bool,
     /// The features that the server named in its `hello`, asked at
@@ -92,6 +121,7 @@ impl Mailbox for Watched {
             Err(error) if is_down(error) => {
                 self.down = true;
                 self.tor_wait |= is_tor_wait(error);
+                self.pending |= is_connection_pending(error);
             }
             Err(_) => {}
             Ok(_) => self.answered = true,
@@ -110,6 +140,7 @@ impl Mailbox for Watched {
                 Err(error) if is_down(error) => {
                     self.down = true;
                     self.tor_wait |= is_tor_wait(error);
+                    self.pending |= is_connection_pending(error);
                 }
                 Err(_) => {}
                 Ok(_) => self.answered = true,
@@ -132,6 +163,7 @@ pub(super) struct Mailboxes {
     refused: BTreeSet<GatewayId>,
     /// The gateways whose connect failed because Tor is not ready.
     tor_waits: BTreeSet<GatewayId>,
+    pending: BTreeSet<GatewayId>,
     /// In a pass, a gateway that is down gets no more requests.
     pass: bool,
     /// At least one gateway gave a reply in the last pass.
@@ -140,6 +172,32 @@ pub(super) struct Mailboxes {
 }
 
 impl Mailboxes {
+    pub fn retry(&mut self, connection: &ConnectionInfo) {
+        self.connector.retry(connection);
+    }
+    pub fn background(&mut self, enabled: bool) {
+        self.connector.background(enabled);
+    }
+
+    pub fn prepare(&mut self, state: &State) {
+        let connections: Vec<_> = state
+            .gateways
+            .iter()
+            .filter(|g| !self.open.contains_key(&g.id))
+            .map(|g| g.connection.clone())
+            .collect();
+        self.connector.prepare(&connections);
+    }
+
+    pub fn changed(&mut self) -> bool {
+        self.connector.changed()
+    }
+
+    pub fn pause(&mut self) {
+        self.connector.pause();
+        self.open.clear();
+        self.confirmed.clear();
+    }
     pub fn new(connector: Box<dyn Connector>) -> Self {
         Self {
             connector,
@@ -147,6 +205,7 @@ impl Mailboxes {
             deadline: None,
             refused: BTreeSet::new(),
             tor_waits: BTreeSet::new(),
+            pending: BTreeSet::new(),
             pass: false,
             last_answered: false,
             confirmed: BTreeMap::new(),
@@ -227,6 +286,9 @@ impl Mailboxes {
             open.connection.endpoint != connection.endpoint
                 || open.connection.pin != connection.pin
         }) {
+            if let Some(open) = self.open.get(&id) {
+                self.connector.forget(&open.connection);
+            }
             self.open.remove(&id);
         }
         if !self.open.contains_key(&id) {
@@ -236,6 +298,9 @@ impl Mailboxes {
                     self.refused.insert(id);
                     if is_tor_wait(&error) {
                         self.tor_waits.insert(id);
+                    }
+                    if is_connection_pending(&error) {
+                        self.pending.insert(id);
                     }
                     return Err(error);
                 }
@@ -250,6 +315,7 @@ impl Mailboxes {
                     connection: connection.clone(),
                     down: false,
                     tor_wait: false,
+                    pending: false,
                     answered: false,
                     features: None,
                     fetched: BTreeMap::new(),
@@ -298,7 +364,19 @@ impl Mailboxes {
         id: GatewayId,
     ) -> Result<Box<dyn Mailbox>> {
         let connection = &state.gateway(id)?.connection;
-        let mut mailbox = self.connector.connect(connection)?;
+        let mut mailbox = match self.connector.apart(connection) {
+            Ok(mailbox) => mailbox,
+            Err(error) => {
+                self.refused.insert(id);
+                if is_tor_wait(&error) {
+                    self.tor_waits.insert(id);
+                }
+                if is_connection_pending(&error) {
+                    self.pending.insert(id);
+                }
+                return Err(error);
+            }
+        };
         if self.deadline.is_some() {
             mailbox.set_deadline(self.deadline);
         }
@@ -307,10 +385,16 @@ impl Mailboxes {
 
     /// Drops a removed or unsaved gateway and its transient failures.
     pub fn forget(&mut self, id: GatewayId) {
+        if let Some(mailbox) = self.open.get(&id) {
+            self.connector.forget(&mailbox.connection);
+        } else if let Some(connection) = self.confirmed.get(&id) {
+            self.connector.forget(connection);
+        }
         self.open.remove(&id);
         self.confirmed.remove(&id);
         self.refused.remove(&id);
         self.tor_waits.remove(&id);
+        self.pending.remove(&id);
     }
 
     /// A connect or a request to this gateway failed with a network
@@ -364,8 +448,12 @@ impl Mailboxes {
         );
         let down = ids
             .map(|id| {
+                let pending = self.pending.contains(id)
+                    || self.open.get(id).is_some_and(|m| m.pending);
                 let problem = if tor_waits.contains(id) {
                     Problem::WaitingForTor
+                } else if pending {
+                    Problem::Connecting
                 } else {
                     Problem::Unavailable
                 };
@@ -388,11 +476,13 @@ impl Mailboxes {
     fn clear(&mut self) {
         self.refused.clear();
         self.tor_waits.clear();
+        self.pending.clear();
         for mailbox in self.open.values_mut() {
             mailbox.fetched.clear();
             mailbox.writes.clear();
             mailbox.down = false;
             mailbox.tor_wait = false;
+            mailbox.pending = false;
             mailbox.answered = false;
         }
     }
@@ -495,6 +585,48 @@ mod tests {
                 }) as Box<dyn Mailbox>)
             })
         }
+    }
+
+    #[test]
+    fn pause_requires_a_new_reply_and_a_new_mailbox() {
+        let probes = Probes::new();
+        let mut mailboxes = Mailboxes::new(probes.connector());
+        let state = state(1);
+        mailboxes.start_pass();
+        mailboxes
+            .get(&state, 0)
+            .unwrap()
+            .request(Operation::Hello {})
+            .unwrap();
+        mailboxes.end_pass();
+        assert!(mailboxes.confirmed(0, &connection(1)));
+        mailboxes.pause();
+        assert!(!mailboxes.confirmed(0, &connection(1)));
+        mailboxes.start_pass();
+        mailboxes.get(&state, 0).unwrap();
+        mailboxes.end_pass();
+        assert!(!mailboxes.confirmed(0, &connection(1)));
+        assert_eq!(probes.endpoints.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn pending_private_dial_is_not_a_confirmed_or_failed_reply() {
+        struct Pending;
+        impl Connector for Pending {
+            fn connect(
+                &mut self,
+                _: &ConnectionInfo,
+            ) -> Result<Box<dyn Mailbox>> {
+                Err(crate::mailbox::ConnectionPending.into())
+            }
+        }
+        let mut mailboxes = Mailboxes::new(Box::new(Pending));
+        mailboxes.start_pass();
+        assert!(mailboxes.apart(&state(1), 0).is_err());
+        let problems = mailboxes.end_pass();
+        assert_eq!(problems.get(&0), Some(&Problem::Connecting));
+        assert!(!mailboxes.last_answered());
+        assert!(!mailboxes.confirmed(0, &connection(1)));
     }
 
     #[test]

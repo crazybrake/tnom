@@ -79,7 +79,7 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     [self nameInvitation];
     [self chooseInvitationServer:1];
     [self.app.buttons[@"invite-primary"] tap];
-    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+    XCTAssertTrue([self.app.staticTexts[@"group-invitation-code"]
         waitForExistenceWithTimeout:5]);
     XCTAssertTrue(self.app.buttons[@"invite-share"].exists);
     [self.app.buttons[@"Copy"] tap];
@@ -110,17 +110,28 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
 - (void)testInvitationFailureRetainsFields {
     [self nameInvitation];
     [self chooseInvitationServer:1];
+    [self.app.textFields[@"invite-name-input"] tap];
+    XCTAssertTrue([self.app.keyboards.firstMatch
+        waitForExistenceWithTimeout:3]);
     [self.app.buttons[@"invite-primary"] tap];
     XCTAssertTrue(
         [self.app.staticTexts[@"Could not create invitation; try again."]
             waitForExistenceWithTimeout:5]);
+    XCUIElement *failure = self.app.staticTexts[
+        @"Could not create invitation; try again."];
+    XCTAssertTrue(failure.hittable);
+    [self.app.textFields[@"invite-name-input"] tap];
+    XCTAssertTrue([self.app.keyboards.firstMatch
+        waitForExistenceWithTimeout:3]);
+    XCTAssertLessThan(CGRectGetMaxY(failure.frame),
+                      CGRectGetMinY(self.app.keyboards.firstMatch.frame));
     XCTAssertEqualObjects(self.app.textFields[@"invite-name-input"].value,
                           @"Friend");
     XCTAssertEqualObjects(
         self.app.staticTexts[@"invite-server-name"].label,
         @"First server");
     [self.app.buttons[@"invite-primary"] tap];
-    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+    XCTAssertTrue([self.app.staticTexts[@"group-invitation-code"]
         waitForExistenceWithTimeout:5]);
 }
 - (void)testInvitationKeyboardTabOrder {
@@ -167,14 +178,47 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     XCUIElement *field = self.app.textFields[@"invite-name-input"];
     [field tap];
     [field typeText:@"Friend\n"];
-    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+    XCTAssertTrue([self.app.staticTexts[@"group-invitation-code"]
         waitForExistenceWithTimeout:5]);
+    XCUIElement *code = self.app.staticTexts[@"group-invitation-code"];
+    XCUIElement *qr = self.app.images[@"group-invitation-qr"];
+    XCTAssertTrue([qr waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(code.hittable);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(code.frame),
+                             CGRectGetMinY(qr.frame));
+    XCTAssertEqualWithAccuracy(qr.frame.size.width,
+                               qr.frame.size.height, 1);
+    XCTAssertGreaterThanOrEqual(qr.frame.size.width,
+                                self.app.frame.size.width - 40);
+    XCTAssertEqual(self.app.cells.count, 0);
+
+}
+- (void)testInvitationResultLandscape {
+    NSPredicate *wide = [NSPredicate predicateWithBlock:
+        ^BOOL(id object, NSDictionary *bindings) {
+            return self.app.frame.size.width > self.app.frame.size.height;
+        }];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[
+        [[XCTNSPredicateExpectation alloc] initWithPredicate:wide
+                                                   object:self.app]]
+        timeout:5], XCTWaiterResultCompleted);
+    [self chooseInvitationServer:1];
+    [self nameInvitation];
+    [self.app.buttons[@"invite-primary"] tap];
+    XCUIElement *qr = self.app.images[@"group-invitation-qr"];
+    XCTAssertTrue([qr waitForExistenceWithTimeout:5]);
+    XCTAssertEqualWithAccuracy(qr.frame.size.width,
+                               qr.frame.size.height, 1);
+    XCTAssertTrue(qr.hittable);
+    XCTAssertLessThanOrEqual(CGRectGetMaxY(qr.frame),
+                             CGRectGetMaxY(self.app.frame));
+    [self capture:@"invite-result-landscape"];
 }
 - (void)testInvitationShareUsesSystemSheet {
     [self nameInvitation];
     [self chooseInvitationServer:1];
     [self.app.buttons[@"invite-primary"] tap];
-    XCTAssertTrue([self.app.textViews[@"group-invitation-code"]
+    XCTAssertTrue([self.app.staticTexts[@"group-invitation-code"]
         waitForExistenceWithTimeout:5]);
     [self.app.buttons[@"invite-share"] tap];
     XCTAssertTrue([self.app.otherElements[@"ActivityListView"]
@@ -251,7 +295,8 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
 }
 - (void)testCreationSelectAliasCreateAndShare {
     XCUIElement *field = self.app.textFields[@"group-name-input"];
-    XCTAssertTrue([self.app.keyboards.firstMatch waitForExistenceWithTimeout:3]);
+    XCTAssertTrue([self.app.keyboards.firstMatch
+        waitForExistenceWithTimeout:3]);
     [field typeText:@"Test group"];
     XCTAssertFalse(self.app.buttons[@"group-creation-primary"].enabled);
     [self.app.cells[@"group-server-choice"] tap];
@@ -266,7 +311,8 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     [self.app.cells[ServerElement(@"creation-server", 2)] tap];
     XCTAssertTrue([self.app.navigationBars[@"Create group"] waitForExistenceWithTimeout:3]);
     XCTAssertEqualObjects(field.value, @"Test group");
-    XCTAssertTrue([self.app.keyboards.firstMatch waitForExistenceWithTimeout:3]);
+    XCTAssertTrue([self.app.keyboards.firstMatch
+        waitForExistenceWithTimeout:3]);
     XCTAssertTrue(self.app.staticTexts[@"Friends"].exists);
     XCTAssertTrue(self.app.buttons[@"group-creation-primary"].enabled);
     [self capture:@"Create group with chosen alias"];
@@ -372,7 +418,8 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     XCTAssertEqual(rotated, XCTWaiterResultCompleted);
     XCUIElement *field = self.app.textFields[@"group-name-input"];
     [field typeText:@"Landscape group"];
-    XCTAssertTrue([self.app.keyboards.firstMatch waitForExistenceWithTimeout:3]);
+    XCTAssertTrue([self.app.keyboards.firstMatch
+        waitForExistenceWithTimeout:3]);
     [self.app.cells[@"group-server-choice"] tap];
     [self.app.cells[ServerElement(@"creation-server", 1)] tap];
     XCTAssertEqualObjects(field.value, @"Landscape group");
@@ -444,6 +491,27 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     XCTAssertTrue([self.app.navigationBars[@"Info"]
         waitForExistenceWithTimeout:3]);
     XCTAssertFalse(self.app.buttons[@"Send"].exists);
+}
+- (void)testGroupOwnNameCanBeClearedAndReopened {
+    [self.app.cells[@"group-info-51"] tap];
+    XCUIElement *field = self.app.textFields[@"group-info-name"];
+    XCTAssertTrue([field waitForExistenceWithTimeout:3]);
+    XCTAssertEqualObjects(field.value, @"Tony");
+    [field tap];
+    [field typeText:[@"" stringByPaddingToLength:4
+        withString:XCUIKeyboardKeyDelete startingAtIndex:0]];
+    [self.app.navigationBars.buttons[@"Save"] tap];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"group-info-51"] tap];
+    XCTAssertTrue([field waitForExistenceWithTimeout:3]);
+    // An empty UITextField exposes its placeholder as its value.
+    XCTAssertEqualObjects(field.value, @"group-info-name");
+    [field typeText:@"New name\n"];
+    XCTAssertTrue([self.app.navigationBars[@"Info"]
+        waitForExistenceWithTimeout:3]);
+    [self.app.cells[@"group-info-51"] tap];
+    XCTAssertEqualObjects(field.value, @"New name");
 }
 - (void)testGroupMemberReturnsToGroup {
     [self.app.cells[@"group-info-56"] tap];

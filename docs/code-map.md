@@ -209,6 +209,14 @@ iOS). `im-app` uses `im-server` only in its tests.
 
 ## im-app
 
+- [`connections.rs`](../crates/im-app/src/connections.rs): independent
+  transport dials, cancellation, private streams, and dial backoff.
+
+- [`native_settings.rs`](../crates/im-app/src/native_settings.rs): native
+  Settings presentation, source-bound authorization, and worker results.
+- [`native_settings/codec.rs`](../crates/im-app/src/native_settings/codec.rs):
+  bounded JSON snapshots, request validation, and source-bound list pages.
+
 - [`lib.rs`](../crates/im-app/src/lib.rs): the application layer, with no
   terminal types.
 - [`state.rs`](../crates/im-app/src/state.rs): `State`, phases, panels,
@@ -277,6 +285,10 @@ iOS). `im-app` uses `im-server` only in its tests.
   first start and of a join.
 
 ## im-gui
+
+- [`model/preferences.rs`](../crates/im-gui/src/model/preferences.rs):
+  serial background writer for native theme and iOS identity preferences;
+  each caller owns its completion channel.
 
 the crate body exists only on macOS. `model/` is pure and has no GPUI
 types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
@@ -353,6 +365,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   window, the code warning switch, and the Tor section.
 - [`views/tor.rs`](../crates/im-gui/src/views/tor.rs): the Tor section: its
   state and the bridges, in Devices.
+- [native header binding](../crates/im-gui/src/views/header_menu.rs):
+  stable source tokens, bounds, permissions, and header action routing.
 - [`views/chat_menu.rs`](../crates/im-gui/src/views/chat_menu.rs),
   [`toast.rs`](../crates/im-gui/src/views/toast.rs),
   [`about.rs`](../crates/im-gui/src/views/about.rs),
@@ -382,8 +396,33 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   check.
 - [`tools/gui-stand/`](../tools/gui-stand/README.md): the GUI check with
   live data.
+- [Makefile](../Makefile): separate iPhone build/sign/install commands.
+- [iPhone installer](../apps/ios/install.sh): private target selection,
+  signing preparation, and verified install-only operation without launch.
+- [installer tests](../apps/ios/tests/test_install.py): local target and
+  command-boundary checks without a device.
 - [iOS Rust bridge][ios-bridge]: presents the shared GUI and turns
   UIKit lifecycle and gesture callbacks into session and view actions.
+- [iOS Settings](../apps/ios/native/Settings.m) and
+  [interface](../apps/ios/native/Settings.h): grouped native navigation,
+  stable controller updates, separate server list/details, key-bound
+  Reconnect, Tor bridge child page, inline names, window theme,
+  source-aware Back navigation, and lock dismissal.
+- [Settings Devices](../apps/ios/native/SettingsDevices.m) and
+  [interface](../apps/ios/native/SettingsDevices.h): device identity,
+  password/biometric forms, expiring QR, SAS, history, and transfers.
+- [Settings ABI](../apps/ios/rust/src/settings.rs): borrows the existing
+  session and gates inactive, locked, or stale native sources.
+- [Settings contract tests](../apps/ios/tests/settings/SettingsContractTests.m)
+  and [UI tests](../apps/ios/tests/settings/SettingsUITests.m): native
+  navigation, lock during a push, and passive notification consent.
+  [runner](../apps/ios/test-settings.sh).
+- [server contract tests](../apps/ios/tests/settings/ServersContractTests.m)
+  and [server UI tests](../apps/ios/tests/settings/ServersUITests.m): list
+  layout, detail isolation, stable keys, name editing, and navigation.
+- [actual-host Settings checks](../apps/ios/tests/settings/SettingsActualHostTests.m)
+  and [runner](../apps/ios/test-settings-host.sh): separate disposable app
+  container, draft retention, incoming bytes, and reconnect recovery.
 - [iOS platform adapter][ios-platform]: implements shared clipboard
   and Keychain calls through the native host.
 - [iOS view helpers][ios-mobile]: enable phone policy in the shared GUI.
@@ -440,6 +479,13 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   [header](../apps/ios/native/MessageMenu.h): native context interaction,
   message, chat-row, and participant previews, bounded C ABI, primary
   context controls, actions, and cleanup.
+- [iOS header menus](../apps/ios/native/HeaderMenus.m) and
+  [interface](../apps/ios/native/HeaderMenus.h): visible circular native
+  system buttons, standard UIKit menus and press behavior, native chat-list
+  search, shared-theme colors, keyboard activation, source invalidation,
+  and cleanup.
+  [contract tests](../apps/ios/tests/message-menu/HeaderMenusTests.m) check
+  visibility and permitted menu items.
 - [iOS message-menu host](../apps/ios/tests/message-menu/main.m),
   [contract tests](../apps/ios/tests/message-menu/MessageMenuTests.m), and
   [UI tests](../apps/ios/tests/message-menu/MessageMenuUITests.swift):
@@ -489,6 +535,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 
 ## documents
 
+- [bug report template](../.github/ISSUE_TEMPLATE/bug_report.md): GitHub
+  bug intake; GitHub Issues holds reports and acceptance.
+
 - [publication](publication.md): source export and private audit
   boundaries.
 - [licensing](licensing.md): MIT, dependency inventory, and distribution
@@ -500,8 +549,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [protocol](protocol.md), [storage](storage.md),
   [threat model](threat-model.md), [standards](standards.md): the reference
   documents.
-- [backlog](backlog.md): open work with no plan. [defects](../BUGS.md):
-  open defects found on live devices.
+- [backlog](backlog.md): features and technical follow-ups with no plan.
+  [GitHub Issues](https://github.com/crazybrake/tnom/issues): bugs.
+  [former defect headings](../BUGS.md): migration links, not bug status.
 - [plans and designs](superpowers/README.md): the stages, their state, the
   next step. `specs/` and `plans/` hold the designs and plans by date.
 - [`docs/adr/`](adr/): decision records.

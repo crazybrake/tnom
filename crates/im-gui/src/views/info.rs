@@ -720,6 +720,19 @@ pub fn status_lines(state: &AppState) -> Vec<(String, String)> {
     lines
 }
 
+/// Extra phone detail formerly shown in the compact header.
+fn phone_tor_status(state: &AppState) -> Option<(String, String)> {
+    let value = match &state.tor {
+        im_app::state::TorStatus::Off => return None,
+        im_app::state::TorStatus::Connecting(progress) => {
+            format!("Connecting… {}%", (*progress).min(100))
+        }
+        im_app::state::TorStatus::Ready => "Connected".into(),
+        im_app::state::TorStatus::Failed(_) => "Connection failed".into(),
+    };
+    Some(("Tor".into(), value))
+}
+
 /// The question after a leave that could not reach the server of the
 /// chat: delete the chat on this device only, or keep it.
 pub fn delete_here_sheet(
@@ -771,7 +784,9 @@ pub fn status_sheet(
     cx: &App,
 ) -> Option<AnyElement> {
     let state = &bridge.read(cx).session.state;
-    if !matches!(state.view_in(view).panel, Panel::Status) {
+    if cx.has_global::<crate::mobile::NativeSettings>()
+        || !matches!(state.view_in(view).panel, Panel::Status)
+    {
         return None;
     }
     let muted = cx.theme().muted_foreground;
@@ -783,7 +798,11 @@ pub fn status_sheet(
     );
     let (mut card, close) = super::sheet_with_close("Status", close, cx);
     card = card.debug_selector(|| "sync-status-sheet".into());
-    for (name, value) in status_lines(state) {
+    let mut lines = status_lines(state);
+    if crate::mobile::is_phone(cx) {
+        lines.extend(phone_tor_status(state));
+    }
+    for (name, value) in lines {
         if crate::mobile::is_phone(cx)
             && matches!(name.as_str(), "Profile" | "Identity" | "Version")
         {
@@ -828,8 +847,30 @@ pub fn status_sheet(
 
 #[cfg(test)]
 mod tests {
-    use super::status_lines;
+    use super::{phone_tor_status, status_lines};
     use crate::model::fixtures::state;
+
+    #[test]
+    fn status_includes_tor_bootstrap_progress() {
+        let mut state = state(Vec::new());
+        state.tor = im_app::state::TorStatus::Connecting(37);
+        assert!(!status_lines(&state)
+            .iter()
+            .any(|(name, _)| name == "Tor"));
+        assert_eq!(
+            phone_tor_status(&state),
+            Some(("Tor".into(), "Connecting… 37%".into()))
+        );
+        state.tor =
+            im_app::state::TorStatus::Failed("private diagnostic".into());
+        assert_eq!(
+            phone_tor_status(&state),
+            Some(("Tor".into(), "Connection failed".into()))
+        );
+        assert!(!status_lines(&state)
+            .iter()
+            .any(|(_, text)| text.contains("private diagnostic")));
+    }
 
     #[test]
     fn status_has_the_profile_server_count_and_version() {

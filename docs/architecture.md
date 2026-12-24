@@ -67,8 +67,9 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
 
 ## the connections of a client
 
-- the client keeps one TLS connection to each gateway of its profile, made
-  at the first request of a pass and kept while it works (`Mailboxes` in
+- the client keeps one TLS connection to each gateway of its profile,
+  opened before background sync in app workers or at first use by a direct
+  core caller, and kept while it works (`Mailboxes` in
   `crates/im-core/src/client/gateways.rs`). the TLS key of the server is
   pinned; the profile holds the pin.
 - some requests go on a new connection of their own (`Mailboxes::apart`),
@@ -83,6 +84,16 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
 - all network calls of the client block: rustls over a blocking
   `TcpStream`. the client core has no async runtime; the server does
   (tokio).
+- app workers start independent transport dials before background sync.
+  each endpoint and pin has one pending normal dial; private operations use
+  a separate, consume-once stream. the pass skips unfinished dials without
+  sending an RPC, then wakes when a dial completes. a direct server can
+  confirm its own response while Tor is still connecting. RPCs, profile
+  transactions, and their results remain serialized.
+- dial failures use per-connection exponential backoff from one to thirty
+  seconds. explicit Send bypasses its own server's dial backoff. pause
+  cancels pending children and clears open mailboxes and confirmation;
+  resetting the parent cancellation cannot revive a cancelled child.
 - the address of a gateway decides its path (`connect_cancellable` in
   `crates/im-net/src/tls.rs`). an onion host goes to the `OnionDialer` of
   the connection, with a deadline of at least `BOOTSTRAP_WAIT` (60 s); the
@@ -117,6 +128,12 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   (`SleepWatch`); a gap of 30 s or more (`SLEPT_AFTER`) stops a running Tor
   (`Tor::restart`), and the next dial makes a new one with the same
   bridges. a dial that waits goes to the new Tor.
+- a retained open session returning to the foreground sends
+  `TorControl::Resume` directly to `tor-status`, independently of the
+  worker queue. the old dialer stops; the next dial uses the same bridge
+  mode. repeated active notifications do not restart it. a simultaneous
+  sleep-clock wake does not cause a second restart. this adds no UI-thread
+  wait.
 - a bridge choice does not wait for the pass of the worker: the session
   sends it to `tor-status` (`TorChoice`), which restarts Tor at once and
   off the UI thread, and the screens show it at once. a dial that waits in
@@ -150,6 +167,79 @@ no network revocation, thread, timer, or own-device sync record.
 
 ## the worker and the screens
 
+opening a writable client profile refreshes the derived own-name cache from
+available ready-group MLS state. this local step precedes the first
+snapshot and makes no network request. it prevents an old reader's saved
+hint from surviving an update after the signed group state already changed.
+
+native iOS Settings uses a toolkit-independent `SettingsFlow` in `im-app`.
+it borrows the existing session and owns a separate view, flow token, and
+profile generation. typed worker commands return a matching view/request
+result without completing unrelated actions. closing a flow removes its
+secret output; an outstanding command stays owned until its reply. lock
+invalidates the generation. ordinary snapshots contain no password or link
+code. the transitional iOS ABI reaches this adapter through the existing
+bridge; only that host layer still needs GPUI. native navigation covers
+shared input while session polling continues. the hidden main chat cannot
+mark incoming messages read. list pages carry the flow and collection
+revision, so a changed collection restarts its page and rejects an old
+cursor. snapshots do not notify GPUI observers just because UIKit read
+unchanged data.
+
+the native host intercepts both Devices and header Status requests. its
+source token binds the session generation and destination, so a stale
+Devices source cannot open Connection. header entry pushes Connection
+without an intermediate Settings page, so Back returns to its source. menu
+entry retains the Settings hierarchy. the native host suppresses the old
+GPUI Status sheet. desktop and standalone GPUI keep that sheet. the
+Connection page is only a server list; onion details contain the bridge
+controls directly. routing by server address is unchanged. native iOS
+disables automatic bridge fallback once at session startup; an off
+Snowflake switch must not enable itself later. the shared Tor controller
+keeps automatic fallback enabled by default for other clients.
+
+native Settings applies the existing saved theme to its host window before
+navigation, then follows successful preference changes. inline server-name
+edits remain open until their own request completes; errors keep the draft.
+Reconnect uses a native table action row with a standard accessory spinner
+and an outcome footer; there is no separate button overlay. native value
+rows use the same trait-aware font and paragraph style for measurement and
+display. status changes and Dynamic Type changes invalidate row heights
+without animation; hidden pages defer that layout until shown. these
+presentation updates do not issue new worker or transport commands.
+
+native server details retain the selected pinned server key independently
+of list pagination. removed keys produce a missing-server screen and cannot
+select a reused storage slot. Reconnect is a typed worker request;
+execution resolves the current key, drops only its cached mailbox and
+health, resets that server's watcher, and schedules sync without changing
+bridges, credentials, or chats. it does not interrupt an operation already
+running on the shared worker. its pending worker request now spans the
+actual sync pass. success requires confirmation from the selected server; a
+temporary WaitingForTor keeps the request pending through the normal Tor
+startup budget. cancellation on network pause finishes it as paused. the
+native page correlates its spinner and retained outcome to that request, so
+another settings completion cannot finish the indication. local-name
+changes use the same stable key and the existing encrypted alias storage.
+
+device authorization keeps a distinct form request and output owner.
+cancelled child forms cannot display late results. a wrong password keeps
+the form valid for an explicit retry. link output is read separately from
+JSON and must match the owned worker result and the unexpired core code.
+saved-password biometric reads use a background thread and a reply channel;
+the host validates flow and form again before submission. transfer views
+carry the destination leaf and computed progress, with no stored or wire
+change. a system Devices request has a native entry source even without an
+active chat; the real iOS host suppresses the old GPUI Devices surface.
+
+native iOS theme persistence runs on one serial preference writer beside
+`GuiSettings`. iOS identity preference writes use that writer too; no lock
+is held during disk work. each submission has its own reply channel. the
+host polls completion without waiting and applies a theme only after a
+successful save. closed flows do not receive late errors. bridge choices
+have a separate latest-request owner, so a waiting device operation does
+not block the independent Tor control path or lose its own completion.
+
 the worker sends `Event::Connecting(true)` before each `Client::sync` and
 `Event::Connecting(false)` after it, including cancelled or failed passes.
 `AppState::connecting` records this in-memory attempt boundary. a new open
@@ -162,7 +252,10 @@ matching acknowledgment arrives, late health updates cannot confirm the
 connection and old attempt-start events are ignored. session pause clears
 progress immediately; lock and stop clear it too. iOS combines the active
 pass with per-server snapshot health. a normal sync of an online server
-does not show reconnection. the indication adds no network call, timer,
+does not show Connecting. iOS renders the same Connecting label during
+active attempts and retry waits, inside existing header space. Status
+retains detailed reasons. fixed indicator slots and a single subtitle line
+keep header geometry stable. the indication adds no network call, timer,
 thread, stored field, or retry schedule change.
 
 all clients use `im-app::sync_status` for per-server and history text.
@@ -362,9 +455,13 @@ on iOS, the message composer is a visible UIKit text view over a GPUI
 layout anchor. UIKit owns editing positions and marked text. the native
 adapter sends full UTF-8 edits with a document token, replacement revision,
 and increasing edit sequence to the current Rust composer. the session
-continues to own per-chat drafts and send rules. the Send button queues a
-native flush; UIKit commits composition before the existing preview-send
-path runs. ordinary model sync does not replace the native document.
+continues to own per-chat drafts and send rules. a system UIKit Send button
+over a separate layout anchor owns press feedback and touch activation. the
+snapshot supplies its bounds and enabled state. a touch is bound to the
+source document token and revision, so a chat change during the press
+cannot send in the next chat. UIKit commits composition before the existing
+preview-send path runs. keyboard sends use the same path. ordinary model
+sync does not replace the native document.
 
 existing main-thread host frame and poll callbacks read metadata and update
 native bounds/style. text is copied from Rust only for document
@@ -380,6 +477,45 @@ absent; its final cleanup can still save the latest draft. Enter cannot
 request a send or open a code-warning sheet while read-only. the app also
 refuses a late send for Expired as a closed chat, not pending setup.
 Pending retains its normal setup behavior. no new timer or worker is added.
+
+iOS header menus use native buttons over the painted GPUI header triggers.
+the main-thread bridge reads a bounded snapshot with a source token,
+rectangle, title, and action masks. unchanged polls retain the token. the
+Rust action callback rechecks the current visible chat, bounds, phase, and
+permissions before consuming it. source containment compares rectangle
+edges, preserving fractional layout dimensions without intersection
+rounding. navigation, lock, or a hidden source removes the button and
+dismisses the menu. UIKit keeps no messaging state and does not issue
+network requests. keyboard activation is queued to the same native
+presenter. each trigger is a standard system UIButton with UIMenu as its
+primary action. UIKit owns its highlighting and menu lifecycle. there is no
+separate presenter button or custom highlight implementation. a palette
+snapshot takes the button colors from the same theme as the rendered
+header, preserving color when navigation hides the native control.
+unchanged polls do not reset button configuration, geometry, or enabled
+state. an inactive revealed search row keeps the header menu. active list
+search replaces the header and hides that menu.
+
+the iOS chat-list search has separate revealed and active states. the
+inactive row is virtual item zero, initially above the visible scroll
+position. it shares list scrolling, not an outer pinned layout block. short
+lists keep enough trailing extent to hide that first row. the keyboard
+cursor uses the matching virtual row offset. the hidden-top anchor survives
+keyboard and viewport changes through layout callbacks. a pull at the top,
+or a tap on Chats, reveals a system UIButton styled as a search row at the
+start of the scrolling content, without focus or a filter change. pressing
+it activates the UISearchBar in the header. the native snapshot carries the
+bounds, clip viewport, filter, and active flag; inactive rows reject
+edit/submit events. the native row clips at the fixed list viewport and
+forwards contacts to the existing GPUI scroller. a drag cancels button
+activation but retains the contact until it ends. UIKit owns press
+feedback, selection, marked text, clear, and keyboard input. edits update
+the existing Rust filter; Return opens the first result, and Cancel or Esc
+clears and closes search. Back/Esc hides an inactive row too. the native
+pull recognizer dismisses active header search only; ordinary list
+scrolling reveals and hides the inactive row. navigation and lock remove
+native controls. no timer or I/O is added; desktop search keeps its
+existing path.
 
 ## one sync pass
 
@@ -520,8 +656,9 @@ server".
 
 - the server: one global lock for all requests (one at a time); the
   connections are tasks.
-- the client: the worker blocks on the network and on the vault for the
-  whole pass; a slow gateway delays the commands that wait behind it.
+- the client: the worker blocks on the network and on the vault for the RPC
+  work of a pass; a slow RPC delays commands behind it. pending transport
+  setup runs separately and does not hold up other servers.
 - the client core stays synchronous: a pass blocks the worker, and a
   watcher is a thread with a blocking connection. an async client core
   (part 2 of the async I/O stage) is out of release 0.1

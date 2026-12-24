@@ -61,6 +61,11 @@ pub struct Shell {
     dragging: bool,
     place: Option<WindowPlace>,
     pub(crate) header_focus: FocusHandle,
+    pub(crate) status_focus: FocusHandle,
+    pub(super) header_menu_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    pub(super) header_menus:
+        [Option<super::header_menu::HeaderMenuTarget>; 2],
     /// The open chat menu and its place.
     pub(crate) menu: Option<(Entity<PopupMenu>, Point<Pixels>, Anchor)>,
     /// The chat of the open chat menu.
@@ -288,6 +293,10 @@ impl Shell {
                         {
                             return;
                         }
+                        if crate::mobile::native_header_menus(cx) {
+                            this.present_header_menu(1, window, cx);
+                            return;
+                        }
                         let at = *at;
                         this.new_chat.update(cx, |n, cx| {
                             n.open_menu(at, window, cx)
@@ -357,6 +366,9 @@ impl Shell {
             dragging: false,
             place: None,
             header_focus: cx.focus_handle(),
+            status_focus: cx.focus_handle(),
+            header_menu_bounds: Default::default(),
+            header_menus: Default::default(),
             menu: None,
             menu_chat: None,
             action_forms_watch: None,
@@ -641,7 +653,8 @@ impl Shell {
                 cx,
             );
         }
-        if crate::mobile::is_phone(cx) && self.sidebar.read(cx).search_open
+        if crate::mobile::is_phone(cx)
+            && self.sidebar.read(cx).search_revealed()
         {
             self.sidebar
                 .update(cx, |list, cx| list.hide_search(window, cx));
@@ -936,9 +949,7 @@ impl Shell {
     }
 
     pub(crate) fn show_status(&mut self, cx: &mut Context<Self>) {
-        if !crate::mobile::is_phone(cx) {
-            perform_in(&self.bridge, self.view, Action::Status, cx);
-        }
+        perform_in(&self.bridge, self.view, Action::Status, cx);
     }
 
     fn moving_surface(
@@ -1270,6 +1281,7 @@ impl Render for Shell {
         if shown.list || opening || closing || chat_offset > px(0.) {
             let list = div()
                 .debug_selector(|| "back-preview-list".into())
+                .when(phone, |list| list.min_w_0())
                 .h_full()
                 .child(self.sidebar.clone());
             let list = if shown.chat && shown.list {
@@ -1525,6 +1537,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn phone_private_title_is_centered_without_a_subtitle(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        bridge.update(cx, |b, _| {
+            b.session.state.online = Some(true);
+            b.session.state.connecting = false;
+            b.session.state.snapshot.chats[0].verification =
+                im_core::client::Verification::Verified;
+            for gateway in &mut b.session.state.snapshot.gateways {
+                gateway.confirmed = true;
+                gateway.problem = None;
+            }
+        });
+        let (_, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        let title = cx.debug_bounds("chat-header-title").unwrap();
+        let header = cx.debug_bounds("chat-header-bar").unwrap();
+        assert!((title.center().y - header.center().y).abs() < px(1.));
+    }
+
+    #[gpui::test]
     fn phone_saved_chat_has_no_chat_action_menu(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.set_global(crate::mobile::Mobile::default());
@@ -1572,6 +1612,8 @@ mod tests {
         let status = cx.debug_bounds("chat-connection-progress").unwrap();
         let title = cx.debug_bounds("chat-header-title").unwrap();
         let header = cx.debug_bounds("chat-header").unwrap();
+        let initial_header = header;
+        assert!(cx.debug_bounds("sync-status-details").is_none());
         assert!(title.bottom() <= status.top());
         assert!(
             status.bottom() <= header.bottom(),
@@ -1591,6 +1633,10 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("chat-connection-spinner").is_some());
+        assert_eq!(
+            cx.debug_bounds("chat-header").unwrap(),
+            initial_header
+        );
         shell.update(cx, |s, cx| s.back(cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("app-connection-spinner").is_some());
@@ -1601,10 +1647,27 @@ mod tests {
         cx.run_until_parked();
         let title = cx.debug_bounds("chat-list-title").unwrap();
         let status = cx.debug_bounds("app-connection-progress").unwrap();
-        assert!(title.bottom() <= status.top());
+        assert!((title.center().y - status.center().y).abs() < px(1.));
+        assert!(title.right() <= status.left());
+        let waiting_header = cx.debug_bounds("chat-list-header").unwrap();
         assert!(status.left() >= px(0.));
-        assert!(status.right() <= px(320.));
+        assert!(
+            status.right() <= px(320.),
+            "status={status:?} header={:?} title={:?} plus={:?}",
+            cx.debug_bounds("chat-list-header"),
+            cx.debug_bounds("chat-list-title"),
+            cx.debug_bounds("new-chat")
+        );
         assert!(cx.debug_bounds("app-connection-spinner").is_none());
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.connecting = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("chat-list-header").unwrap(),
+            waiting_header
+        );
         cx.update(|_, cx| {
             cx.set_global(crate::mobile::TextSizes {
                 body: px(34.),
@@ -1616,12 +1679,20 @@ mod tests {
             cx.refresh_windows();
         });
         cx.run_until_parked();
+        let viewport = cx.update(|window, _| window.viewport_size());
+        assert_eq!(viewport.width, px(320.));
         let status = cx.debug_bounds("app-connection-progress").unwrap();
         let header = cx.debug_bounds("chat-list-header").unwrap();
         let title = cx.debug_bounds("chat-list-title").unwrap();
-        assert!(title.bottom() <= status.top());
+        assert!((title.center().y - status.center().y).abs() < px(1.));
         assert!(status.bottom() <= header.bottom());
-        assert!(status.right() <= px(320.));
+        assert!(
+            status.right() <= px(320.),
+            "status={status:?} header={:?} title={:?} plus={:?}",
+            cx.debug_bounds("chat-list-header"),
+            cx.debug_bounds("chat-list-title"),
+            cx.debug_bounds("new-chat")
+        );
         bridge.update(cx, |bridge, cx| {
             bridge.session.state.online = Some(true);
             cx.notify();
@@ -2050,7 +2121,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn phone_connection_is_only_an_indicator(cx: &mut TestAppContext) {
+    fn phone_connection_opens_status_details(cx: &mut TestAppContext) {
         use im_app::state::Panel;
         let dir = tempfile::tempdir().unwrap();
         let bridge = open(cx, &dir);
@@ -2066,7 +2137,7 @@ mod tests {
         cx.simulate_click(indicator, Default::default());
         cx.run_until_parked();
         assert!(bridge.read_with(cx, |bridge, _| {
-            matches!(bridge.session.state.view().panel, Panel::None)
+            matches!(bridge.session.state.view().panel, Panel::Status)
         }));
     }
 
@@ -2631,6 +2702,9 @@ mod tests {
             cx.run_until_parked();
         };
         click(cx, "find-in-chat");
+        assert!(cx.debug_bounds("chat-header").is_none());
+        let close = cx.debug_bounds("close-chat-search").unwrap();
+        assert_eq!(close.right(), px(378.));
         cx.simulate_input("find");
         cx.run_until_parked();
         let current = |cx: &mut gpui::VisualTestContext| {
@@ -2657,12 +2731,176 @@ mod tests {
         assert!(cx.debug_bounds("message-feed").is_some());
 
         click(cx, "close-chat-search");
+        assert!(cx.debug_bounds("chat-header").is_some());
         assert!(cx.debug_bounds("chat-text-search").is_none());
         assert!(cx.debug_bounds("message-feed").is_some());
     }
 
     #[gpui::test]
-    fn phone_list_search_reveals_from_rows_or_the_title_and_hides_upward(
+    fn phone_search_reveal_scrolls_as_first_list_item(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        screen.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        let viewport = cx.debug_bounds("chat-list-viewport").unwrap();
+        let first = cx.debug_bounds("chat-row-0").unwrap();
+        cx.simulate_mouse_move(first.center(), None, Default::default());
+        cx.run_until_parked();
+        for (touch_phase, dy) in [
+            (gpui::TouchPhase::Started, 0.),
+            (gpui::TouchPhase::Moved, 20.),
+        ] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: first.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(
+                    px(0.),
+                    px(dy),
+                )),
+                touch_phase,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        cx.run_until_parked();
+        let partial = cx
+            .debug_bounds("chat-list-search-reveal")
+            .unwrap_or_else(|| {
+                panic!(
+                    "first {first:?}; now {:?}",
+                    cx.debug_bounds("chat-row-0")
+                )
+            });
+        assert!(partial.top() < viewport.top());
+        assert!(partial.bottom() > viewport.top());
+        let moved = cx.debug_bounds("chat-row-0").unwrap();
+        assert!((moved.top() - first.top() - px(20.)).abs() < px(0.5));
+
+        screen.update(cx, |s, cx| {
+            s.sidebar.update(cx, |list, cx| list.reveal_search(cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("chat-list-viewport"), Some(viewport));
+        let reveal = cx.debug_bounds("chat-list-search-reveal").unwrap();
+        assert!(reveal.top() >= viewport.top());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: viewport.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(
+                px(0.),
+                px(-100.),
+            )),
+            touch_phase: gpui::TouchPhase::Started,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("chat-list-viewport"), Some(viewport));
+        assert!(cx
+            .debug_bounds("chat-list-search-reveal")
+            .is_none_or(|row| row.bottom() <= viewport.top()));
+        assert!(cx.debug_bounds("chat-list-header").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_closed_search_stays_hidden_after_viewport_grows(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.back(cx);
+                s.sidebar
+                    .update(cx, |list, cx| list.show_search(window, cx));
+            });
+        });
+        cx.simulate_resize(gpui::size(px(390.), px(410.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.sidebar
+                    .update(cx, |list, cx| list.hide_search(window, cx));
+            });
+        });
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.run_until_parked();
+        for _ in 0..3 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let viewport = cx.debug_bounds("chat-list-viewport").unwrap();
+        assert!(cx
+            .debug_bounds("chat-list-search-reveal")
+            .is_none_or(|row| row.bottom() <= viewport.top()));
+        screen.read_with(cx, |s, cx| {
+            assert!(!s.sidebar.read(cx).search_revealed());
+        });
+    }
+
+    #[gpui::test]
+    fn phone_list_search_activation_and_header_pull_close(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (screen, cx) = main_shell(bridge, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        screen.update(cx, |s, cx| s.back(cx));
+        cx.run_until_parked();
+        let pull = |cx: &mut gpui::VisualTestContext, finish| {
+            let accepted = cx.update(|window, cx| {
+                screen.update(cx, |s, cx| {
+                    s.phone_pull_search(window, cx, 150., false, finish)
+                })
+            });
+            cx.run_until_parked();
+            accepted
+        };
+        let menu = cx.debug_bounds("new-chat").unwrap();
+        assert!(!pull(cx, false));
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        screen.update(cx, |s, cx| {
+            s.sidebar.update(cx, |list, cx| list.reveal_search(cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        let reveal = cx.debug_bounds("chat-list-search-reveal").unwrap();
+        assert!(reveal.top() >= menu.bottom());
+        assert!(cx.debug_bounds("new-chat").is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search-reveal").is_none());
+        screen.update(cx, |s, cx| {
+            s.sidebar.update(cx, |list, cx| list.reveal_search(cx));
+        });
+        cx.run_until_parked();
+        cx.simulate_click(reveal.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search").is_some());
+        assert!(cx.debug_bounds("new-chat").is_none());
+        let close = cx.debug_bounds("close-list-search").unwrap();
+        assert_eq!(close.right(), menu.right());
+        assert!(close.right() < px(390.));
+        assert!(pull(cx, false));
+        assert!(cx.debug_bounds("chat-list-search").is_some());
+        assert!(pull(cx, true));
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        assert!(cx.debug_bounds("new-chat").is_some());
+    }
+
+    #[gpui::test]
+    fn phone_list_search_title_reveals_without_focus_and_closes(
         cx: &mut TestAppContext,
     ) {
         let dir = tempfile::tempdir().unwrap();
@@ -2686,17 +2924,28 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("chat-list-search").is_none());
         assert!(!pull(cx, 24., false));
-        assert!(pull(cx, 150., false));
-        assert!(cx.debug_bounds("chat-list-search").is_some());
+        assert!(!pull(cx, 150., false));
+        screen.update(cx, |s, cx| {
+            s.sidebar.update(cx, |list, cx| list.reveal_search(cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        assert!(cx.debug_bounds("chat-list-search-reveal").is_some());
         cx.update(|window, cx| {
             use gpui::Focusable;
             let search = screen.read(cx).sidebar.read(cx).search.clone();
             assert!(!search.focus_handle(cx).is_focused(window));
         });
-        assert!(pull(cx, 66., true));
+        assert!(!pull(cx, 66., true));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
         assert!(cx.debug_bounds("chat-list-search").is_none());
         let title = cx.debug_bounds("chat-list-title").unwrap().center();
         cx.simulate_click(title, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("chat-list-search").is_none());
+        let reveal = cx.debug_bounds("chat-list-search-reveal").unwrap();
+        cx.simulate_click(reveal.center(), Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("chat-list-search").is_some());
         cx.update(|window, cx| {
@@ -3476,7 +3725,7 @@ mod tests {
         scroll(cx, 100., TouchPhase::Moved);
         assert!(cx.debug_bounds("chat-row-0").unwrap().top() > first);
         cx.update(|window, cx| {
-            assert!(screen.update(cx, |shell, cx| {
+            assert!(!screen.update(cx, |shell, cx| {
                 shell.phone_pull_search(
                     window,
                     cx,
@@ -4931,6 +5180,80 @@ mod tests {
         assert!(!field_focused, "the focus leaves the field");
     }
     #[gpui::test]
+    fn phone_status_controls_support_tab_enter_and_focus_return(
+        cx: &mut TestAppContext,
+    ) {
+        use im_app::state::Panel;
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = open(cx, &dir);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(390.), px(700.)));
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| s.header_focus.focus(window, cx))
+        });
+        keys(cx, "tab");
+        let header_focused = cx.update(|window, cx| {
+            screen.read(cx).status_focus.is_focused(window)
+        });
+        assert!(header_focused);
+        keys(cx, "enter");
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::Status
+        )));
+        keys(cx, "escape");
+        assert!(cx.update(|window, cx| screen
+            .read(cx)
+            .status_focus
+            .is_focused(window)));
+        keys(cx, "space");
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::Status
+        )));
+        keys(cx, "escape");
+        keys(cx, "shift-tab");
+        assert!(cx.update(|window, cx| screen
+            .read(cx)
+            .header_focus
+            .is_focused(window)));
+        cx.update(|window, cx| {
+            screen.update(cx, |s, cx| {
+                s.open_list(window, cx);
+                let focus = s.sidebar.read(cx).focus.clone();
+                focus.focus(window, cx);
+            })
+        });
+        keys(cx, "tab");
+        assert!(cx.update(|window, cx| screen
+            .read(cx)
+            .sidebar
+            .read(cx)
+            .status_focus
+            .is_focused(window)));
+        keys(cx, "enter");
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::Status
+        )));
+        keys(cx, "escape");
+        assert!(cx.update(|window, cx| screen
+            .read(cx)
+            .sidebar
+            .read(cx)
+            .status_focus
+            .is_focused(window)));
+        keys(cx, "shift-tab");
+        assert!(cx.update(|window, cx| screen
+            .read(cx)
+            .sidebar
+            .read(cx)
+            .focus
+            .is_focused(window)));
+    }
+
+    #[gpui::test]
     fn phone_sync_details_open_and_escape_closes(cx: &mut TestAppContext) {
         use im_app::state::Panel;
         cx.update(|cx| {
@@ -4938,10 +5261,10 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let bridge = open(cx, &dir);
-        let (_screen, cx) = main_shell(bridge.clone(), cx);
+        let (screen, cx) = main_shell(bridge.clone(), cx);
         cx.simulate_resize(gpui::size(px(390.), px(700.)));
         cx.run_until_parked();
-        let details = cx.debug_bounds("sync-status-details").unwrap();
+        let details = cx.debug_bounds("chat-connection-progress").unwrap();
         cx.simulate_click(details.center(), Default::default());
         cx.run_until_parked();
         assert!(bridge.read_with(cx, |b, _| {
@@ -4955,6 +5278,30 @@ mod tests {
         assert!(bridge.read_with(cx, |b, _| {
             matches!(b.session.state.view().panel, Panel::None)
         }));
+        screen.update(cx, |shell, cx| shell.back(cx));
+        bridge.update(cx, |bridge, cx| {
+            bridge.session.state.snapshot.history =
+                Some(im_core::client::HistoryView {
+                    from: "Primary".into(),
+                    failed: false,
+                    gateway: 1,
+                    phase: im_core::client::HistoryPhase::Receiving {
+                        parts: 2,
+                    },
+                    waiting_chats: Vec::new(),
+                });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sync-status-details").is_none());
+        assert!(cx.debug_bounds("history-progress").is_some());
+        let details = cx.debug_bounds("connection-indicator").unwrap();
+        cx.simulate_click(details.center(), Default::default());
+        cx.run_until_parked();
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::Status
+        )));
     }
     #[gpui::test]
     fn desktop_sync_details_scroll_inside_a_short_window(

@@ -53,6 +53,7 @@ pub struct Root {
     /// The chat screen, made when the profile opens.
     chats: Option<Entity<Shell>>,
     participant: Option<participant::NativeParticipant>,
+    pending_settings_source: Option<(u64, bool, u64)>,
     /// The screen whose text field got the focus, so that each screen
     /// focuses its field one time and a click elsewhere stays.
     focused: Option<Screen>,
@@ -60,6 +61,113 @@ pub struct Root {
 }
 
 impl Root {
+    fn phone_native_covered(&self, cx: &App) -> bool {
+        self.participant.is_some()
+            || self.bridge.read(cx).native_settings_visible
+    }
+
+    pub fn phone_settings_context(
+        &self,
+        cx: &App,
+    ) -> im_app::native_settings::codec::UiContext {
+        let settings = self.flow.settings();
+        im_app::native_settings::codec::UiContext {
+            version: super::about::version_text(),
+            palette: super::appearance::PALETTE
+                .map(|(name, color)| (name.to_owned(), color))
+                .to_vec(),
+            tor_hint: super::tor::TOR_HINT.to_owned(),
+            theme: match super::phone_theme::choice(cx) {
+                crate::model::settings::ThemePreference::System => 0,
+                crate::model::settings::ThemePreference::Light => 1,
+                crate::model::settings::ThemePreference::Dark => 2,
+            },
+            biometrics: settings.touch_id,
+            ..Default::default()
+        }
+    }
+
+    pub fn phone_settings_connection_requested(&self, cx: &App) -> bool {
+        matches!(
+            self.bridge.read(cx).session.state.view().panel,
+            im_app::state::Panel::Status
+        )
+    }
+
+    pub fn phone_settings_pending_source(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        if !cx.has_global::<crate::mobile::NativeSettings>()
+            || !self.header_menus_allowed(cx)
+            || !matches!(
+                self.bridge.read(cx).session.state.view().panel,
+                im_app::state::Panel::Devices
+                    | im_app::state::Panel::Status
+            )
+        {
+            self.pending_settings_source = None;
+            return 0;
+        }
+        let generation = self.bridge.read(cx).session.state.generation();
+        let connection = self.phone_settings_connection_requested(cx);
+        if let Some((old, old_connection, token)) =
+            self.pending_settings_source
+        {
+            if old == generation && old_connection == connection {
+                return token;
+            }
+        }
+        let token = crate::mobile::native_menu_token();
+        self.pending_settings_source =
+            Some((generation, connection, token));
+        token
+    }
+
+    pub fn phone_settings_begin(
+        &mut self,
+        source: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.header_menus_allowed(cx) {
+            return false;
+        }
+        let pending = self.phone_settings_pending_source(cx);
+        if pending != 0 && pending == source {
+            self.bridge.update(cx, |bridge, _| {
+                bridge.session.perform(im_app::action::Action::ClosePanel)
+            });
+            self.pending_settings_source = None;
+        } else {
+            let Some(shell) = self.chats.as_ref() else {
+                return false;
+            };
+            if !shell.update(cx, |shell, cx| {
+                shell.take_settings_source(source, window, cx)
+            }) {
+                return false;
+            }
+        }
+        self.bridge.update(cx, |bridge, cx| {
+            bridge.native_settings_visible = true;
+            bridge.session.set_interface_active(false);
+            cx.notify();
+        });
+        true
+    }
+
+    pub fn phone_settings_end(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(shell) = &self.chats {
+            shell.update(cx, |shell, cx| shell.focus_default(window, cx));
+        }
+        cx.notify();
+    }
+
     /// Synthetic servers for a disposable visual probe, with no vault.
     #[cfg(feature = "ui-probe")]
     pub fn probe_servers(bridge: &mut Bridge) {
@@ -222,6 +330,7 @@ impl Root {
             pending_url: None,
             chats: None,
             participant: None,
+            pending_settings_source: None,
             focused: None,
             _subscriptions: subscriptions,
         };
@@ -259,7 +368,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pending_url.is_none() || self.participant.is_some() {
+        if self.pending_url.is_none() || self.phone_native_covered(cx) {
             return;
         }
         if self.phase == Seen::Open && !self.flow.shows() {
@@ -299,7 +408,7 @@ impl Root {
     ) -> bool {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return false;
         }
@@ -318,7 +427,7 @@ impl Root {
     ) -> Option<super::NativeComposerSnapshot> {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return None;
         }
@@ -345,13 +454,134 @@ impl Root {
         let shell = shell.read(cx);
         let cleanup = !focused && (command == 4 || command == 2);
         if !cleanup
-            && (self.participant.is_some()
+            && (self.phone_native_covered(cx)
                 || !shell.native_message_allowed(window, cx))
         {
             return false;
         }
         let composer = shell.composer.clone();
         composer.update(cx, |v, cx| v.native_event(event, window, cx))
+    }
+
+    fn header_menus_allowed(&self, cx: &App) -> bool {
+        self.phase == Seen::Open
+            && !self.flow.shows()
+            && !self.phone_native_covered(cx)
+            && matches!(
+                self.bridge.read(cx).session.state.phase,
+                Phase::Open
+            )
+            && !self.bridge.read(cx).session.is_locking()
+    }
+
+    pub fn phone_list_search(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(gpui::Bounds<Pixels>, String, bool, gpui::Bounds<Pixels>)>
+    {
+        if !self.header_menus_allowed(cx) {
+            return None;
+        }
+        let shell = self.chats.as_ref()?.read(cx);
+        if !shell.layout(window, cx).list
+            || shell
+                .layers(window, cx)
+                .iter()
+                .any(|layer| *layer != crate::model::keys::Layer::Search)
+        {
+            return None;
+        }
+        let list = shell.sidebar.read(cx);
+        if !list.search_revealed() {
+            return None;
+        }
+        let bounds = list.native_search_bounds.get()?;
+        let clip =
+            if list.search_open { bounds } else { list.search_viewport() };
+        let visible = bounds.intersect(&clip);
+        if visible.size.width <= gpui::px(0.)
+            || visible.size.height <= gpui::px(0.)
+        {
+            return None;
+        }
+        Some((
+            bounds,
+            list.search.read(cx).value().to_string(),
+            list.search_open,
+            clip,
+        ))
+    }
+
+    pub fn phone_list_search_edit(
+        &mut self,
+        text: &str,
+        command: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((_, _, active, _)) = self.phone_list_search(window, cx)
+        else {
+            return false;
+        };
+        if !matches!((command, active), (0..=2, true) | (3, false)) {
+            return false;
+        }
+        let list = self.chats.as_ref().unwrap().read(cx).sidebar.clone();
+        list.update(cx, |list, cx| match command {
+            0 => list.search.update(cx, |search, cx| {
+                search.set_value(text, window, cx);
+            }),
+            1 => list.hide_search(window, cx),
+            2 => list.open_first(cx),
+            3 => list.show_search(window, cx),
+            _ => (),
+        });
+        true
+    }
+
+    pub fn phone_header_colors(&self, cx: &App) -> ([f32; 4], [f32; 4]) {
+        let background: gpui::Rgba = cx.theme().primary.into();
+        let foreground: gpui::Rgba = cx.theme().primary_foreground.into();
+        (
+            [background.r, background.g, background.b, background.a],
+            [foreground.r, foreground.g, foreground.b, foreground.a],
+        )
+    }
+
+    pub fn phone_header_menu(
+        &mut self,
+        slot: u32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<super::PhoneMessageMenu> {
+        let shell = self.chats.clone()?;
+        if !self.header_menus_allowed(cx) {
+            shell.update(cx, |shell, _| shell.clear_header_menus());
+            return None;
+        }
+        shell.update(cx, |shell, cx| {
+            shell.header_menu_snapshot(slot, window, cx)
+        })
+    }
+
+    pub fn phone_header_action(
+        &mut self,
+        token: u64,
+        code: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(shell) = self.chats.clone() else {
+            return false;
+        };
+        if !self.header_menus_allowed(cx) {
+            shell.update(cx, |shell, _| shell.clear_header_menus());
+            return false;
+        }
+        shell.update(cx, |shell, cx| {
+            shell.header_menu_action(token, code, window, cx)
+        })
     }
 
     pub fn phone_member_menu(
@@ -362,7 +592,7 @@ impl Root {
     ) -> Option<super::PhoneMessageMenu> {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return None;
         }
@@ -423,7 +653,7 @@ impl Root {
     ) -> Option<super::PhoneMessageMenu> {
         if self.phase != Seen::Open
             || self.flow.shows()
-            || self.participant.is_some()
+            || self.phone_native_covered(cx)
         {
             return None;
         }
@@ -454,7 +684,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.participant.is_some() && action != Some(0) {
+        if self.phone_native_covered(cx) && action != Some(0) {
             return false;
         }
         if let Some(result) =
@@ -625,21 +855,27 @@ impl Root {
                 };
                 let platform = self.platform.clone();
                 let profile = self.profile.clone();
-                let keychain_profile = profile.clone();
+                let preferences = self.bridge.read(cx).preferences.clone();
                 let save = cx.background_spawn(async move {
-                    platform.save_password(&keychain_profile, &password)
-                });
-                cx.spawn(async move |this, cx| {
-                    if let Err(error) = save.await {
-                        tracing::warn!(?error, "Keychain entry not saved");
-                        return;
-                    }
-                    let saved =
+                    platform
+                        .save_password(&profile, &password)
+                        .map_err(|_| "Keychain entry not saved")?;
+                    if let Some(writer) = preferences {
+                        use crate::model::preferences::PreferenceChange;
+                        writer
+                            .write(PreferenceChange::TouchId(true))?
+                            .recv()
+                            .unwrap_or(Err("Preference writer stopped"))
+                    } else {
                         GuiSettings::update(&profile, |settings| {
                             settings.touch_id = true;
-                        });
-                    if saved.is_err() {
-                        tracing::warn!("gui.json not saved");
+                        })
+                        .map_err(|_| "gui.json not saved")
+                    }
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Err(reason) = save.await {
+                        tracing::warn!(reason);
                         return;
                     }
                     let _ = this.update(cx, |root, cx| {
@@ -659,12 +895,33 @@ impl Root {
             }
             Step::SaveSettings => {
                 let flow = self.flow.settings();
-                let saved = GuiSettings::update(&self.profile, |s| {
-                    s.touch_id = flow.touch_id;
-                    s.show_text = flow.show_text;
-                });
-                if saved.is_err() {
-                    tracing::warn!("gui.json not saved");
+                if let Some(writer) =
+                    self.bridge.read(cx).preferences.clone()
+                {
+                    use crate::model::preferences::PreferenceChange;
+                    let reply = writer.write(PreferenceChange::Identity {
+                        touch_id: flow.touch_id,
+                        show_text: flow.show_text,
+                    });
+                    cx.background_spawn(async move {
+                        let saved = reply.and_then(|reply| {
+                            reply.recv().unwrap_or(Err(
+                                "Preference writer stopped",
+                            ))
+                        });
+                        if let Err(reason) = saved {
+                            tracing::warn!(reason);
+                        }
+                    })
+                    .detach();
+                } else {
+                    let saved = GuiSettings::update(&self.profile, |s| {
+                        s.touch_id = flow.touch_id;
+                        s.show_text = flow.show_text;
+                    });
+                    if saved.is_err() {
+                        tracing::warn!("gui.json not saved");
+                    }
                 }
             }
         }
@@ -949,6 +1206,254 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         native_info_header(cx, true);
+    }
+
+    fn native_connection_entry(cx: &mut TestAppContext, chat_open: bool) {
+        use crate::model::fixtures::{chat, state};
+        use im_app::{action::Action, state::Panel};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeSettings);
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![chat("a", "Ann")]);
+            b.session.state.online = None;
+            b.session.state.connection_pending = true;
+            if chat_open {
+                b.session.state.dispatch(Action::SelectChat("a".into()));
+            }
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.run_until_parked();
+        if !chat_open {
+            root.update(cx, |r, cx| {
+                r.chats.as_ref().unwrap().update(cx, |s, cx| s.back(cx));
+            });
+            cx.run_until_parked();
+        }
+        let selected = bridge
+            .read_with(cx, |b, _| b.session.state.view().active.clone());
+        let selector = if chat_open {
+            "chat-connection-progress"
+        } else {
+            "connection-indicator"
+        };
+        let at = cx.debug_bounds(selector).expect("status label").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sync-status-sheet").is_none());
+        let source =
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx));
+        assert_ne!(source, 0);
+        assert!(root.update(cx, |r, cx| r
+            .phone_settings_connection_requested(cx)));
+        assert!(root.update_in(cx, |r, w, cx| r
+            .phone_settings_begin(source, w, cx)));
+        assert!(bridge.read_with(cx, |b, _| b.native_settings_visible));
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            Panel::None
+        )));
+        assert_eq!(
+            bridge.read_with(cx, |b, _| b
+                .session
+                .state
+                .view()
+                .active
+                .clone()),
+            selected
+        );
+        assert_eq!(
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx)),
+            0
+        );
+    }
+
+    #[gpui::test]
+    fn native_connection_header_opens_from_list(cx: &mut TestAppContext) {
+        native_connection_entry(cx, false);
+    }
+
+    #[gpui::test]
+    fn native_connection_header_opens_from_chat(cx: &mut TestAppContext) {
+        native_connection_entry(cx, true);
+    }
+
+    #[gpui::test]
+    fn native_device_request_has_a_source_without_an_active_chat(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::state;
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_global(crate::mobile::NativeSettings);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut bridge =
+                Bridge::new(dir.path().join("p"), false).unwrap();
+            bridge.session.state = state(vec![]);
+            bridge.session.state.view_mut().panel =
+                im_app::state::Panel::Devices;
+            bridge
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let source = root
+            .update(cx, |root, cx| root.phone_settings_pending_source(cx));
+        assert_ne!(source, 0);
+        bridge.update(cx, |b, _| {
+            b.session.state.view_mut().panel =
+                im_app::state::Panel::Status;
+        });
+        let changed =
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx));
+        assert_ne!(source, changed);
+        assert!(!root.update_in(cx, |r, w, cx| r
+            .phone_settings_begin(source, w, cx)));
+        bridge.update(cx, |b, _| {
+            b.session.state.view_mut().panel =
+                im_app::state::Panel::Devices;
+        });
+        let source =
+            root.update(cx, |r, cx| r.phone_settings_pending_source(cx));
+        assert!(root.update_in(cx, |root, window, cx| root
+            .phone_settings_begin(source, window, cx)));
+        assert!(bridge.read_with(cx, |b, _| b.native_settings_visible));
+        assert!(bridge.read_with(cx, |b, _| matches!(
+            b.session.state.view().panel,
+            im_app::state::Panel::None
+        )));
+        assert_eq!(
+            root.update(cx, |root, cx| root
+                .phone_settings_pending_source(cx)),
+            0
+        );
+    }
+
+    #[gpui::test]
+    fn native_header_menu_root_invalidates_on_lock(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![chat("a", "Ann")]);
+            b.session
+                .state
+                .dispatch(im_app::action::Action::SelectChat("a".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.run_until_parked();
+        let menu = root.update_in(cx, |r, w, cx| {
+            r.phone_header_menu(2, w, cx).unwrap()
+        });
+        root.update_in(cx, |r, w, cx| {
+            let colors = r.phone_header_colors(cx);
+            r.chats.as_ref().unwrap().update(cx, |s, _| {
+                s.phone_back_offset = gpui::px(80.);
+            });
+            assert!(r.phone_header_menu(2, w, cx).is_none());
+            assert_eq!(r.phone_header_colors(cx), colors);
+            r.chats.as_ref().unwrap().update(cx, |s, _| {
+                s.phone_back_offset = gpui::px(0.);
+            });
+            assert_eq!(r.phone_header_colors(cx), colors);
+            r.phase = super::Seen::Locked;
+            assert!(!r.phone_header_action(menu.token, 1, w, cx));
+            assert!(r.phone_header_menu(2, w, cx).is_none());
+            r.phase = super::Seen::Open;
+            let fresh = r.phone_header_menu(2, w, cx).unwrap();
+            assert_ne!(fresh.token, menu.token);
+        });
+    }
+
+    #[gpui::test]
+    fn native_list_search_edits_and_rejects_closed_or_locked_source(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{chat, state};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::mobile::Mobile::default());
+            cx.set_reduce_motion(true);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            b.session.state = state(vec![chat("a", "שלום")]);
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge, Arc::new(FakePlatform::new()), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(700.)));
+        cx.run_until_parked();
+        root.update(cx, |r, cx| {
+            r.chats.as_ref().unwrap().update(cx, |s, cx| s.back(cx));
+        });
+        cx.run_until_parked();
+        root.update_in(cx, |r, w, cx| {
+            let list = r.chats.as_ref().unwrap().read(cx).sidebar.clone();
+            list.update(cx, |list, cx| {
+                list.reveal_search(cx);
+                // The real viewport was measured by the first layout.
+                list.native_search_bounds.set(Some(gpui::Bounds::new(
+                    list.search_viewport().origin,
+                    gpui::size(gpui::px(390.), gpui::px(44.)),
+                )));
+            });
+            assert!(!r.phone_list_search(w, cx).unwrap().2);
+            assert!(!r.phone_list_search_edit("late", 0, w, cx));
+            assert!(!r.phone_list_search_edit("", 2, w, cx));
+            assert!(r.phone_list_search_edit("", 3, w, cx));
+            assert!(r.phone_list_search(w, cx).unwrap().2);
+            assert!(!r.phone_list_search_edit("", 3, w, cx));
+            assert!(r.phone_list_search_edit("שלום", 0, w, cx));
+            assert_eq!(r.phone_list_search(w, cx).unwrap().1, "שלום");
+            r.phase = super::Seen::Locked;
+            assert!(!r.phone_list_search_edit("late", 0, w, cx));
+            r.phase = super::Seen::Open;
+            assert!(r.phone_list_search_edit("", 1, w, cx));
+            assert!(r.phone_list_search(w, cx).is_none());
+            assert!(!r.phone_list_search_edit("late", 0, w, cx));
+        });
     }
 
     #[gpui::test]

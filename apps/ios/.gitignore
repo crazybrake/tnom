@@ -4,6 +4,7 @@
 /Im.xcodeproj/
 /build/
 Local.xcconfig
+/Device.local
 __pycache__/
 /tests/mask/MaskTests.xcodeproj/
 

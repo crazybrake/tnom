@@ -8,6 +8,16 @@ is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
+direct and onion servers establish transport connections independently. a
+pending Tor dial does not delay the direct server's own confirmation in
+Connection. pause cancels pending attempts and resume needs fresh replies.
+the core still serializes message RPCs and profile updates on its worker.
+
+deleted messages have no placeholder in the iOS feed. date separators and
+the first-unread marker use the visible messages; stored tombstones stay
+available for synchronization. desktop and terminal presentation is
+unchanged.
+
 message text uses the full bubble width. time and delivery metadata wrap
 onto the next row when needed, rather than narrowing every line of text.
 short messages keep their time inline. the same rule applies on macOS.
@@ -15,28 +25,30 @@ short messages keep their time inline. the same rule applies on macOS.
 Saved messages does not offer Delete chat or Rename, and its row cannot
 swipe to a delete button. individual notes keep their existing edit and
 delete actions. the saved identity flag controls this, so another chat with
-the same name keeps its normal actions.
+the same name keeps its normal actions. a saved note uses Delete in its
+native menu and confirmation; the confirmation describes removal on your
+own devices. the underlying synchronized delete is unchanged.
 
-the chat list and open chat header show `Connecting…` on first open and
-`Reconnecting…` after a network pause or a failed attempt. the label
-appears as soon as the profile opens or network work resumes. a spinner
-runs only while the worker attempts a sync; reduced motion keeps the text
-without animation. onion attempts show `Connecting to Tor… N%` during
-bootstrap. the normal online indicator stays in its original position
-beside Chats and before the new-chat button. only connection progress uses
-the extra connection line. a separate shared status strip shows the
-connected-server count and initial history state. tap it for each server,
-known blocked chats, and a failed-history retry. this same information is
-available in the macOS and terminal clients.
+personal invitation results use a plain full-screen page, with the compact
+code summary above a square QR sized to the available width and height.
+there is no form cell or disclosure arrow. full-value Copy and Share stay
+in the navigation bar. group invitations retain their Info card layout.
 
-a failed attempt shows `Server unavailable` with `Retrying automatically`
-on a second line until the next attempt. the list says
-`Some servers unavailable` if another server still works. each chat uses
-its own server. a successful refresh restores the usual header. routine
-online sync does not flash a connection label. the app cannot tell that an
-outage is permanent. these labels describe the recovery pass, not
-individual socket dials. a server halted for a security check is not
-described as retrying.
+the chat list and open chat header use one compact `Connecting…` label for
+first connection, retry waits, repeated attempts, and Tor startup. there is
+no separate Reconnecting label or permanent connection row. the list
+indicator stays beside Chats and before the new-chat button. the chat uses
+its existing subtitle slot. header height does not change between attempts
+or recovery. a spinner respects reduced motion and has a fixed slot, so
+starting or stopping it does not shift the text.
+
+tap the connection label for Status: each server, Tor progress, known
+history delays, and failed-history retry. the list describes the profile; a
+healthy chat keeps its usual subtitle even if another server fails. a
+server halted for a security check is not described as retrying. foreground
+resume still waits for fresh health; routine healthy sync does not show
+Connecting. the phone has no connected-server count strip. initial history
+progress remains separate from connection state.
 
 the shared views cover profile/server onboarding, device linking, chats,
 groups, invitations, verification, search, names, admission, roles,
@@ -57,29 +69,36 @@ rounded display outline across the status and home indicator areas.
 cancelling restores the current screen. sheets, menus, and search close on
 release. with Reduce Motion on, all back steps take place immediately on
 release. tap the chat header to slide into Info from the right. the
-ellipsis highlights while pressed and opens a centered sheet for available
-chat actions. hold a message for its copy/delete menu. background colors
-extend under the status and home indicator areas. Settings in the `+` sheet
-shows device and app information. Return inserts a line; the adjacent Send
-button submits the message. on an external keyboard, Esc closes the top
-menu, sheet, or search, or animates back to the previous screen. in the
-message field, Enter inserts a line break and Cmd-Enter sends. in text
-fields, use the arrow keys to move, Option-Left or Option-Right to move by
-word, and Command with an arrow to reach a line or text boundary. hold
-Shift with a movement key to select text. Cmd-A selects all. hold the
-software keyboard space bar and slide to move the cursor, including between
-lines in the message field. tap the chat feed, including empty space, or go
-back to dismiss the keyboard. the draft stays available when you tap the
-input again. sheets scroll in the usable area.
+ellipsis highlights while pressed and opens a native menu beside the button
+for available chat actions. hold a message for its copy/delete menu.
+background colors extend under the status and home indicator areas.
+Settings in the Chats ellipsis menu shows device and app information.
+Return inserts a line; the adjacent Send button submits the message. on an
+external keyboard, Esc closes the top menu, sheet, or search, or animates
+back to the previous screen. in the message field, Enter inserts a line
+break and Cmd-Enter sends. in text fields, use the arrow keys to move,
+Option-Left or Option-Right to move by word, and Command with an arrow to
+reach a line or text boundary. hold Shift with a movement key to select
+text. Cmd-A selects all. hold the software keyboard space bar and slide to
+move the cursor, including between lines in the message field. tap the chat
+feed, including empty space, or go back to dismiss the keyboard. the draft
+stays available when you tap the input again. sheets scroll in the usable
+area.
 
 pull down on the chat rows at the top of the list, or tap Chats, to reveal
-the list search. it expands without focusing the field. tap the field to
-filter chat titles as you type. matching title text is highlighted, and the
-count shows the number of chats. swipe up on the search row or tap the
-cross to close the filter. a pull elsewhere in a scrolled list scrolls it.
+the hidden first search row inside the list. it moves with the chats and
+scrolls out of view with them; the header and list viewport stay fixed. the
+header and ellipsis stay, and the keyboard stays closed. tap this row for
+standard press feedback and to move search into the header, open the
+keyboard, and filter titles. matching title text is highlighted, and the
+count shows the number of chats. swipe up to scroll the inactive row out of
+view. once search is active, the cross or Esc closes the filter; a pull on
+its header can close it too. search replaces the header and ellipsis;
+closing restores them in both the list and chat. its close button has the
+same size as the ellipsis. a pull elsewhere in a scrolled list scrolls it.
 swipe up from the top to scroll toward later chats. the indicator on the
-right shows the position within a long list. the search gesture leaves
-scroll touches available to the list.
+right shows the position within a long list. inactive reveal uses ordinary
+list scrolling.
 
 the iOS interface follows the Dynamic Type setting in Settings and Control
 Center. the chat feed, composer, titles, and captions use the system text
@@ -104,11 +123,12 @@ search. chat focus indicators appear only during keyboard navigation. a
 touch hides these indicators while retaining logical focus, the text caret,
 and the draft. search matches keep their highlighting.
 
-sheets with a Close action show a cross in the upper-right corner. the
-settings panel opens in the center and leaves part of the previous screen
-visible. its content scrolls below a fixed title row. settings fade out to
-close. the Info back button completes the same rightward slide as a back
-swipe. with Reduce Motion, these transitions happen immediately.
+sheets with a Close action show a cross in the upper-right corner. the app
+Settings uses grouped UIKit navigation with Back and a swipe to the
+previous screen. chat Settings still opens in the center with scrolling
+content and fades out to close. the Info back button completes the same
+rightward slide as a back swipe. with Reduce Motion, these transitions
+happen immediately.
 
 entering a chat by touch keeps the software keyboard closed. tap the
 message field to open it; keyboard navigation can focus it explicitly.
@@ -121,7 +141,10 @@ inserts plain text and retains the existing refusal of device-link codes.
 the field grows from one to five lines, then scrolls. Return inserts a
 line; Cmd-Return sends. the empty field's Up recalls history; while walking
 history, Up and Down move between drafts. Tab and Shift-Tab leave the
-native field through the chat's existing focus order.
+native field through the chat's existing focus order. Send is a system
+UIKit button with standard press feedback; it keeps the keyboard open. its
+touch action belongs to the document where the press began. the button is
+hidden for an empty draft and over covered or read-only chats.
 
 Rust holds the per-chat draft and preview-send rules. an opaque document
 token and replacement revision reject stale native callbacks. ordinary sync
@@ -133,11 +156,24 @@ without adding a timer or I/O to typing.
 
 ## chats, invitations, and settings
 
+the Chats search row is the first list item, initially scrolled out of
+view. a top-of-list pull reveals it with the chats; tapping Chats also
+scrolls to it. it is a system button with press feedback, without keyboard
+focus. tap it to activate the native UISearchBar in the header. native text
+editing and the clear button update the shared chat-name filter. Search
+opens the first result; the circular cross or Esc clears the filter and
+closes the field. search replaces the whole header, including its ellipsis.
+closing search restores them.
+
+
 the chat-list actions include Saved messages for a profile with server
 access. its first open creates the notes-to-self chat through the shared
 client; the worker reply opens it in the requesting window. Saved messages
-stays first in both GUI lists, before chats ordered by recent messages. the
-existing history retry in Devices uses the same phone-sized controls.
+stays first in the desktop list. the iOS list groups chats by server, with
+Saved messages first and newest chats next inside each server. section
+titles use server aliases when set. its scroll indicator appears only while
+scrolling overflowing content, then fades out. the existing history retry
+in Devices uses the same phone-sized controls.
 
 an open incoming server-access ask shows "N access request(s)" in its
 chat-list preview, including after the chat was read. the normal message
@@ -147,7 +183,11 @@ notice, and a new answer clears it while the result is pending. an action
 in another chat can also replace the latest notice; these are transient
 results, not an error history.
 
-Settings offers System (default), Light, and Dark themes. System follows
+Settings > Appearance offers System (default), Light, and Dark themes. the
+native rows keep the previous saved selection until the serial background
+writer confirms the change. a failed save shows an error. that writer also
+saves iOS biometric and password-display preferences, so a concurrent
+update cannot restore an older value of another field. System follows
 changes to the device appearance. Light and Dark also select the native
 keyboard appearance. one palette defines the text, surfaces, fields,
 buttons, selection, and incoming/outgoing messages. text contrast tests
@@ -237,11 +277,17 @@ these local controls are absent from group participant pages. deletion uses
 a native confirmation with the existing leave/history semantics. source
 tokens bind the selected direct chat and are consumed at entry.
 
-group headers and Info actions also use UIKit. Group name keeps the phone
-owner gate; My name changes the name seen by all members; the existing
-local name control remains for other roles. Members opens a native list and
-pushes the existing participant profile. Back returns to that list, then to
-group Info. member departure returns to the nearest group page.
+group headers and Info actions also use UIKit. non-owners see the shared
+group name as read-only information, without a forbidden edit action or
+permission explanation. other actions follow the current role rights. Group
+name keeps the phone owner gate; My name changes the name seen by all
+members; clear the field and Save to remove it. the shared core orders name
+changes across own devices, so a stale copied name does not return. use
+current client builds for consistent display of revisioned names. the
+existing local name control remains for other roles. Members opens a native
+list and pushes the existing participant profile. Back returns to that
+list, then to group Info. member departure returns to the nearest group
+page.
 
 group invitation pages use the existing one-time and reusable-link actions.
 links default to 50 uses and 7 days, with limits of 1 to 1000 uses and 1 to
@@ -300,12 +346,12 @@ network service. this is separate from a check in the actual GPUI chat or
 on a physical device.
 
 the owner chose centered popup windows on 2026-11-28. other app-owned menus
-and dialogs use the center of the available phone area: header chat
-actions, member actions, forms, Settings, participant information and
-verification. a long menu scrolls its keyboard selection into view. panels
-cap their height and scroll when the keyboard or landscape leaves little
-room. Reachability still needs a separate check on a physically lowered
-screen.
+and dialogs retain the center of the available phone area where a native
+page has not replaced them. header menus now use native menus beside their
+ellipsis buttons; participant and creation pages use native navigation. a
+long menu scrolls its keyboard selection into view. panels cap their height
+and scroll when the keyboard or landscape leaves little room. Reachability
+still needs a separate check on a physically lowered screen.
 
 the chat list uses compact title and preview line boxes with a thin
 translucent separator between rows, inset to the text. a chat with no
@@ -323,13 +369,14 @@ admins with edit rights, see the shared title as read-only. legacy owner
 local labels stay stored but the phone list and header show the shared
 title. Delete chat and Leave group keep confirmation and the owner-transfer
 restriction. dragging cancels a hold. the same actions are available from
-the chat ellipsis and Shift-F10; Esc closes the action sheet.
+the chat ellipsis and Shift-F10; Esc closes the native menu.
 
 swipe a row left to reveal a red trash button while it moves. tap the
 button to ask for deletion or leave without opening chat Settings. a short
-or cancelled swipe closes the reveal; swipe right, tap a row, or press Esc
-to close it. vertical drags keep scrolling. owner-transfer and
-pending-action guards also apply to trash.
+or cancelled swipe closes the reveal; starting a vertical scroll in a chat
+row also closes it. swipe right, tap a row, or press Esc to close it.
+vertical drags keep scrolling. owner-transfer and pending-action guards
+also apply to trash.
 
 the phone group header shows only the member count; your own group name
 remains in Info. tap outside a member card or press Esc to close it. the
@@ -351,26 +398,44 @@ sheet. new-chat notices contain the chat label without terminal shortcut
 text. these paths have automated GPUI checks; a new live-device check is
 pending.
 
-tap `+` in Chats to open the centered action panel. tap outside the panel
-to close it. **Create group** and **Invite someone** appear when the
-profile has creation access on any server. **Paste the code** and
-**Settings** are always available. **Create group** opens a native
-full-screen page with a title field and a Server row. tap the row to open a
-native server list with swipe back. the edit button beside each server
-opens the Server page with its local alias field and keyboard. a fixed
-identity area shows the saved name and full endpoint above the scrolling
-form. it stays visible in portrait and landscape while the field is edited,
-including when the alias is empty. the table follows the keyboard layout
-guide and reveals the field when focus or viewport size changes. aliases
-default to none, use up to 64 UTF-8 bytes, and empty removes them; for
-example, name a server `Friends`. they stay in this device's encrypted
-profile. the alias is the main label and the full endpoint remains
-secondary text. unavailable servers show their reason. a new form shows the
-last chosen server if it is still usable; the person can change it. this
-preference is local to the encrypted profile. otherwise a choice is
-required, except that one eligible server is shown automatically when no
-remembered choice exists. the alias page also offers Remove server with
-confirmation. removal is blocked for servers with chats, own-device
+tap the circular ellipsis in Chats to open a native menu beside the button.
+a private chat title is centered vertically when no subtitle or connection
+message is shown. groups and connection messages keep their second line.
+the chat header uses the same filled circular UIKit button and press
+feedback. both are standard system UIButton controls with a filled circular
+configuration and UIMenu as their primary action. UIKit owns highlighting,
+menu presentation, dismissal, and restoration. there is no custom button
+subclass, press animation, symbol resizing, or second menu anchor. both
+buttons use accent and text colors from the shared application theme,
+including during swipe navigation. **Create group** and **Invite someone**
+are enabled when the profile has creation access on any server.
+**Saved messages**, **Paste the code**, and **Settings** are also
+available. tap outside or press Esc to close the menu. keyboard activation
+uses the same menu on iOS 17.4 or later, with a native action-sheet
+fallback on iOS 17.0 through 17.3.
+
+menus stay bound to the visible header, current chat, and current
+permissions. navigation, lock, changed bounds, or a hidden source dismisses
+them. a delayed selection cannot act on a different chat. fractional layout
+coordinates are retained when checking visible header controls, so larger
+system text does not remove a fully visible menu button.
+
+**Create group** opens a native full-screen page with a title field and a
+Server row. tap the row to open a native server list with swipe back. the
+edit button beside each server opens the Server page with its local alias
+field and keyboard. a fixed identity area shows the saved name and full
+endpoint above the scrolling form. it stays visible in portrait and
+landscape while the field is edited, including when the alias is empty. the
+table follows the keyboard layout guide and reveals the field when focus or
+viewport size changes. aliases default to none, use up to 64 UTF-8 bytes,
+and empty removes them; for example, name a server `Friends`. they stay in
+this device's encrypted profile. the alias is the main label and the full
+endpoint remains secondary text. unavailable servers show their reason. a
+new form shows the last chosen server if it is still usable; the person can
+change it. this preference is local to the encrypted profile. otherwise a
+choice is required, except that one eligible server is shown automatically
+when no remembered choice exists. the alias page also offers Remove server
+with confirmation. removal is blocked for servers with chats, own-device
 setup/sync, or a required profile access binding. the confirmation explains
 that this device forgets saved access. new operations bind to the pinned
 fingerprint, so a reused legacy storage slot cannot change the selected
@@ -401,20 +466,21 @@ server control the same Create action for tap and Return. Tab and Shift-Tab
 move between the fields; Escape has native commands, with physical-keyboard
 acceptance still pending because of the simulator injection limitation.
 
-creation shows progress and blocks duplicate submission. an inline error
-keeps name, note, kind, and server for retry. the ready code opens the
-native QR/Copy/Share page; text is compact while each operation uses the
-full payload. Back or lock discards presentation of late results, and a
-successful job can update the chat list without opening a chat. desktop and
-unsupported-native phone fallback paths keep the shared form. the list
-springs back at its scroll limits. the Chats plus button waits for the
-result before another action can open. after unlocking, iOS restores the
-last open chat or returns to the chat list if the list was open.
-**Paste the code** reads the clipboard from the action panel. if the
-clipboard is empty or the code is invalid, the panel shows the reason. a
-group link opens a confirmation with an optional note for the approver. tap
-outside an input sheet to close it and dismiss the keyboard. chat rows
-highlight while pressed.
+creation shows progress and blocks duplicate submission. a failed request
+shows its error beside the selected-server identity, above the form and
+keyboard, without scrolling. name, note, kind, and server stay for retry.
+the ready code opens the native QR/Copy/Share page; text is compact while
+each operation uses the full payload. Back or lock discards presentation of
+late results, and a successful job can update the chat list without opening
+a chat. desktop and unsupported-native phone fallback paths keep the shared
+form. the list springs back at its scroll limits. the Chats action menu
+waits for a pending group creation before another action can open. after
+unlocking, iOS restores the last open chat or returns to the chat list if
+the list was open. **Paste the code** reads the clipboard from the action
+panel. if the clipboard is empty or the code is invalid, the panel shows
+the reason. a group link opens a confirmation with an optional note for the
+approver. tap outside an input sheet to close it and dismiss the keyboard.
+chat rows highlight while pressed.
 
 the Chats header displays the connection state. the server of a chat is
 shown in its Info when the profile is registered on that server. for an
@@ -444,19 +510,48 @@ means no successful balance response is cached; it is not a zero balance.
 **No invitation access** means this profile has no registration on that
 server. desktop server rows retain their compact presentation.
 
-**Settings** in the action sheet shows the app version, linked devices, and
-the option to add a device. Settings opens in the center. if the screen is
-short, scroll inside the panel. swipe down on the handle or tap outside the
-panel to close it. set the app background tint there. each chat's
-**Settings** in Info can override its background and circle colors and
-rename the chat. the owner edits its shared group title; other members edit
-a local name and see the shared title read-only. group owners can also set
-the rights of the admin role. **Default** restores inherited colors, or
-theme colors in app settings. chats choose from the least-used automatic
-circle colors. a color picked in a chat's Settings takes precedence. colors
-apply as soon as they are selected and save in the encrypted local profile.
-after unlock, the first chat screen uses the saved colors even while the
-servers are unreachable.
+**Settings** in the Chats menu opens grouped native navigation. Appearance
+contains separate Theme and Chat background groups. System/Light/Dark
+changes the interface theme; background colors tint chats only. saving or
+waiting is shown once per group, never below every choice. Connection lists
+only servers with subtitle statuses and names truncated at the end. the
+header connection label opens this page directly; Back returns to the
+source chat or list. entering through Settings keeps Back to Settings. each
+server opens a grouped native page with Name, Address, and Status values
+beside their labels. Reconnect is a standard blue action row without a
+nested pill or overlaid busy text. the pencil next to Name edits the name
+in place; Done or Return saves and Cancel discards. the separate Local name
+section is absent. the edit is local to this device, with no local name by
+default; an empty field restores the server name. failed saves retain the
+edit. the native window applies the saved theme before pushing a Settings
+page and on successful preference updates, including System inheritance.
+Reconnect drops only the selected cached connection and watcher and asks
+for sync; it preserves chats, access, and bridges. its correlated request
+finishes after the selected server confirms the new connection or an
+attempt fails. TorNotReady is retried within the normal 60-second Tor
+startup budget; it is not reported as immediate success. the row shows a
+native progress indicator and a footer, then keeps the outcome visible.
+
+onion-server details include a Snowflake switch, Tor progress, and custom
+bridge input directly in the Connection section. there is no Tor child
+page. bridge choices apply to all onion servers on the device. direct Tor
+is the default; turning Snowflake off selects direct Tor. native iOS opts
+out of automatic Snowflake fallback, so an off switch stays off. desktop
+and terminal automatic fallback is unchanged. for example, open Connection,
+choose an onion server, and turn Snowflake on. Return in the bridge field
+runs Add bridge line. the independent Tor control path remains available
+while a device operation waits. internal token counts, protocol versions,
+and registration details are absent from server presentation. the
+code-warning switch is on by default. Notifications remains off until
+explicit opt-in. each chat's **Settings** in Info can override its
+background and circle colors and rename the chat. the owner edits its
+shared group title; other members edit a local name and see the shared
+title read-only. group owners can also set the rights of the admin role.
+**Default** restores inherited colors, or theme colors in app settings.
+chats choose from the least-used automatic circle colors. a color picked in
+a chat's Settings takes precedence. colors apply as soon as they are
+selected and save in the encrypted local profile. after unlock, the first
+chat screen uses the saved colors even while the servers are unreachable.
 
 text buttons and single-line fields use the same rounded shape. the
 single-line composer and Send have the same height. the composer grows for
@@ -495,10 +590,15 @@ for the same protected state directory. another directory is refused. a
 pending upstream transport dial can finish after Stop; this upstream limit
 is tracked in the backlog.
 
-the chat header shows Connecting with Tor progress for an onion chat; the
-list header shows Connecting while Tor starts. a spinner is omitted when
-Reduce Motion is enabled. readiness restores the normal subtitle; a failed
-Tor shows Tor error.
+the headers show Connecting while an onion connection is pending. tap the
+status for Tor progress or an error. a spinner is omitted when Reduce
+Motion is enabled. readiness restores the normal subtitle.
+
+when an open profile is retained in the background, returning to the
+foreground restarts the old Tor dialer without a Settings action. the
+selected bridge mode stays the same. this control reaches the Tor thread
+even if a stale connection is blocking the worker. repeated active-scene
+notifications do not restart Tor again.
 
 the app registers the `tnom` URL scheme. scan a current `tnom:` QR code
 with Camera or Photos and open its link. cold and warm scene delivery use
@@ -591,19 +691,71 @@ selected SDK from `Local.xcconfig`; do not use a simulator library for a
 physical phone. regenerating the project resets signing selections made in
 the IDE; put your `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` in the
 ignored `Local.xcconfig` to keep them local across regeneration. after this
-setup, [install.sh][install-script] signs, installs, and launches an
-already compiled device build. the device argument is required; there is no
-default device. it uses Debug and writes to `build/signed`. example:
+setup, keep the chosen phone's device ID as the single line of ignored
+`apps/ios/Device.local`. the install scripts do not choose a device by list
+order. an explicit device ID overrides this local default. real device
+names, IDs, signing settings, and local absolute paths stay out of Git.
+
+from the checkout root, use:
 
 ```sh
-# Build the Rust device library, then renew the local installation.
-bash apps/ios/build.sh device
-bash apps/ios/install.sh YOUR-IPHONE-UDID
+# Compile and sign the device app, without installing or launching it.
+make ios-build
+# Install that signed app, without building or launching it.
+make ios-install
+```
+
+`make ios-sign` signs an existing Rust device build. for example, after
+`bash apps/ios/build.sh device`, use `make ios-sign ios-install`.
+`make ios-install` uses the signed Debug app under `apps/ios/build/signed`.
+it checks its signature and refuses a newer unsigned device executable; run
+`make ios-sign` in that case. an update keeps the app container.
+
+[install.sh][install-script] defaults to signing and installing, with no
+launch. `--prepare-only` signs without installation; `--install-only`
+installs without a build. both flags default to off and are mutually
+exclusive. the device argument defaults to `Device.local`; a missing or
+invalid local target fails instead of guessing. examples with an explicit
+placeholder device:
+
+```sh
+bash apps/ios/install.sh --prepare-only YOUR-IPHONE-UDID
+bash apps/ios/install.sh --install-only YOUR-IPHONE-UDID
 ```
 
 account enrollment, distribution, and App Store submission are separate.
 
 ## native boundary and backend
+
+the native Settings migration starts with the independent
+[session adapter](../crates/im-app/src/native_settings.rs). it reads the
+existing session in memory and sends correlated commands to its worker; it
+opens no second profile. native grouped navigation, appearance controls,
+and device operations are connected; actual-host acceptance remains. the
+Rust ABI bounds requests at 64 KiB and snapshots at 256 KiB. server and
+transfer lists use pages of 64 with source-bound cursors. ordinary
+snapshots contain no password or link code. unchanged data keeps the native
+controller, edit, focus, and scroll. closing during a push invalidates the
+flow at once and restores the stack after the transition. native Settings
+does not acknowledge the hidden chat.
+
+Devices uses stable leaves, registration dates, and a separate password
+confirmation for removal. older records say that the registration date is
+unknown. link authorization reuses the existing biometric opt-in; a refusal
+does not start another prompt. an explicit retry or a profile password
+continues. saved-password reads run off the UI thread and carry the flow
+and form tokens. real background entry cancels a secret form and discards
+its late biometric output. a temporary biometric interruption does not.
+successful authorization replaces the form with a QR-first Device link
+page. Copy uses the full current code, a local-only pasteboard entry, and
+the code expiry. SAS buttons carry the compared request. transfer rows
+identify both chat and destination device and describe computed progress;
+history retry remains separate. these are presentation changes, with no
+wire or stored format change.
+
+run the profile-free Settings contract and UI tests with
+`bash apps/ios/test-settings.sh SIMULATOR-UUID`. the fixture does not prove
+integration with the real profile or messaging worker.
 
 the iOS Home Screen shows Trust No One with the [Matrix icon][app-icon].
 the shared first-start and password screens embed this app icon instead of
@@ -901,11 +1053,18 @@ and [push capability][apns-register].
 [the native composer suite](../apps/ios/tests/composer/ComposerTests.m)
 checks selection, emoji replacement, native cut/paste, undo/redo, document
 reset, marked text, send ordering, privacy hiding, five-line growth, and
-text size. [UI tests](../apps/ios/tests/composer/ComposerUITests.swift)
-exercise actual typing, multiline Return, Send, and message menus with an
-open keyboard. these use a profile-free fixture with the production native
-adapter. Rust `native_input_` tests cover revisions, stale edits, per-chat
-drafts, paste refusal, preview send, and newer typing after send.
+text size. system Send checks cover the latest text, disabled actions,
+keyboard retention, and a chat change during a press.
+[UI tests](../apps/ios/tests/composer/ComposerUITests.swift) exercise
+actual typing, multiline Return, Send, and message menus with an open
+keyboard. these use a profile-free fixture with the production native
+adapter. actual-app Send checks use a separate encrypted fixture and
+confirm exact local-peer delivery, retained keyboard, and portrait geometry
+at normal and largest text sizes. the largest size exposes
+[legacy screen layout limits](backlog.md#ios-legacy-screens-overlap-at-the-largest-accessibility-text-size);
+full-app landscape geometry remains unconfirmed. Rust `native_input_` tests
+cover revisions, stale edits, per-chat drafts, paste refusal, preview send,
+and newer typing after send.
 
 ```sh
 # Run the profile-free native composer checks on an explicit simulator.
@@ -1094,6 +1253,11 @@ delete in parts, and a selected suggestion may not replace the word. these
 are known toolkit issues, not guarantees of native iOS editing.
 
 ## links and references
+
+- [Apple lists and tables](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)
+- [Apple buttons](https://developer.apple.com/design/human-interface-guidelines/buttons)
+- [Apple list content configurations](https://developer.apple.com/documentation/uikit/uilistcontentconfiguration-c.class)
+- [Apple table cell styles](https://developer.apple.com/library/archive/documentation/UserExperience/Conceptual/TableView_iPhone/TableViewStyles/TableViewCharacteristics.html)
 
 - [2026-11-14 handover](ios-handoff-2026-11-14.md)
 - [keyboard and modal findings](backlog.md#ios-keyboard-and-modal-findings)

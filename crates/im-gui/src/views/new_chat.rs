@@ -237,6 +237,33 @@ impl NewChat {
         cx.notify();
     }
 
+    pub(super) fn header_menu_action(
+        &mut self,
+        code: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match code {
+            1 => self.new_group(window, cx),
+            2 => self.invite(window, cx),
+            3 => {
+                perform_in(&self.bridge, self.view, Action::OpenSaved, cx)
+            }
+            4 => {
+                self.paste_join_code(window, cx);
+                return self.phone_paste_problem.take().is_none();
+            }
+            5 => perform_in(
+                &self.bridge,
+                self.view,
+                Action::ShowDevices,
+                cx,
+            ),
+            _ => return false,
+        }
+        true
+    }
+
     /// Opens the New menu with its top right corner at `at`.
     pub(crate) fn open_menu(
         &mut self,

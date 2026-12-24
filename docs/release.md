@@ -8,14 +8,57 @@ them; a change of the scope needs the owner.
 
 this file tells what release 0.1 needs, what works, and what blocks it. the
 work itself goes through the [plans](superpowers/README.md), the
-[backlog](backlog.md), and the [defects](../BUGS.md); this file only points
-to them. it is not a second list of tasks.
+[backlog](backlog.md), and the
+[defects](https://github.com/crazybrake/tnom/issues); this file only points
+to them. GitHub Issues holds all bug reports and acceptance; BUGS.md is a
+migration link index. this is not a second list of tasks.
 
 the iOS integration `72c2d10` was checked on 2026-12-11 with the full
 workspace: 2255 passed, 16 ignored. it changes shared server selection and
 Tor paths used by scenarios 3, 5, 11, and 15. iOS builds and native tests
 do not change the terminal or macOS live marks. the iOS client is in the
 scope since 2026-12-13; the scenarios do not have iOS marks yet.
+
+the native iOS Servers follow-up changes the connection presentation of
+scenarios 11 and 15: Connection lists subtitle statuses and opens one
+server's details with Reconnect progress and its retained outcome. onion
+server details include a Snowflake switch and bridge input on the same
+page. native iOS keeps Snowflake off when the person turns it off. the
+header connection label opens Connection directly. it also reuses local
+server names. this adds no release scope and grants no live mark; owner
+phone acceptance is pending. the 2026-12-24 working-tree fixes passed
+focused worker/session/adapter/Tor checks, 25 native contracts and an
+actual-app Reconnect UI check on iOS 26.4, and five contract plus two UI
+checks on iOS 17.5. these checks add no live-device acceptance mark.
+
+the 2026-12-24 Send follow-up changes the iOS message-entry control to a
+system button. eight native contracts and two UI checks pass on iOS 17.5
+and 26.4. an actual-app local-peer check confirms one exact delivery and
+keyboard retention. this adds no release scope or live-device mark; phone
+acceptance remains pending.
+
+the 2026-12-24 chat-list search follow-up separates inactive reveal from
+active header search. the owner clarified that the inactive row must be
+part of the scrolling list. it is now the hidden first list item; revealing
+it does not resize the viewport, and it scrolls away with chats. native
+header/search checks pass on iOS 17.5 and 26.4; an actual-app
+swipe/tap/close check passes on iOS 26.4. this changes the iOS interaction
+only, adds no release scope, and grants no live mark. phone acceptance
+remains pending.
+
+the 2026-12-24 own group-name reset fix addresses an existing group-name
+scenario. a linked-device regression reproduced an old name returning after
+clear. revisioned names and explicit removal now order edits across
+devices; transfer and own commits preserve them. this changes no release
+scope and grants no live mark. deployed clients still read nonempty names.
+an old receiver needs a reader update for removal across stale copies; own
+writers need current builds for consistent ordering. the owner confirmed on
+2026-12-25 that old TUI and old GUI still show a name after clearing; the
+old GUI restores the first name that was set. the owner then confirmed that
+clearing works with both new GUI and new TUI receivers;
+[issue #9](https://github.com/crazybrake/tnom/issues/9) records that
+acceptance. older receiver binaries still require an update. this does not
+grant a live pass to the whole group scenario.
 
 ## scope
 
@@ -75,7 +118,8 @@ a closed task does not make a scenario ready. each scenario has two marks:
   date, the commit, and the client.
 
 a scenario is ready when both marks are there for the current commit of the
-release, and no open defect of [BUGS.md](../BUGS.md) blocks it.
+release, and no open
+[GitHub issue](https://github.com/crazybrake/tnom/issues) blocks it.
 
 values: yes, part (a part of the scenario is covered), no.
 
@@ -135,7 +179,7 @@ checks do not replace terminal checks for release 0.1.
   removed participant. whether the composer prevents sending is not
   confirmed yet. the owner also reported that a removed participant cannot
   leave through the group menu, although leaving through the chat list
-  works; see [the defect list](../BUGS.md).
+  works; see [the defect list](https://github.com/crazybrake/tnom/issues).
 - scenario 5, part: the test participant joined again with a fresh
   invitation, then left. the exit event appeared on macOS, and a new
   message did not arrive at the participant who left. the member-list
@@ -148,13 +192,13 @@ checks do not replace terminal checks for release 0.1.
   reusable link and through fresh one-time codes, both after an app restart
   and without one. the initial failure is intermittent and stays open; a
   restart requirement is not established. see
-  [the defect list](../BUGS.md).
+  [the defect list](https://github.com/crazybrake/tnom/issues).
 - scenario 5, part: the owner confirmed all three name checks. a group
   title changed on macOS reached iOS with a rename event; a personal chat
   name set on iOS did not change the macOS title and survived an iOS app
   restart.
 - scenario 13, fail: no backup warning appeared during first start. see
-  [the defect list](../BUGS.md).
+  [the defect list](https://github.com/crazybrake/tnom/issues).
 
 ## focused automated check of 2026-12-12
 
@@ -164,7 +208,8 @@ assertions failed and reproduced open defects. no product fix was made.
 - confirmed defects: deletion does not reduce unread; a first send after
   approval can fail despite a Ready snapshot; native group Info blocks a
   removed participant from leaving; a closed direct chat has no read-only
-  composer state. see [the defects](../BUGS.md).
+  composer state. see
+  [the defects](https://github.com/crazybrake/tnom/issues).
 - passed: reader restrictions and promotion back to member, admission
   policy, approval and join retries, leave/removal rejoin, eight repeated
   rejoin cycles without restart, direct unread in the core, phone list
@@ -198,7 +243,8 @@ passed. Markdown and links were checked against the existing baseline.
 scenario 5 has new automatic evidence; its live mark is unchanged. no iOS
 build, installation, or physical acceptance check ran for this fix. the
 failed-message indicator's missing explanation remains open in
-[the defect list](../BUGS.md). the other release defects remain open.
+[the defect list](https://github.com/crazybrake/tnom/issues). the other
+release defects remain open.
 
 ## deleted unread fix of 2026-12-12
 
@@ -264,7 +310,7 @@ no coverage, full GUI Clippy, native app build, install, or physical
 acceptance check ran for this fix. scenario 4 has new automatic evidence;
 its live mark and the release scope remain unchanged. the four reproduced
 walkthrough defects are fixed in this branch. the other open owner reports
-remain in [the defect list](../BUGS.md).
+remain in [the defect list](https://github.com/crazybrake/tnom/issues).
 
 ## real-server automatic check of 2026-12-12
 
@@ -330,7 +376,8 @@ found on 2026-11-21:
    GUI marks each chat "offline", because the worker makes one flag of the
    whole sync.
 1. no live check is recorded with its commit. "live" in the table above
-   comes only from [BUGS.md](../BUGS.md).
+   comes only from
+   [GitHub Issues](https://github.com/crazybrake/tnom/issues).
 1. the [manual check of tnom-gui](evidence/gui-manual-check.md) starts from
    a server code and an enrollment. stage E removes the enrollment, so the
    list needs the voucher and the invitation start.
@@ -354,9 +401,10 @@ found on 2026-11-21:
 
 ## blockers
 
-the defects of [BUGS.md](../BUGS.md) that block a scenario are in part 0 of
-stage E ([plans](superpowers/README.md), "the next stages"). stages E, 3b,
-and 3c are merged. the order of the work up to the release:
+the defects in [GitHub Issues](https://github.com/crazybrake/tnom/issues)
+that block a scenario are in part 0 of stage E
+([plans](superpowers/README.md), "the next stages"). stages E, 3b, and 3c
+are merged. the order of the work up to the release:
 
 1. removal fixes and server statistics: the cheap residuals of device
    removal, the test hooks out of the executables, and new totals and dates
@@ -375,10 +423,195 @@ and 3c are merged. the order of the work up to the release:
    each).
 7. the release steps below.
 
+## iOS automatic Tor recovery check of 2026-12-17
+
+this work touches the connection recovery in scenario 11 and the onion
+transport used by scenarios 3, 5, and 15. the retained foreground path
+sends its restart directly to the Tor control thread while a worker dial
+waits. the selected bridges are preserved, and repeated active
+notifications do not restart a healthy engine.
+
+the blocked-dial regression failed before the correction. the im-app unit
+suite passed 99 tests after it. an isolated iOS Simulator build passed. a
+disposable encrypted profile connected through a real onion service, sent a
+37-byte multilingual message, received its exact echo, paused and resumed
+networking automatically, and repeated the exact-byte exchange. no
+bridge-setting action was used. a private fixture driver supplied the
+password and the network transitions; it did not simulate a long OS
+suspension. existing profiles were not replaced.
+
+this check does not change release scope or the scenario table's live
+marks. physical-device acceptance, long suspension, and a blocked network
+with bridge transports were not run for this correction. native invitation
+layout checks are separate from this network check.
+
+## iOS invitation feedback and layout check of 2026-12-17
+
+this changes the iOS personal invitation presentation for scenario 3. a
+failed creation now shows its reason above the form and keyboard. retry
+keeps the selected server and fields. the result uses a plain page with a
+square QR and full-value Copy and Share, without a form-cell disclosure.
+
+seven focused native checks passed: square QR in portrait and landscape,
+Copy and return navigation, the system Share sheet, error visible with the
+keyboard and retry, pending-result dismissal, and large text in the form.
+the failure and landscape checks were rerun after replacing a stale test
+runner. the full native suite and physical-device acceptance were not run.
+this does not change the release scope or scenario live marks.
+
+## iOS native header menu checks of 2026-12-17
+
+this changes the iOS entry points for chat actions in scenarios 3 through 5
+and 7. a circular ellipsis replaces plus in Chats. UIKit menus open beside
+the list and chat header buttons, with the existing role restrictions and
+confirmations. tokens bind actions to the visible source and current chat.
+
+eight native contract tests and two UI cases passed: ordinary list-header
+tap and Settings routing, and programmatic chat-header opening with only
+permitted actions. the current iOS Rust bridge check, scoped Clippy, and
+full Simulator build and link also passed. existing GUI token, permission,
+and locking regressions are part of the 537-passed/1-ignored library run.
+external-keyboard hardware, iOS 17.0 through 17.3 fallback, and
+physical-device acceptance remain separate checks. no release scope or live
+mark changes.
+
+## iOS fractional header bounds fix of 2026-12-18
+
+owner report: the Chats ellipsis did not respond. in the actual GPUI app,
+normal-size list/chat menu taps and return from Settings passed, while a
+large-system-text launch drew the list icon without its native button.
+standalone UIKit tests had not covered this geometry boundary.
+
+the visibility check compared bounds with their intersection.
+reconstructing a contained fractional rectangle can round its height from
+44 to 44.000008, so exact equality rejected the visible button. the
+correction compares rectangle edges and positive dimensions instead.
+clipped sources remain rejected; source-token and permission validation are
+unchanged.
+
+`native_header_menu_accepts_contained_fractional_bounds` failed before the
+fix. after it, the GUI library passed 538 tests with 1 ignored, scoped GUI
+Clippy passed, and the Simulator library/application build passed. the same
+actual-app large-text tap test that failed now opens the native menu. the
+fixture replaces only the credential read for a disposable encrypted
+profile; production rendering and menu routing are exercised.
+
+this affects the header entry points described in the prior menu report.
+source `9f97bf8` was built for iPhone, signed and installed in place;
+installation and bundle continuity were verified. the app was not launched.
+the common workspace gate then passed: 2330 tests passed, 16 ignored, no
+failures. the first sandboxed attempt failed at local TCP bind permission;
+the completed gate allowed loopback sockets. a read-only whole-branch
+review found no critical, important, or minor findings. physical
+acceptance, long OS suspension, hardware keyboard, and the iOS 17.0 through
+17.3 fallback remain separate execution checks. no release scope or
+scenario live mark changes.
+
+## iOS list and header checks of 2026-12-18
+
+this changes the iOS entry to direct and group actions (scenarios 4 and 5),
+without changing their scope or acceptance marks. the two header buttons
+now share a filled circular UIKit style, native press feedback, and
+standard anchored menus. long-press menus are unchanged. the list has
+server sections and hides its scroll indicator after scrolling stops.
+
+focused checks: 10 chat model, 6 sidebar, 5 header binding, 25 root, 28
+chat menu, the private-title centering regression, and the narrow-header
+connection regression passed during this work. the final iOS 26.4 native
+fixture passed 5 header/search contracts and 2 UI checks. these include
+real touches on both buttons while regular polling runs, and opening the
+menu with the native search keyboard visible.
+
+later owner reports found weak or missing feedback inside the chat, a color
+change during swipe-back, and corrupted dots after menu dismissal. at the
+owner's request, both controls now use an ordinary system UIButton with a
+filled configuration and primary-action UIMenu. custom button subclasses,
+press effects, symbol resizing, and secondary presenter buttons are
+removed. UIKit owns the full press/menu lifecycle. resting colors still
+come from the same Rust theme as the rendered header. private chat titles
+without a subtitle remain centered vertically.
+
+the final standard-control correction is checked by comparing button
+screenshots after three menu open/dismiss cycles in each header, and by
+opening a menu with the native search keyboard visible. the native
+contracts check that regular polling preserves the standard controls.
+
+the actual Simulator app built. earlier visual checks in its installed
+bundle stopped at the welcome screen, so no unlocked-profile acceptance is
+claimed. the phone received the shared-theme version before the later
+report of corrupted dots; the standard-control correction was then built,
+signed, and installed in place at the owner's request, without launch. the
+owner then confirmed that the standard header controls work on iPhone. only
+the button acceptance is confirmed: the owner finds restoration after menu
+dismissal slightly too strong, recorded as a follow-up. other physical
+acceptance and external-keyboard checks remain pending. no temporary
+tracing remains in the source. full workspace tests were not repeated for
+this bounded native UI change.
+
+## native iOS Settings checks of 2026-12-20
+
+this stage changes the Settings path for scenarios 7–11 and 15, without
+changing release scope or acceptance marks. native Devices separates
+authorization from QR output and labels exact device identities and
+transfer destinations. app369, GUI548 (one ignored), device88, transfer27,
+and terminal-screen78 tests passed. on iOS 26.4, a profile-free native
+fixture passed ten contract and seven UI checks, including password retry,
+biometric success/refusal, child cancellation, QR expiry, same-name
+removal, and replacement of a SAS request. the actual unsigned Simulator
+app built. actual-host profile/messaging acceptance and physical device
+checks remain pending. the existing background CPU and long-suspension Tor
+defects remain open.
+
+## independent connection setup checks of 2026-12-25
+
+this follow-up changes connection recovery and the status shown in
+scenarios 10 and 11, without changing scope or acceptance marks. a blocked
+primary onion dial reproduced delayed direct confirmation. independent
+transport setup passes the mixed-server regression and the worker module
+(65 tests), gateway module (8), network crate (13), connection-pool cases
+(3), Settings adapter (19), and session cases (11). direct needs its own
+real reply; pause invalidates old confirmation and attempts. slow RPCs on
+established connections still share the worker. terminal screen (78) and
+GUI header (5) checks passed. the final-source actual-app Send and
+Reconnect checks passed on iOS 26.4; the local recipient received the exact
+37-byte test text. a local blocked-Tor fixture confirmed direct in about
+210 ms after removing the startup polling wait. a Send/dial-failure race
+fix passes the worker tests, scoped Clippy, and the final Simulator
+rebuild. owner phone acceptance remains pending.
+
+## iOS integration checks of 2026-12-25
+
+merged into master on 2026-12-25, including native Settings/session and
+usability follow-ups. implementation integration does not close the live
+checks still tracked in GitHub Issues.
+
+the final workspace run passed 2397 tests with 16 ignored and no failures.
+workspace Clippy with all targets and warnings denied, the locked workspace
+build, formatting, Markdown, relative links, and the Simulator build pass.
+this changes no release scope or whole-scenario live acceptance mark.
+
+pre-merge checking found
+[issue #79](https://github.com/crazybrake/tnom/issues/79): vertical scroll
+was consumed by the virtual list before row-action cleanup. the row now
+observes vertical start in capture, retaining hit testing and horizontal
+ownership. its regression covers outside release and outside scroll; the
+full GUI unit run passed 554 tests with one ignored. the net test module
+was moved below production items for the Clippy gate.
+
+on iOS 26.4, the actual app passed native Send and the recipient received
+the exact 37-byte fixture. the search case failed once in the combined
+Send/search invocation, then passed unchanged alone. a preserved pre-fix
+app also passed that case.
+[issue #80](https://github.com/crazybrake/tnom/issues/80) retains the
+intermittent observation and unproven cause; no assertion was weakened or
+live-phone success inferred. tests used disposable encrypted profiles only.
+physical phone, battery, and long OS suspension checks were not repeated.
+owner acceptance of new GUI/TUI name reset is recorded in #9.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)
 - [feature map](features.md)
 - [backlog](backlog.md)
-- [defects](../BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 - [testing](../TESTING.md)

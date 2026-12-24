@@ -7,6 +7,8 @@ typedef struct {
     float foreground[4], background[4], border[4], accent[4];
     size_t length;
     bool focused, keyboardFocus, history;
+    float sendX, sendY, sendWidth, sendHeight;
+    bool sendEnabled;
 } ImComposerTarget;
 
 bool im_ios_composer_snapshot(ImComposerTarget *target,

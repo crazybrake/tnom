@@ -11,6 +11,134 @@ use im_core::group::Role;
 use std::time::Duration;
 
 #[test]
+fn clearing_an_own_name_does_not_restore_a_linked_leaf_name() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.set_own_name(ids[0].clone(), Some("First name"))?;
+    settle(&mut [&mut alice, &mut bob])?;
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    alice.send(ids[0].clone(), "Before the name edit")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    alice.set_own_name(ids[0].clone(), Some("Latest name"))?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(
+        alice.snapshot()?.chats[0].own_name.as_deref(),
+        Some("Latest name")
+    );
+    let peer = bob.snapshot()?;
+    assert_eq!(
+        peer.chats[0]
+            .messages
+            .iter()
+            .find(|m| m.text == "Before the name edit")
+            .unwrap()
+            .sender_own_name
+            .as_deref(),
+        Some("Latest name")
+    );
+    alice.set_own_name(ids[0].clone(), None)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(alice.snapshot()?.chats[0].own_name, None);
+    assert_eq!(phone.snapshot()?.chats[0].own_name, None);
+    let peer = bob.snapshot()?;
+    assert_eq!(
+        peer.chats[0]
+            .messages
+            .iter()
+            .find(|m| m.text == "Before the name edit")
+            .unwrap()
+            .sender_own_name,
+        None
+    );
+    assert_eq!(
+        bob.snapshot()?.chats[0]
+            .members
+            .iter()
+            .find(|m| !m.own)
+            .unwrap()
+            .own_name,
+        None
+    );
+    let p_group = only_chat(&phone)?;
+    phone.set_own_name(p_group.clone(), Some("Phone name"))?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(
+        alice.snapshot()?.chats[0].own_name.as_deref(),
+        Some("Phone name")
+    );
+    phone.set_own_name(p_group, None)?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(alice.snapshot()?.chats[0].own_name, None);
+    let mut tablet = fixture.client("a3")?;
+    link(&mut alice, &mut tablet, &mut [&mut phone, &mut bob], "Tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(tablet.snapshot()?.chats[0].own_name, None);
+    let t_group = only_chat(&tablet)?;
+    tablet.set_own_name(t_group.clone(), Some("Tablet name"))?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(
+        phone.snapshot()?.chats[0].own_name.as_deref(),
+        Some("Tablet name")
+    );
+    tablet.set_own_name(t_group, None)?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(phone.snapshot()?.chats[0].own_name, None);
+    Ok(())
+}
+
+#[test]
+fn an_updated_reader_refreshes_cached_names_on_open() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    alice.set_own_name(ids[0].clone(), Some("Latest name"))?;
+    settle(&mut [&mut alice, &mut bob])?;
+    drop(bob);
+    let mut stale = serde_json::Value::Null;
+    fixture.edit_state("b", |state| {
+        stale = state["chats"][0]["own_names"][0].clone();
+        stale[1] = "Stale cached name".into();
+        state["chats"][0]["own_names"][0] = stale.clone();
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    let peer = bob.snapshot()?;
+    assert_eq!(
+        peer.chats[0]
+            .members
+            .iter()
+            .find(|m| !m.own)
+            .unwrap()
+            .own_name
+            .as_deref(),
+        Some("Latest name")
+    );
+    alice.set_own_name(ids[0].clone(), None)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        state["chats"][0]["own_names"] = serde_json::json!([stale]);
+    })?;
+    let bob = fixture.reopen("b")?;
+    assert_eq!(
+        bob.snapshot()?.chats[0]
+            .members
+            .iter()
+            .find(|m| !m.own)
+            .unwrap()
+            .own_name,
+        None
+    );
+    Ok(())
+}
+
+#[test]
 fn a_chat_made_after_the_link_reaches_the_device() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;

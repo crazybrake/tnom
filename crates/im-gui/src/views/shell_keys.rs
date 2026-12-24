@@ -91,7 +91,9 @@ impl Shell {
             return (Zone::Composer, true);
         }
         let sidebar = self.sidebar.read(cx);
-        if sidebar.focus.is_focused(window) {
+        if sidebar.focus.is_focused(window)
+            || sidebar.status_focus.is_focused(window)
+        {
             (Zone::List, false)
         } else if sidebar
             .search
@@ -99,7 +101,9 @@ impl Shell {
             .contains_focused(window, cx)
         {
             (Zone::List, true)
-        } else if self.header_focus.is_focused(window) {
+        } else if self.header_focus.is_focused(window)
+            || self.status_focus.is_focused(window)
+        {
             (Zone::Header, false)
         } else if self.feed.read(cx).focus.is_focused(window) {
             (Zone::Feed, false)
@@ -246,6 +250,54 @@ impl Shell {
             return;
         }
         let (zone, field) = self.zone(window, cx);
+        if crate::mobile::is_phone(cx)
+            && self.layers(window, cx).is_empty()
+        {
+            let list_status =
+                self.sidebar.read(cx).status_focus.is_focused(window);
+            let chat_status = self.status_focus.is_focused(window);
+            if matches!(key, Key::Enter | Key::Space)
+                && (list_status || chat_status)
+            {
+                cx.stop_propagation();
+                self.show_status(cx);
+                return;
+            }
+            if key == Key::Tab && !field && !list_status && !chat_status {
+                if zone == Zone::List {
+                    cx.stop_propagation();
+                    let focus = self.sidebar.read(cx).status_focus.clone();
+                    focus.focus(window, cx);
+                    return;
+                }
+                let state = &self.bridge().read(cx).session.state;
+                if zone == Zone::Header
+                    && state.active_chat_of(self.view).is_some_and(
+                        |chat| {
+                            crate::model::header::phone_connection(
+                                state,
+                                Some(chat),
+                            )
+                            .is_some()
+                        },
+                    )
+                {
+                    cx.stop_propagation();
+                    self.status_focus.focus(window, cx);
+                    return;
+                }
+            }
+            if key == Key::ShiftTab && (list_status || chat_status) {
+                cx.stop_propagation();
+                if list_status {
+                    let focus = self.sidebar.read(cx).focus.clone();
+                    focus.focus(window, cx);
+                } else {
+                    self.header_focus.focus(window, cx);
+                }
+                return;
+            }
+        }
         // inside the info panel Tab goes from field to button; the last
         // one leaves for the next zone through the window order.
         if zone == Zone::Info && matches!(key, Key::Tab | Key::ShiftTab) {
@@ -424,7 +476,9 @@ impl Shell {
         {
             return false;
         }
-        if !self.layout(window, cx).list {
+        if !self.layout(window, cx).list
+            || !self.sidebar.read(cx).search_open
+        {
             return false;
         }
         let layers = self.layers(window, cx);
@@ -441,13 +495,13 @@ impl Shell {
                 self.close_layer(Layer::Search, window, cx);
             }
         } else {
-            if !layers.is_empty()
+            if (!layers.is_empty() && layers != [Layer::Search])
                 || !self.sidebar.read(cx).can_pull_search(px(y))
             {
                 return false;
             }
             if finish {
-                self.sidebar.update(cx, |list, cx| list.reveal_search(cx));
+                self.close_layer(Layer::Search, window, cx);
             }
         }
         true
@@ -545,7 +599,12 @@ impl Shell {
         if !crate::mobile::is_phone(cx) || self.covered(cx) {
             return false;
         }
-        let layer = self.layers(window, cx).last().copied();
+        let layer =
+            self.layers(window, cx).last().copied().or_else(|| {
+                (self.layout(window, cx).list
+                    && self.sidebar.read(cx).search_revealed())
+                .then_some(Layer::Search)
+            });
         if layer.is_none() && !self.layout(window, cx).back {
             return false;
         }

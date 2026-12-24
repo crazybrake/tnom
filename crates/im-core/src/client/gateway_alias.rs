@@ -118,6 +118,14 @@ impl Client {
         let key = ServerKey(self.state()?.gateway(id)?.connection.pin.0);
         self.remove_server(key)
     }
+    /// Drops this server's cached mailbox before the next sync pass.
+    pub fn reconnect_server(&mut self, key: ServerKey) -> Result<()> {
+        let id = self.state()?.id_for_key(key)?;
+        self.mailboxes.forget(id);
+        self.status.remove(&id);
+        Ok(())
+    }
+
     pub fn remove_server(&mut self, key: ServerKey) -> Result<()> {
         let id = self.vault.transaction(|conn| {
             let mut state = State::load(conn)?;

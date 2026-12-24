@@ -48,6 +48,30 @@ impl Session {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_with_worker(
+        path: PathBuf,
+        commands: SyncSender<Command>,
+        events: Receiver<Event>,
+        tor: TorChoice,
+        cancellation: Cancellation,
+    ) -> Self {
+        Self {
+            state: AppState::new(false, path, false),
+            commands,
+            cancellation,
+            events,
+            outbox: VecDeque::new(),
+            tor,
+            worker_lost: false,
+            locking: false,
+            interface_active: true,
+            network_active: true,
+            network_generation: 0,
+            awaiting_resume: None,
+        }
+    }
+
     pub fn perform(&mut self, action: Action) {
         self.perform_in(ViewId::MAIN, action);
     }
@@ -80,6 +104,56 @@ impl Session {
         }
         self.tor.choose(bridges.clone());
         self.state.apply(Event::Bridges(bridges.clone()));
+    }
+
+    pub(crate) fn submit_settings(
+        &mut self,
+        view: ViewId,
+        request: u64,
+        operation: crate::native_settings::SettingsOperation,
+    ) -> bool {
+        let bridges = matches!(
+            &operation,
+            crate::native_settings::SettingsOperation::Bridges(_)
+        );
+        if self.locking
+            || !matches!(self.state.phase, Phase::Open)
+            || self.state.view_of(view).is_none()
+            || (!bridges && self.state.settings_pending.is_some())
+        {
+            return false;
+        }
+        if let crate::native_settings::SettingsOperation::Bridges(
+            bridges,
+        ) = &operation
+        {
+            self.choose_tor_now(&Command::SetBridges(bridges.clone()));
+            self.state.settings_bridges_pending = Some((view, request));
+            if let Some(view) = self.state.view_mut_of(view) {
+                view.settings_bridge_error = None;
+            }
+        } else {
+            self.state.settings_pending = Some((view, request));
+            if let crate::native_settings::SettingsOperation::Background(
+                color,
+            ) = &operation
+            {
+                self.state.preview_settings_background(*color);
+            }
+        }
+        self.outbox.push_back(Command::NativeSettings {
+            view,
+            request,
+            operation,
+        });
+        self.flush();
+        true
+    }
+
+    /// Native iOS bridge switches stay off until explicitly enabled.
+    /// Other clients keep automatic fallback unless they opt out.
+    pub fn set_automatic_tor_bridges(&mut self, enabled: bool) {
+        self.tor.automatic_bridges(enabled);
     }
 
     /// Save a phone navigation step before the profile can be closed.
@@ -184,6 +258,7 @@ impl Session {
             self.network_generation =
                 self.network_generation.wrapping_add(1);
             if active && matches!(self.state.phase, Phase::Open) {
+                self.tor.resume();
                 self.state.connection_pending = true;
                 self.awaiting_resume = Some(self.network_generation);
             }

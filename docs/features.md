@@ -605,6 +605,28 @@ change. the state is of 2026-11-21. the file of each module is in the
 - local names (two random words), own names in the MLS leaf, aliases, and
   chat labels: `client/names.rs`. a label resets with an empty `/rename` or
   an empty field in the GUI (`Client::clear_label`).
+- name records keep version one and optional revision metadata on edit. old
+  peers still read nonempty names; experimental version two still reads.
+  explicit removal wins over a stale device leaf. transfer, adopt and later
+  own commits keep the revision, including after device removal. tests:
+  `name_records_keep_legacy_names_and_explicit_removal`,
+  `a_legacy_peer_reads_the_new_nonempty_name`,
+  `experimental_name_records_request_a_legacy_readable_rewrite`, and
+  `removing_the_name_editing_device_keeps_the_removal` in the core group
+  tests, and `clearing_an_own_name_does_not_restore_a_linked_leaf_name` in
+  [device synchronization checks](../crates/im-evidence/tests/devices_sync.rs).
+- writable profile open refreshes derived name hints from available MLS
+  state. `an_updated_reader_refreshes_cached_names_on_open` in the device
+  synchronization checks covers stale cached names and removal without a
+  new sync pass.
+- native iOS group-name diagnosis: `testActualHostGroupNameResetPersists`
+  in [the actual-host checks][ios-name-host] uses the optional `ios group`
+  [disposable peer fixture][ios-name-peer]. it checks clearing, setting a
+  new name and restart through the real application. this diagnostic does
+  not close the owner's live reset defect.
+
+[ios-name-host]: ../apps/ios/tests/settings/SettingsActualHostTests.m
+[ios-name-peer]: ../tools/gui-stand/README.md#ios-peer-mode
 
 ## hash chain and history checks
 
@@ -613,12 +635,68 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## clients
 
+- iPhone development installation: the root Make targets build/sign and
+  install separately. [install.sh](../apps/ios/install.sh) reads an ignored
+  local device default, supports an explicit override, verifies a signed
+  build, and never launches it. install-only rejects missing, unsigned, or
+  older signed output. tests:
+  [test_install.py](../apps/ios/tests/test_install.py) checks target
+  selection, no build/launch in install-only mode, invalid prerequisites,
+  and preparation without installation.
+
+- native Settings session adapter: `im-app/src/native_settings.rs` provides
+  flow/generation-bound presentation and authorization over the existing
+  session. worker replies are request-bound; secrets stay out of ordinary
+  snapshots. native navigation, Appearance, Connection, and Devices are
+  connected; final integration checks remain. the bounded JSON codec pages
+  server/transfer rows and rejects foreign or changed cursors. tests:
+  `native_settings::tests` in `im-app`, including late completion, lock,
+  replaced confirmation, unrelated failure, and link-code retention across
+  a preference result. codec tests cover malformed input, partial buffers,
+  pagination, changed sources, and overflow. GUI
+  `native_settings_source_is_consumed_without_opening_a_gpui_panel` checks
+  entry. native Settings tests check grouped navigation, stable
+  controllers, lock during a push, unchanged notification consent, password
+  retry, biometric refusal, leaf-bound removal, expiry, and replaced SAS
+  buttons. `settings_same_name_removal_keeps_the_exact_leaf` and
+  `transfer_views_keep_equal_name_devices_distinct` cover destination
+  identity. `native_device_request_has_a_source_without_an_active_chat`
+  covers the system-requested Devices entry in the transitional host.
+
+- native iOS Servers: Connection contains only server names with subtitle
+  statuses and tail truncation. each detail page uses grouped UIKit value
+  rows for name, address, and status, a blue Reconnect action row, and
+  pencil-driven Name editing with Done/Cancel. native window style follows
+  the saved theme; pending actions render no overlapping button text. onion
+  details contain a Snowflake switch, one Tor progress value, and custom
+  bridge input directly. bridge choices remain shared across onion servers;
+  there is no child bridge page. internal token counts and protocol
+  metadata are absent. local aliases use the existing encrypted
+  device-local record. `native_settings::codec::tests` covers selection
+  across pages and stale keys; `gateways.rs` covers reconnect isolation and
+  retained access. native
+  [server contract tests](../apps/ios/tests/settings/ServersContractTests.m)
+  check list layout, key-bound actions, removal, retained edits, and full
+  long-onion label containment (`testLongOnionAddressFitsItsValueRow`),
+  status updates at normal/accessibility size (`testStatusChanges*`), and
+  separate appearance groups, inline bridge controls, and request-owned
+  reconnect progress/outcomes;
+  [server UI tests](../apps/ios/tests/settings/ServersUITests.m) check
+  list/detail/Back navigation. the worker resets only the selected mailbox
+  and watcher and requests sync; it does not reset Tor. the request ends on
+  confirmed connection or failure, not on cache reset. the actual-app
+  `SettingsActualHostTests/testActualHostReconnectKeepsItsConfirmedResult`
+  checks the real Rust bridge, local server connection, retained visible
+  outcome, and return to the chat list in a disposable encrypted profile.
+
 - native iOS Invite someone:
   `im-gui/src/views/root/participant/invitation.rs` and
   `apps/ios/native/InviteSomeone.m` provide a chat-independent form,
   explicit pinned server choice, invitation kinds, validation, progress,
-  retained fields on retry, and existing QR/Copy/Share output. tests:
-  `native_invitation_*` in GUI participant/root modules and
+  retained fields on retry, and QR/Copy/Share output. creation errors stay
+  visible above the keyboard. the personal result is a plain page with a
+  square QR that fits the available width and height, without a form cell.
+  tests: `native_invitation_*` in GUI participant/root modules and
   `testInvitation*` in the native participant suite. hardware Escape keeps
   the existing software-keyboard-session skip and needs a live check.
 
@@ -656,17 +734,38 @@ change. the state is of 2026-11-21. the file of each module is in the
   [first-start and password screens](../crates/im-gui/src/views/onboarding.rs)
   embed the existing app icon instead of a separate text mark.
 
+- independent app transport setup:
+  [connections](../crates/im-app/src/connections.rs) prepares endpoint/pin
+  bound transports on separate threads. background passes defer pending
+  dials; RPC handling stays on the profile worker. private streams are
+  separate and consumed once. completed dials wake the worker without the
+  polling delay. pause clears pending attempts and prior confirmation;
+  explicit Send bypasses its own gateway's dial backoff. worker tests
+  `direct_connects_while_primary_tor_dial_is_stuck`, reconnect,
+  pause/resume, Send, and idle-watch cases cover the boundary; gateway unit
+  tests cover pass status, and net cancellation tests cover permanent child
+  cancel.
+
 - iOS service connection progress: the
   [header model](../crates/im-gui/src/model/header.rs) combines worker
   attempt events, pending foreground refresh, and the last health of each
   server. [session](../crates/im-app/src/session.rs) marks a newly opened
   or resumed profile as awaiting fresh health.
   [chat header](../crates/im-gui/src/views/header.rs) and
-  [chat list](../crates/im-gui/src/views/sidebar.rs) show first connection,
-  reconnection, Tor bootstrap, and automatic retry waits. healthy chats
-  remain independent of another server's failure. after recovery, online
-  returns to its original row beside Chats and before the new-chat button.
-  tests: `connection_attempt_events_cover_failure_and_recovery`,
+  [chat list](../crates/im-gui/src/views/sidebar.rs) show Connecting in
+  existing header space for initial connection, Tor, and retries. tapping
+  in the native iOS host, the label opens Settings > Connection without
+  rendering the old Status sheet; Back returns to the source chat or list.
+  menu entry keeps the Settings hierarchy. Root tests
+  `native_connection_header_opens_from_list` and
+  `native_connection_header_opens_from_chat` cover both touch entries.
+  native Settings tests cover the back stack and bridge page. standalone
+  GPUI and desktop retain Status. the phone omits the server-count strip
+  and retains history progress. stable header height and fixed indicator
+  slots prevent movement across attempts and recovery. healthy chats remain
+  independent of another server's failure. online stays beside Chats and
+  before the new-chat button. tests:
+  `connection_attempt_events_cover_failure_and_recovery`,
   `connection_attempts_clear_on_pause_lock_and_worker_loss`,
   `resume_marks_old_online_state_unconfirmed_before_worker_reply`,
   `resume_does_not_confirm_health_from_before_the_pause`,
@@ -675,7 +774,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   `phone_connection_does_not_reuse_online_after_a_pause`,
   `phone_connection_keeps_healthy_servers_independent`,
   `phone_connection_shows_tor_only_during_an_affected_attempt`, and
-  `phone_service_connection_fits_narrow_headers_and_recovers`.
+  `phone_service_connection_fits_narrow_headers_and_recovers`,
+  `phone_connection_opens_status_details`,
+  `phone_status_controls_support_tab_enter_and_focus_return`,
+  `phone_sync_details_open_and_escape_closes`, and
+  `status_includes_tor_bootstrap_progress`.
 
 - [iOS simulator launcher](../apps/ios/run.sh) uses the built bundle ID and
   replaces an older running process. local signing overrides cannot make it
@@ -760,7 +863,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `phone_context_menu_arrows_reveal_the_last_item` checks keyboard
   visibility. [shell](../crates/im-gui/src/views/shell.rs) checks that
   message deletion remains globally centered above a tall composer.
-  Reachability remains a live-device follow-up in [BUGS.md](../BUGS.md).
+  Reachability remains a live-device follow-up in
+  [BUGS.md](https://github.com/crazybrake/tnom/issues).
 
 - native iOS message input: [UIKit composer](../apps/ios/native/Composer.m)
   owns editing, selection, system edit actions, undo, and autocorrection.
@@ -769,7 +873,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   [composer](../crates/im-gui/src/views/composer.rs) retains drafts, code
   paste checks, history, and preview-send behavior. tests: `native_input_`
   in document, composer, and shell modules; [native tests][composer-tests]
-  and [UI tests][composer-ui-tests].
+  and [UI tests][composer-ui-tests]. Send is a system UIButton over its
+  layout anchor, with standard press feedback and source-document binding.
+  `native_input_send_bounds_follow_nonempty_draft` checks its geometry.
+  [actual-app checks](../apps/ios/tests/settings/SettingsActualHostTests.m)
+  cover native hit testing, keyboard retention, and portrait layout in a
+  separate encrypted fixture; a local peer confirms exact delivered bytes
+  once.
 
 - iOS chat focus indicators: [mobile](../crates/im-gui/src/mobile.rs) uses
   the last input modality to show rings during keyboard navigation and hide
@@ -834,14 +944,30 @@ change. the state is of 2026-11-21. the file of each module is in the
   operations. no group appearance item is offered. lists use 25-row pages;
   member IDs and numbered-row snapshot generations prevent retargeting.
   cached member ordering avoids a sort on each host poll. all writes
-  recheck readiness, permissions, and pending operations. tests:
-  `group_info_` in Root and its group subject, existing GUI group tests,
-  and `testGroup` cases in the native participant fixture. opt-in app-state
-  output binding drops a dismissed or misrouted late invitation code;
-  unbound terminal/desktop code behavior remains. tests:
+  recheck readiness, permissions, and pending operations. non-owners see
+  the group title as metadata, with no forbidden edit row or reason.
+  regression:
+  `group_info_non_owner_has_read_only_title_without_permission_reason`.
+  tests: `group_info_` in Root and its group subject, existing GUI group
+  tests, and `testGroup` cases in the native participant fixture. opt-in
+  app-state output binding drops a dismissed or misrouted late invitation
+  code; unbound terminal/desktop code behavior remains. tests:
   `bound_invitation_output_` in
   [app state tests](../crates/im-app/tests/state.rs). cancelled native Back
   swipes keep the invitation code until the transition completes.
+
+- iOS feed omits deleted-message placeholders through `phone_feed_rows_at`
+  in [the feed model](../crates/im-gui/src/model/feed.rs). filtering
+  happens before date and unread rows are built, retains stored tombstones
+  and failed-send anchors, and leaves desktop projection unchanged. tests:
+  `phone_rows_hide_deleted_messages_and_empty_days`,
+  `phone_rows_move_a_deleted_unread_target_to_the_next_visible_message`,
+  `phone_deleted_update_removes_bubble_without_dropping_tombstone`.
+- native invitation result cards place the compact summary above the QR.
+  full-value Copy and Share are unchanged. regression:
+  `testInvitationReturnCreatesTheInvitation`; copy/share checks:
+  `testInvitationShareUsesSystemSheet`,
+  `testCreationCopiesTheFullInvitation`.
 
 - phone message controls: dialogs hide the chat composer until they close,
   preserving its draft; the composer keeps its own send-code confirmation.
@@ -863,6 +989,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   native actions nearby. GPUI hold feedback remains for the desktop test
   fallback. a horizontal left swipe progressively reveals a red trash
   button; trash uses the same confirmation and owner/pending guards.
+  vertical scroll-start closes an open row action during capture, before
+  the virtual list consumes the event. scrolling outside the list leaves
+  the row unchanged. `phone_swipe_keeps_its_owner_when_release_is_outside`
+  covers outside release, outside scroll, and inside vertical dismissal.
   real-touch swipe regressions cover direct deletion, member leave and
   owner blocking. action forms use non-exclusive app view contexts,
   preserving selection and unread state. Info alone navigates. owners have
@@ -1127,13 +1257,34 @@ change. the state is of 2026-11-21. the file of each module is in the
   chat behind Info. the back button also slides the chat out to the right
   over the list. the shell view tests check the layer positions and back
   order.
-- iOS list search: pull down at the top of the rows or tap Chats. the
-  native search recognizer keeps the same touch available to scrolling. the
-  list viewport stays below the header. its right-edge indicator shows the
-  position when the chat rows overflow. the field expands and filters by
-  name when the user types. matching title text is highlighted and the
-  count shows matching chats. swipe up across the field or tap the cross to
-  close it.
+- iOS list search: UIKit UISearchBar owns phone input, selection, marked
+  text, and clear. Return opens the first result; the circular cross or Esc
+  clears the filter and closes search. search replaces the header and
+  ellipsis, as it does inside a chat. closing restores the header. the
+  close button and ellipsis have the same size and right inset. the shared
+  row padding also contains the native search frame. pull down at the top
+  of the rows or tap Chats to reveal an initially hidden first list item.
+  it shares the chats' scroll position and clips below the fixed header;
+  the list viewport does not shrink. short lists keep enough scroll extent
+  to hide it. native contacts go through the existing scroller and a drag
+  cancels button activation. the header menu stays and no keyboard opens.
+  tapping this system button gives standard press feedback and activates
+  the UISearchBar in the header. ordinary scrolling reveals and hides the
+  inactive row. Back/Esc hides it; header pull dismissal remains available
+  for active search. scrolling elsewhere is unchanged. matching title text
+  is highlighted, with a result count. server sections use aliases and keep
+  Saved messages first, then recency within each server. tests:
+  `phone_list_search_activation_and_header_pull_close`,
+  `phone_search_reveal_scrolls_as_first_list_item`,
+  `phone_closed_search_stays_hidden_after_viewport_grows`,
+  `native_list_menu_hides_during_search`,
+  `testNativeSearchReplacesHeaderWithMatchingCloseButton`,
+  `testSearchReplacesHeaderAndCloseRestoresMenu`,
+  `testRevealedSearchKeepsHeaderAndWaitsForTap`,
+  `testRevealedSearchWaitsForTapBeforeFocusing`, and the actual-app
+  `testActualHostPullRevealsSearchWithoutKeyboard`;
+  `phone_sections_keep_servers_separate_and_recency_inside`, and
+  `phone_scroll_indicator_fades_after_scroll_stops`.
 - iOS message search: the magnifying glass opens the search header. the
   query runs as the user types and selects its first hit. round outlined
   arrows move among hits and keep the keyboard open. Results shows snippets
@@ -1152,54 +1303,84 @@ change. the state is of 2026-11-21. the file of each module is in the
   it reports delivery before refreshing invitation balances. a local write
   failure leaves a failed bubble in the open session. a final refusal of a
   queued message keeps a failed status in the encrypted history.
-- iOS chat actions: [new_chat.rs][ios-views-new_chat-rs] opens the Chats
-  actions panel in the center from the plus button and closes on a tap
-  outside. it offers Create group and Invite someone when the profile has
-  access, then Paste the code and Settings. supported iOS creation and
-  personal invitation forms use native navigation. Invite someone puts
-  Server first, with a separate checkmarked list and pinned identity above
-  the keyboard. it preserves fields on inline error and uses the shared
-  view/token-bound result; unsupported-native and desktop paths keep their
-  existing forms. a successful creation opens the new group directly unless
-  a chat was selected while waiting. the new group always appears in the
-  list. the phone list uses the message feed's scroll bounce at its edges.
-  Paste the code reads the clipboard in the action panel and imports a
-  valid code. a group link opens a confirmation with an optional note. a
-  tap outside dismisses the input sheet and its keyboard. iOS rows in
-  [sidebar.rs][ios-views-sidebar-rs] highlight while pressed. iOS restores
-  the chat list or the open chat from the encrypted profile.
+- iOS chat actions:
+  [header menu binding](../crates/im-gui/src/views/header_menu.rs) and
+  [native adapter](../apps/ios/native/HeaderMenus.m) open native menus
+  beside the two header ellipsis buttons. the list uses a circular ellipsis
+  instead of plus. both headers use the same filled circular UIKit button
+  with shared-theme colors and a standard primary-action UIMenu. UIKit owns
+  press feedback and appearance restoration. there is no custom button
+  subclass or separate menu anchor. tests include
+  `testBothHeaderButtonsKeepPixelsAfterMenuDismissal`, which compares the
+  button image after three open/dismiss cycles for each header.
+  private-chat titles without a subtitle are vertically centered;
+  `phone_private_title_is_centered_without_a_subtitle` covers the layout.
+  tokens bind the current source bounds, chat, label, and permitted
+  actions, with action-time revalidation. stable polls keep the token;
+  navigation, lock, and changed rights invalidate it.
+  [new_chat.rs][ios-views-new_chat-rs] routes Create group, Invite someone,
+  Saved messages, Paste the code, and Settings. creation actions require
+  server access. tests: `native_header_menu_*`,
+  `native_list_menu_routes_settings_and_consumes_token`, native
+  `HeaderMenusTests`, and `testHeader*` UI cases. fractional trigger bounds
+  are checked by edge containment, not exact equality with an intersection;
+  the regression `native_header_menu_accepts_contained_fractional_bounds`
+  covers valid fractional positions and rejects a clipped source. supported
+  iOS creation and personal invitation forms use native navigation. Invite
+  someone puts Server first, with a separate checkmarked list and pinned
+  identity above the keyboard. it preserves fields on inline error and uses
+  the shared view/token-bound result; unsupported-native and desktop paths
+  keep their existing forms. a successful creation opens the new group
+  directly unless a chat was selected while waiting. the new group always
+  appears in the list. the phone list uses the message feed's scroll bounce
+  at its edges. Paste the code reads the clipboard in the action panel and
+  imports a valid code. a group link opens a confirmation with an optional
+  note. a tap outside dismisses the input sheet and its keyboard. iOS rows
+  in [sidebar.rs][ios-views-sidebar-rs] highlight while pressed. iOS
+  restores the chat list or the open chat from the encrypted profile.
   [chat menu model][ios-model-chat-menu-model] and
   [chat_menu.rs][ios-views-chat_menu-rs] route the phone chat actions
-  through a centered sheet. [header.rs][ios-views-header-rs] shows the
-  ellipsis when actions are available. the ellipsis highlights while
-  pressed. Info leads the action sheet and opens the same animated screen
-  as the chat header. Invite opens its choices in a rounded centered sheet
-  over the chat. tap outside or press Esc to close it. the rename forms
-  open with the keyboard. Rename opens over the current screen. the new
-  title shows locally once the pending group change is saved. tap a member
-  row for details or hold it for its context menu. the Info panel keeps
-  leave and delete confirmations.
-- iOS Settings: [devices.rs][ios-views-devices-rs] shows the version and
-  device linking. [appearance.rs][ios-views-appearance-rs] supplies app
-  background tint and per-chat overrides. the encrypted appearance record
-  keeps an automatic circle color for each chat on this device. the worker
-  loads this record at unlock, before the chat screen opens or the first
-  network sync starts. chats choose a least-used color. only a per-chat
-  choice overrides it. chat Settings also holds the local name, the shared
-  group title for members with the edit right, and admin rights for the
-  group owner. settings sheets open in the center, scroll inside, and close
-  on a downward swipe on the handle or a tap outside. a view test checks
-  scrolling and both ways to dismiss in a short viewport. the phone uses
-  shared pill buttons and fields from [mod.rs][ios-views-mod-rs]. the app
-  state previews color changes immediately and retains the latest choice
-  while the worker saves earlier changes. tests cover a failed save,
-  reopening the profile, and resetting to the inherited color. the composer
-  and search share the phone field style with a focus ring. a GUI test
-  checks composer and Send height.
+  through the native header menu. [header.rs][ios-views-header-rs] shows
+  the ellipsis when actions are available. the ellipsis highlights while
+  pressed. Info leads the menu and opens the same animated screen as the
+  chat header. Invite opens its choices in a rounded centered sheet over
+  the chat. tap outside or press Esc to close it. the rename forms open
+  with the keyboard. Rename opens over the current screen. the new title
+  shows locally once the pending group change is saved. tap a member row
+  for details or hold it for its context menu. the Info panel keeps leave
+  and delete confirmations.
+- iOS app Settings uses [native navigation](../apps/ios/native/Settings.m)
+  for Appearance, Connection, Notifications, and code warning. the
+  [Devices child](../apps/ios/native/SettingsDevices.m) presents passwords,
+  biometrics, QR output, SAS, removal, history, and transfers over the
+  existing session. final actual-host acceptance remains. theme writes use
+  [the serial writer](../crates/im-gui/src/model/preferences.rs), with
+  completion before selection changes. the same writer owns iOS identity
+  preference updates. tests: `model::preferences::tests`, Settings native
+  contract/UI tests, and
+  `settings_connection_does_not_confirm_old_health_after_resume`.
+  independent bridge ownership keeps choices available during another
+  settings operation. `native_bridge_failure_consumes_its_ahead_ticket`
+  checks error cleanup. [appearance.rs][ios-views-appearance-rs] supplies
+  the shared palette and per-chat overrides. the encrypted appearance
+  record keeps an automatic circle color for each chat on this device. the
+  worker loads this record at unlock, before the chat screen opens or the
+  first network sync starts. chats choose a least-used color. only a
+  per-chat choice overrides it. chat Settings also holds the local name,
+  the shared group title for members with the edit right, and admin rights
+  for the group owner. chat Settings sheets open in the center, scroll
+  inside, and close on a downward swipe on the handle or a tap outside. a
+  view test checks scrolling and both ways to dismiss in a short viewport.
+  the phone uses shared pill buttons and fields from
+  [mod.rs][ios-views-mod-rs]. the app state previews color changes
+  immediately and retains the latest choice while the worker saves earlier
+  changes. tests cover a failed save, reopening the profile, and resetting
+  to the inherited color. the composer and search share the phone field
+  style with a focus ring. a GUI test checks composer and Send height.
 - iOS sheet dismissal: [mod.rs][ios-views-mod-rs] places the close cross in
-  the title row. settings fade in and out at the center and keep the title
-  row visible while the content scrolls. the Info back button and swipe
-  share the rightward exit animation.
+  the title row. chat Settings fades in and out at the center and keeps the
+  title row visible while the content scrolls. the Info back button and
+  swipe share the rightward exit animation.
 - successful profile unlock opens the chat view without a notice. unlock
   failures still show their error.
 - iOS biometric lifecycle: the password screen has a switch for future
@@ -2076,7 +2257,13 @@ protocol, stored state, or live acceptance marks.
   another own device, a moved history), is first in each list, and has no
   peer, no Info, and no "unverified" mark. GUI menus and phone swipes
   exclude chat rename and deletion for the saved flag; message actions are
-  unchanged. regressions: `saved_chat_menus_exclude_unsupported_actions`,
+  unchanged. iOS labels the saved-note delete as Delete and explains the
+  own-device scope. native menu kind 4 represents a saved note without
+  changing the ABI layout. regressions:
+  `native_saved_message_menu_uses_saved_identity_not_display_name`,
+  `saved_message_delete_copy_refers_to_own_devices`,
+  `testSavedMessagesUsesDeleteWithoutForAllAndKeepsMessagePreview`,
+  `saved_chat_menus_exclude_unsupported_actions`,
   `an_ordinary_chat_named_saved_messages_keeps_its_actions`,
   `phone_saved_row_cannot_reveal_delete`, and
   `phone_saved_chat_has_no_chat_action_menu`. a profile with no self group
@@ -2155,15 +2342,18 @@ protocol, stored state, or live acceptance marks.
   rule: a bridge choice restarts Tor at once through the thread
   `tor-status`, not after the pass of the worker (`Session::perform_in`,
   `TorChoice`); the worker saves it and does not restart Tor again. rule: a
-  sleep of the computer restarts a running Tor (`SleepWatch`,
-  `Tor::restart`, `SLEPT_AFTER` in `im-app/src/tor.rs`); unit tests
-  `a_wake_restarts_a_running_tor_with_its_bridges`,
+  retained foreground resume also restarts a running Tor directly through
+  `tor-status`, preserving the bridge choice. repeated active notifications
+  leave it alone. rule: a sleep of the computer restarts a running Tor
+  (`SleepWatch`, `Tor::restart`, `SLEPT_AFTER` in `im-app/src/tor.rs`);
+  unit tests `a_wake_restarts_a_running_tor_with_its_bridges`,
   `a_gap_of_the_wall_clock_is_a_sleep`. tests: `im-app` worker tests
   (`an_onion_server_is_reached_through_the_dialer`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,
   `bridges_set_before_unlock_reach_the_first_connection`,
   `new_bridges_restart_tor_and_the_watch_comes_back`,
   `a_tor_choice_restarts_a_stuck_tor_during_a_pass`,
+  `foreground_resume_restarts_stuck_tor_without_a_bridge_button`,
   `a_profile_with_no_onion_server_starts_no_tor`), session test
   `a_tor_choice_shows_before_the_worker_answers`.
 - terminal: `/tor [snowflake | no-snowflake | no-bridges | bridge LINE]`
@@ -2178,11 +2368,21 @@ protocol, stored state, or live acceptance marks.
   `tor_off_says_that_tor_stays`), `im-tui/tests/screen.rs`
   (`the_status_line_shows_tor_progress`), `im-tui/tests/cli.rs`
   (`snowflake_and_bridges_flags_conflict`).
+- native Reconnect completion: `worker::PendingReconnect` spans the actual
+  sync pass instead of reporting cache reset as success. tests
+  `native_server_reconnect_completes_after_confirmed_pass`,
+  `native_reconnect_waits_through_tor_not_ready`,
+  `native_reconnect_reports_failure_after_tor_wait_budget`, and
+  `native_reconnect_pause_finishes_the_pending_request`; native tests
+  `testReconnectShowsPendingAndKeepsItsOwnOutcome` and
+  `testReconnectFailureStaysVisibleAndAllowsRetry` cover presentation.
 - automatic Snowflake: `Tor::fallback` in `im-app/src/tor.rs`; a Tor with
   no bridge and no progress for `FALLBACK_AFTER` (20 s) goes to Snowflake,
   a dial that waits goes on through it, and the worker saves it in the
   profile. tests: `a_stalled_direct_tor_falls_back_to_snowflake`,
-  `a_direct_tor_that_moves_or_is_ready_stays`.
+  `a_direct_tor_that_moves_or_is_ready_stays`. native iOS opts out through
+  `Session::set_automatic_tor_bridges(false)`; test
+  `disabled_bridge_fallback_keeps_direct_tor_after_a_stall`.
 - macOS: `im-gui/src/views/tor.rs`, the Tor section in Devices; the
   progress of Tor on the screen "Opening the profile";
   `scripts/build-pt.sh` builds the bridge programs, `scripts/sign-gui.sh`
@@ -2232,8 +2432,8 @@ protocol, stored state, or live acceptance marks.
   [backlog](backlog.md#ios-push-notifications).
 
 
-see `docs/backlog.md` for open work with no plan, and `BUGS.md` for open
-defects found on live devices.
+see the [feature backlog](backlog.md) for work with no plan and
+[GitHub Issues](https://github.com/crazybrake/tnom/issues) for bugs.
 
 ## links and references
 
@@ -2242,7 +2442,7 @@ defects found on live devices.
 - [threat model](threat-model.md)
 - [backlog](backlog.md)
 - [code map](code-map.md)
-- [defects](../BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 
 [ios-handover]: ios-handoff-2026-11-14.md
 

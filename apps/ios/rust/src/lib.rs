@@ -2,6 +2,7 @@
 #![cfg(target_os = "ios")]
 
 mod platform;
+mod settings;
 mod composer;
 
 mod participant;
@@ -39,6 +40,13 @@ thread_local! {
 }
 
 struct Shared {
+    biometric_read: Option<settings::BiometricRead>,
+    biometric_error: Option<(u64,u64,&'static str)>,
+    settings_devices: bool,
+    settings_connection: bool,
+    theme_write: Option<settings::ThemeWrite>,
+    theme_error: Option<(u64, u64, &'static str)>,
+    settings: Option<im_app::native_settings::codec::SettingsPresentation>,
     bridge: Entity<Bridge>,
     screen: Entity<PhoneRoot>,
     window: AnyWindowHandle,
@@ -156,9 +164,10 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         return 1;
     };
     unsafe { gpui_ios_set_scene_filter(Some(im_ios_mask_scene)) };
-    let Ok(bridge) = Bridge::new(PathBuf::from(path), false) else {
+    let Ok(mut bridge) = Bridge::new(PathBuf::from(path), false) else {
         return 1;
     };
+    bridge.session.set_automatic_tor_bridges(false);
     let state = gpui_mobile::ios::ffi::gpui_ios_initialize();
     if state.is_null() {
         return 1;
@@ -174,9 +183,12 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         im_gui::views::bind_keys(cx);
         cx.set_global(Mobile::default());
         cx.set_global(im_gui::mobile::NativeComposer);
+        cx.set_global(im_gui::mobile::NativeSettings);
         cx.set_global(MenuFeedback(Rc::new(platform::menu_feedback)));
         cx.set_global(im_gui::mobile::NativeMemberPresenter(
             Rc::new(platform::member_menu)));
+        cx.set_global(im_gui::mobile::NativeHeaderPresenter(
+            Rc::new(platform::header_menu)));
         let bridge = cx.new(|_| bridge);
         let opened =
             cx.open_window(WindowOptions::default(), |window, cx| {
@@ -187,6 +199,13 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
                     status_dark: None,
                 });
                 cx.set_global(Shared {
+                    biometric_read: None,
+                    biometric_error: None,
+                    settings_devices: false,
+                    settings_connection: false,
+                    theme_write: None,
+                    theme_error: None,
+                    settings: None,
                     bridge,
                     screen: screen.clone(),
                     window: window.window_handle(),
@@ -251,6 +270,130 @@ pub struct MessageTarget {
     disabled_actions: u32,
     kind: u32,
     leave_blocked: bool,
+}
+
+#[repr(C)]
+pub struct HeaderColors {
+    background: [f32; 4],
+    foreground: [f32; 4],
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_header_colors(colors: *mut HeaderColors)
+    -> bool {
+    if colors.is_null() { return false; }
+    with_active_root(|root, _, cx| {
+        let (background, foreground) = root.phone_header_colors(cx);
+        unsafe { colors.write(HeaderColors { background, foreground }); }
+        true
+    })
+}
+
+/// Current native chat-list field; the returned length includes NUL.
+#[repr(C)]
+pub struct ListSearchTarget {
+    x: f32, y: f32, width: f32, height: f32,
+    clip_x: f32, clip_y: f32, clip_width: f32, clip_height: f32,
+    active: bool,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_list_search(
+    target: *mut ListSearchTarget, text: *mut u8, capacity: usize,
+) -> usize {
+    if target.is_null() { return 0; }
+    let mut length = 0;
+    with_active_root(|root, window, cx| {
+        let Some((bounds, value, active, clip)) =
+            root.phone_list_search(window, cx)
+            else { return false; };
+        length = value.len() + 1;
+        unsafe {
+            target.write(ListSearchTarget {
+                x: bounds.origin.x.into(), y: bounds.origin.y.into(),
+                width: bounds.size.width.into(),
+                height: bounds.size.height.into(),
+                clip_x: clip.origin.x.into(),
+                clip_y: clip.origin.y.into(),
+                clip_width: clip.size.width.into(),
+                clip_height: clip.size.height.into(), active,
+            });
+            if !text.is_null() && capacity >= length {
+                std::ptr::copy_nonoverlapping(value.as_ptr(), text,
+                    value.len());
+                text.add(value.len()).write(0);
+            }
+        }
+        true
+    });
+    length
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_list_search_edit(
+    text: *const u8, length: usize, command: u32,
+) -> bool {
+    if command > 3 || length > 65536 || (length > 0 && text.is_null()) {
+        return false;
+    }
+    let bytes = if length == 0 { &[] } else {
+        unsafe { std::slice::from_raw_parts(text, length) }
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else { return false; };
+    with_active_root(|root, window, cx| {
+        root.phone_list_search_edit(text, command, window, cx)
+    })
+}
+
+/// The header slot is 1 for Chats or 2 for the open chat.
+/// Output pointers are writable for their stated lengths for this call.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_header_menu(
+    slot: u32,
+    target: *mut MessageTarget,
+    text: *mut u8,
+    capacity: usize,
+) -> usize {
+    if target.is_null() {
+        return 0;
+    }
+    let mut length = 0;
+    with_active_root(|root, window, cx| {
+        let Some(menu) = root.phone_header_menu(slot, window, cx) else {
+            return false;
+        };
+        length = menu.text.len();
+        unsafe {
+            target.write(MessageTarget {
+                x: menu.bounds.origin.x.into(),
+                y: menu.bounds.origin.y.into(),
+                width: menu.bounds.size.width.into(),
+                height: menu.bounds.size.height.into(),
+                token: menu.token,
+                can_delete: false,
+                chat_actions: menu.chat_actions,
+                disabled_actions: menu.disabled_actions,
+                kind: menu.kind,
+                leave_blocked: menu.leave_blocked,
+            });
+            if !text.is_null() && capacity >= length {
+                std::ptr::copy_nonoverlapping(
+                    menu.text.as_ptr(),
+                    text,
+                    length,
+                );
+            }
+        }
+        true
+    });
+    length
+}
+
+#[no_mangle]
+pub extern "C" fn im_ios_header_action(token: u64, code: u32) -> bool {
+    with_active_root(|root, window, cx| {
+        root.phone_header_action(token, code, window, cx)
+    })
 }
 
 /// Output pointers are writable for their stated lengths for this call.
@@ -449,6 +592,8 @@ pub unsafe extern "C" fn im_ios_open_url(
 #[no_mangle]
 pub extern "C" fn im_ios_poll() -> bool {
     update(|cx| {
+        settings::poll_preferences(cx);
+        settings::poll_biometrics(cx);
         let Some(shared) = cx.try_global::<Shared>() else { return false };
         let (bridge, screen) =
             (shared.bridge.clone(), shared.screen.clone());
@@ -517,8 +662,9 @@ pub extern "C" fn im_ios_active(active: bool) {
         if let Some(shared) = cx.try_global::<Shared>() {
             let (screen, bridge) =
                 (shared.screen.clone(), shared.bridge.clone());
+            let interface_active = active && shared.settings.is_none();
             bridge.update(cx, |bridge, _| {
-                bridge.session.set_interface_active(active);
+                bridge.session.set_interface_active(interface_active);
             });
             screen.update(cx, |screen, cx| {
                 screen.active = active;
@@ -581,6 +727,7 @@ pub extern "C" fn im_ios_network(active: bool) {
 #[no_mangle]
 pub extern "C" fn im_ios_close_profile() {
     update(|cx| {
+        settings::drop_biometrics(cx);
         let Some(shared) = cx.try_global::<Shared>() else { return };
         let bridge = shared.bridge.clone();
         bridge.update(cx, |bridge, cx| {
@@ -593,6 +740,7 @@ pub extern "C" fn im_ios_close_profile() {
 #[no_mangle]
 pub extern "C" fn im_ios_background() -> bool {
     update(|cx| {
+        settings::drop_biometrics(cx);
         let Some(shared) = cx.try_global::<Shared>() else {
             return false;
         };

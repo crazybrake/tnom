@@ -64,6 +64,26 @@ pub fn feed_rows_at(
     previews: &[LocalSend],
     failed: &[LocalSend],
 ) -> Vec<FeedRow> {
+    feed_rows_impl(chat, marker, previews, failed, false)
+}
+
+/// The iOS feed omits deleted messages but keeps the stored tombstones.
+pub fn phone_feed_rows_at(
+    chat: &ChatView,
+    marker: Option<usize>,
+    previews: &[LocalSend],
+    failed: &[LocalSend],
+) -> Vec<FeedRow> {
+    feed_rows_impl(chat, marker, previews, failed, true)
+}
+
+fn feed_rows_impl(
+    chat: &ChatView,
+    marker: Option<usize>,
+    previews: &[LocalSend],
+    failed: &[LocalSend],
+    hide_deleted: bool,
+) -> Vec<FeedRow> {
     let mut messages: Vec<_> = chat
         .messages
         .iter()
@@ -78,19 +98,31 @@ pub fn feed_rows_at(
     }
     let mut rows = Vec::with_capacity(messages.len() + previews.len() + 2);
     let mut last_day: Option<String> = None;
+    let mut marked_before = false;
     // the message before, for a group of bubbles.
     let mut last: Option<&MessageView> = None;
     for (index, message) in messages
         .into_iter()
         .chain(previews.iter().map(|send| (None, &send.message)))
     {
+        if hide_deleted && message.deleted {
+            continue;
+        }
         let date = day(message.timestamp);
         let new_day = last_day.as_ref() != Some(&date);
         if new_day {
             rows.push(FeedRow::Day(date.clone()));
         }
         last_day = Some(date);
-        let marked = index.is_some() && marker == index;
+        let marked = if hide_deleted {
+            !marked_before
+                && index
+                    .zip(marker)
+                    .is_some_and(|(index, marker)| index >= marker)
+        } else {
+            index.is_some() && marker == index
+        };
+        marked_before |= marked;
         if marked {
             rows.push(FeedRow::NewMessages);
         }
@@ -493,6 +525,58 @@ mod tests {
         assert_eq!(changed_range(&[1, 2, 3], &[1, 3]), Some((1..2, 0)));
         assert_eq!(changed_range(&[1, 1], &[1, 1, 1]), Some((2..2, 1)));
         assert_eq!(changed_range::<u8>(&[], &[]), None);
+    }
+
+    #[test]
+    fn phone_rows_hide_deleted_messages_and_empty_days() {
+        let mut alpha = chat("a", "Alpha");
+        let mut first = message("1", "first", true);
+        first.timestamp = 0;
+        let mut gone = message("2", "secret", true);
+        gone.timestamp = 86_400;
+        gone.deleted = true;
+        let mut last = message("3", "last", true);
+        last.timestamp = 172_800;
+        alpha.messages = vec![first, gone, last];
+        let rows = phone_feed_rows_at(&alpha, None, &[], &[]);
+        assert_eq!(bubbles(&rows).len(), 2);
+        assert_eq!(
+            rows.iter().filter(|r| matches!(r, FeedRow::Day(_))).count(),
+            2
+        );
+        assert!(bubbles(&rows).iter().all(|bubble| !bubble.deleted));
+        assert_eq!(alpha.messages.len(), 3);
+        assert!(alpha.messages[1].deleted);
+        assert_eq!(bubbles(&feed_rows(&alpha)).len(), 3);
+        alpha.messages = vec![alpha.messages[1].clone()];
+        assert!(phone_feed_rows_at(&alpha, Some(0), &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn phone_rows_move_a_deleted_unread_target_to_the_next_visible_message(
+    ) {
+        let mut alpha = chat("a", "Alpha");
+        let mut gone = message("2", "", true);
+        gone.deleted = true;
+        alpha.messages = vec![
+            message("1", "read", true),
+            gone,
+            message("3", "unread", false),
+        ];
+        let rows = phone_feed_rows_at(&alpha, Some(1), &[], &[]);
+        let marker = rows
+            .iter()
+            .position(|row| *row == FeedRow::NewMessages)
+            .unwrap();
+        assert!(
+            matches!(&rows[marker + 1], FeedRow::Message(bubble) if bubble.id == "3")
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| **row == FeedRow::NewMessages)
+                .count(),
+            1
+        );
     }
 
     #[test]

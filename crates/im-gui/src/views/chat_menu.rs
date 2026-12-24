@@ -172,6 +172,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::mobile::native_header_menus(cx) {
+            self.present_header_menu(2, window, cx);
+            return;
+        }
         let state = &self.bridge().read(cx).session.state;
         let Some(chat) = state.view_in(self.view).active.clone() else {
             return;
@@ -1085,6 +1089,15 @@ mod tests {
             cx.debug_bounds("chat-row-1").unwrap().left(),
             bounds.left() - px(72.)
         );
+        cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(-20.), px(-20.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            touch_phase: gpui::TouchPhase::Started,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(shell
+            .read_with(cx, |s, cx| { s.sidebar.read(cx).swipe_open() }));
         cx.simulate_event(gpui::ScrollEvent {
             position: start,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),

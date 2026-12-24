@@ -56,6 +56,7 @@ pub(crate) struct Tor {
     /// command, in the order of the commands. A lock of its own: a stop
     /// of Tor holds `state` for seconds, and the screens must not wait.
     ahead: Mutex<VecDeque<Bridges>>,
+    pub(crate) automatic_fallback: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -89,6 +90,7 @@ impl Tor {
             factory,
             state: Mutex::default(),
             ahead: Mutex::default(),
+            automatic_fallback: std::sync::atomic::AtomicBool::new(true),
         })
     }
 
@@ -167,6 +169,12 @@ impl Tor {
     /// goes to Snowflake, and the profile keeps it. The new bridges are
     /// returned for the screens.
     pub(crate) fn fallback(&self, now: Instant) -> Option<Bridges> {
+        if !self
+            .automatic_fallback
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
         let mut state = self.state();
         let progress = match (&state.dialer, &state.bridges) {
             (Some(dialer), Bridges::Off) => dialer.status(),
@@ -336,6 +344,21 @@ mod tests {
         );
         let later = start + FALLBACK_AFTER * 3;
         assert_eq!(tor.fallback(later), None, "only from no bridge");
+    }
+
+    #[test]
+    fn disabled_bridge_fallback_keeps_direct_tor_after_a_stall() {
+        let made = Arc::default();
+        let (tor, _) = tor(&made);
+        tor.automatic_fallback
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        dial(&tor);
+        let start = Instant::now();
+        assert_eq!(tor.fallback(start), None);
+        assert_eq!(tor.fallback(start + FALLBACK_AFTER * 3), None);
+        assert_eq!(tor.take_unsaved(), None);
+        dial(&tor);
+        assert_eq!(*made.lock().unwrap(), [Bridges::Off]);
     }
 
     #[test]

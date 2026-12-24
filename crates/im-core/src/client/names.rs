@@ -10,6 +10,34 @@ use crate::group::extension::valid_own_name;
 use crate::group::{valid_title, GroupKind, MemberId, Rights, Role};
 use anyhow::{ensure, Result};
 
+/// Refresh derived hints when a profile written by an old reader opens.
+pub(super) fn refresh_cached_names(
+    conn: &rusqlite::Connection,
+    state: &mut State,
+) -> Result<()> {
+    if conn.is_readonly("main")? {
+        return Ok(());
+    }
+    let mut changed = false;
+    for chat in &mut state.chats {
+        if !matches!(chat.stage, Stage::Ready) {
+            continue;
+        }
+        let Some(gid) = chat.group.as_deref() else { continue };
+        let Ok(names) = crate::chat_crypto::own_names(conn, gid) else {
+            continue;
+        };
+        if names != chat.own_names {
+            chat.own_names = names;
+            changed = true;
+        }
+    }
+    if changed {
+        state.save(conn)?;
+    }
+    Ok(())
+}
+
 /// The own name that a member set in this group.
 pub(super) fn own_name<'a>(
     chat: &'a Chat,
@@ -197,7 +225,13 @@ impl Client {
             ensure!(chat.pending_commit.is_none(), GroupProblem::Busy);
             ensure!(chat.rotation.is_none(), GroupProblem::Busy);
             let current = own_name(chat, &chat.own).map(str::to_owned);
-            if current.as_deref() == name {
+            if current.as_deref() == name
+                && crate::chat_crypto::own_name_legacy_matches(
+                    conn,
+                    chat.group.as_deref().ok_or_else(invalid)?,
+                    name,
+                )?
+            {
                 return Ok(links);
             }
             let plan = Plan {

@@ -14,7 +14,7 @@ use im_core::{
     profile_lock::ProfileBusy,
     vault::{Vault, WrongPassword},
 };
-use im_net::{Cancellation, OnionDialer, RemoteMailbox, TorStatus};
+use im_net::{Cancellation, OnionDialer, TorStatus};
 use im_wire::{Operation, Reply, Token};
 use std::{
     path::PathBuf,
@@ -138,6 +138,11 @@ impl Start {
 }
 
 pub enum Command {
+    NativeSettings {
+        view: crate::view::ViewId,
+        request: u64,
+        operation: crate::native_settings::SettingsOperation,
+    },
     /// Retain the vault, but pause network work outside iOS runtime.
     NetworkActive(bool, u64),
     Unlock {
@@ -222,6 +227,12 @@ pub enum Command {
 }
 
 pub enum Event {
+    NativeSettings {
+        view: crate::view::ViewId,
+        request: u64,
+        result:
+            Result<crate::native_settings::SettingsApplied, &'static str>,
+    },
     GroupServerSaved(im_core::client::ServerKey, Result<(), &'static str>),
     ServerRemoved(im_core::client::ServerKey, Snapshot),
     AccessAnswerFailed(ChatId, &'static str),
@@ -447,18 +458,13 @@ fn connector(
     cancellation: &Cancellation,
     tor: &Arc<Tor>,
 ) -> Box<dyn Connector> {
-    let cancellation = cancellation.clone();
-    let tor = tor.clone();
-    Box::new(move |connection: &ConnectionInfo| {
-        Ok(Box::new(LazyMailbox::new(
-            connection.clone(),
-            cancellation.clone(),
-            tor.clone(),
-        )) as Box<dyn Mailbox>)
-    })
+    Box::new(crate::connections::Connections::new(
+        cancellation.clone(),
+        tor.clone(),
+    ))
 }
 
-struct LazyMailbox {
+pub(crate) struct LazyMailbox {
     connection: ConnectionInfo,
     connect: Dial,
     remote: Option<Box<dyn Mailbox>>,
@@ -472,6 +478,20 @@ enum Unlocked {
 }
 
 impl LazyMailbox {
+    pub(crate) fn with_dial(
+        connection: ConnectionInfo,
+        cancellation: Cancellation,
+        connect: Dial,
+    ) -> Self {
+        Self {
+            connection,
+            cancellation,
+            connect,
+            remote: None,
+            deadline: None,
+        }
+    }
+    #[cfg(test)]
     fn new(
         connection: ConnectionInfo,
         cancellation: Cancellation,
@@ -481,12 +501,12 @@ impl LazyMailbox {
         Self {
             connection,
             connect: Box::new(move |connection, deadline| {
-                let remote = RemoteMailbox::connect_cancellable(
+                let remote = im_net::RemoteMailbox::connect_cancellable(
                     &connection.endpoint,
                     connection.pin.clone(),
                     deadline,
                     signal.clone(),
-                    Some(tor.clone() as Arc<dyn OnionDialer>),
+                    Some(tor.clone() as Arc<dyn im_net::OnionDialer>),
                 )?;
                 Ok(Box::new(remote) as Box<dyn Mailbox>)
             }),
@@ -552,9 +572,20 @@ impl LazyMailbox {
                 }
                 Err(error) => {
                     let text = format!("{error:#}");
+                    let tor = im_core::mailbox::is_tor_wait(&error);
+                    let pending =
+                        im_core::mailbox::is_connection_pending(&error);
                     return operations
                         .iter()
-                        .map(|_| Err(anyhow!(text.clone())))
+                        .map(|_| {
+                            Err(if tor {
+                                im_core::mailbox::TorNotReady.into()
+                            } else if pending {
+                                im_core::mailbox::ConnectionPending.into()
+                            } else {
+                                anyhow!(text.clone())
+                            })
+                        })
                         .collect();
                 }
             }
@@ -663,9 +694,14 @@ const TOR_STATUS_EVERY: Duration = Duration::from_millis(250);
 /// minutes, and a restart of Tor is the way out of it. The thread of the
 /// Tor state restarts Tor, so that the screens do not wait for the stop
 /// of the old one; a dial that waits then goes to the new Tor.
+enum TorControl {
+    Choose(Bridges),
+    Resume,
+}
+
 pub(crate) struct TorChoice {
     tor: Weak<Tor>,
-    choices: mpsc::Sender<Bridges>,
+    choices: mpsc::Sender<TorControl>,
 }
 
 impl TorChoice {
@@ -673,6 +709,18 @@ impl TorChoice {
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self { tor: Weak::new(), choices: mpsc::channel().0 }
+    }
+
+    pub(crate) fn automatic_bridges(&self, enabled: bool) {
+        if let Some(tor) = self.tor.upgrade() {
+            tor.automatic_fallback
+                .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Wake Tor independently of a worker blocked in an old dial.
+    pub(crate) fn resume(&self) {
+        let _ = self.choices.send(TorControl::Resume);
     }
 
     /// Restart Tor with these bridges now. The worker saves them when it
@@ -683,7 +731,7 @@ impl TorChoice {
         };
         tor.expect(bridges.clone());
         drop(tor);
-        let _ = self.choices.send(bridges);
+        let _ = self.choices.send(TorControl::Choose(bridges));
     }
 }
 
@@ -702,7 +750,7 @@ pub(crate) fn spawn_tor(
 ) -> Result<(SyncSender<Command>, Receiver<Event>, TorChoice)> {
     let (commands, incoming) = mpsc::sync_channel(4);
     let (events, output) = mpsc::sync_channel(8);
-    let (choose, choices) = mpsc::channel::<Bridges>();
+    let (choose, choices) = mpsc::channel::<TorControl>();
     let tor = Tor::new(factory);
     let choice = TorChoice { tor: Arc::downgrade(&tor), choices: choose };
     // The state of Tor shows while a pass waits for a connection.
@@ -712,23 +760,33 @@ pub(crate) fn spawn_tor(
         let mut last = TorStatus::Off;
         let mut sleep = SleepWatch::new();
         loop {
-            match choices.recv_timeout(TOR_STATUS_EVERY) {
-                Ok(bridges) => match watched.upgrade() {
-                    Some(tor) => tor.choose(bridges),
+            let controlled = match choices.recv_timeout(TOR_STATUS_EVERY) {
+                Ok(control) => match watched.upgrade() {
+                    Some(tor) => {
+                        match control {
+                            TorControl::Choose(bridges) => {
+                                tor.choose(bridges)
+                            }
+                            TorControl::Resume => {
+                                tor.restart();
+                            }
+                        }
+                        true
+                    }
                     None => return,
                 },
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => false,
                 // the screens are gone; the worker may still stop
                 Err(RecvTimeoutError::Disconnected) => {
                     thread::sleep(TOR_STATUS_EVERY);
+                    false
                 }
-            }
+            };
             let Some(tor) = watched.upgrade() else {
                 return;
             };
-            if sleep.woke(Instant::now(), SystemTime::now())
-                && tor.restart()
-            {
+            let woke = sleep.woke(Instant::now(), SystemTime::now());
+            if woke && !controlled && tor.restart() {
                 tracing::info!("the computer woke: Tor restarts");
             }
             let fallback = tor.fallback(Instant::now());
@@ -795,6 +853,140 @@ fn keep_bridges(client: &mut Client, tor: &Tor) {
             tracing::warn!(error = %format_args!("{error:#}"), "bridges");
         }
     }
+}
+
+struct PendingReconnect {
+    view: crate::view::ViewId,
+    request: u64,
+    key: im_core::client::ServerKey,
+    deadline: Instant,
+}
+
+impl PendingReconnect {
+    fn result(
+        &self,
+        snapshot: &Snapshot,
+        now: Instant,
+    ) -> Option<
+        Result<crate::native_settings::SettingsApplied, &'static str>,
+    > {
+        let Some(server) =
+            snapshot.gateways.iter().find(|server| server.key == self.key)
+        else {
+            return Some(Err("Server is no longer available"));
+        };
+        if server.confirmed
+            && server.problem.is_none()
+            && server.halted.is_none()
+        {
+            return Some(Ok(crate::native_settings::SettingsApplied {
+                snapshot: snapshot.clone(),
+                appearance: None,
+                bridges: None,
+                code: None,
+            }));
+        }
+        if now < self.deadline
+            && server.halted.is_none()
+            && (server.problem.is_none()
+                || matches!(
+                    server.problem,
+                    Some(Problem::WaitingForTor | Problem::Connecting)
+                ))
+        {
+            return None;
+        }
+        Some(Err("Could not reconnect; check the server status"))
+    }
+}
+
+fn apply_settings_with_tor(
+    client: Option<&mut Client>,
+    operation: crate::native_settings::SettingsOperation,
+    tor: &Tor,
+) -> Result<crate::native_settings::SettingsApplied, &'static str> {
+    let ahead = match &operation {
+        crate::native_settings::SettingsOperation::Bridges(bridges) => {
+            tor.applied_ahead(bridges)
+        }
+        _ => false,
+    };
+    let result =
+        client.ok_or("The profile is closed").and_then(|client| {
+            apply_settings(client, operation)
+                .map_err(|e| action_failure_message(&e))
+        });
+    if let Ok(applied) = &result {
+        if let Some(bridges) = &applied.bridges {
+            if !ahead {
+                tor.choose(bridges.clone());
+            }
+            tor.take_unsaved();
+        }
+    }
+    result
+}
+
+fn apply_settings(
+    client: &mut Client,
+    operation: crate::native_settings::SettingsOperation,
+) -> Result<crate::native_settings::SettingsApplied> {
+    use crate::native_settings::{SettingsApplied, SettingsOperation};
+    let mut code = None;
+    let mut appearance = None;
+    let mut bridges = None;
+    match operation {
+        SettingsOperation::Reconnect(key) => {
+            client.reconnect_server(key)?;
+        }
+        SettingsOperation::ServerAlias(key, alias) => {
+            client.set_server_alias(key, alias.as_deref())?;
+        }
+        SettingsOperation::CodeWarning(on) => {
+            client.set_code_warning(on)?
+        }
+        SettingsOperation::Bridges(choice) => {
+            check_bridges(&choice)?;
+            client.set_bridges(&choice)?;
+            bridges = Some(choice);
+        }
+        SettingsOperation::Background(color) => {
+            client.set_appearance(
+                None,
+                AppearanceField::Background,
+                color,
+            )?;
+            appearance = Some(client.appearance_for_chats()?);
+        }
+        SettingsOperation::AskHistory => client.ask_history()?,
+        SettingsOperation::Link(password) => {
+            code = Some(Zeroizing::new(
+                client.link_device(password.as_bytes())?,
+            ));
+        }
+        SettingsOperation::Remove(leaf, password) => {
+            client.remove_device(&leaf, password.as_bytes())?;
+        }
+        SettingsOperation::Join { code, name } => {
+            client.join_device(&code, &name)?;
+        }
+        SettingsOperation::Confirm { expected, accept } => {
+            let current = client.snapshot()?.link;
+            anyhow::ensure!(
+                current.is_some_and(|l| l.expires_at
+                    == expected.expires_at
+                    && l.request == Some((expected.name, expected.sas))),
+                "device request changed"
+            );
+            client.confirm_link(accept)?;
+        }
+    }
+    Ok(SettingsApplied {
+        snapshot: client.snapshot()?,
+        appearance,
+        bridges,
+        code,
+    })
 }
 
 fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
@@ -1092,7 +1284,8 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::Quit => return Ok(Some(Event::Stopped)),
         // the run loop keeps the bridges; it needs the Tor of the worker
         Command::SetBridges(_) => return Ok(None),
-        Command::Unlock { .. }
+        Command::NativeSettings { .. }
+        | Command::Unlock { .. }
         | Command::Setup(_)
         | Command::Lock
         | Command::NetworkActive(..) => {
@@ -1254,6 +1447,7 @@ fn run(
     let mut watchers = Watchers::new(WATCH_WAIT);
     let mut polling = true;
     let mut network_active = true;
+    let mut reconnecting: Option<PendingReconnect> = None;
     // a server that does not answer: the next pass after a pause, so
     // that it does not make a pass each second on the other servers
     let mut down = Backoff::default();
@@ -1304,6 +1498,7 @@ fn run(
                                     return;
                                 }
                                 client = Some(*opened);
+                                last_sync = Instant::now() - HEARTBEAT;
                                 if let Some(notice) = notice {
                                     let _ = events
                                         .send(Event::Problem(notice));
@@ -1349,6 +1544,7 @@ fn run(
                                         return;
                                     }
                                     client = Some(opened);
+                                    last_sync = Instant::now() - HEARTBEAT;
                                     if let Some(notice) = notice {
                                         let _ = events
                                             .send(Event::Problem(notice));
@@ -1381,6 +1577,16 @@ fn run(
             Ok(Command::NetworkActive(active, generation)) => {
                 network_active = active;
                 if !active {
+                    if let Some(client) = client.as_mut() {
+                        client.pause_connections();
+                    }
+                    if let Some(pending) = reconnecting.take() {
+                        let _ = events.send(Event::NativeSettings {
+                            view: pending.view,
+                            request: pending.request,
+                            result: Err("Reconnect paused in background"),
+                        });
+                    }
                     watchers.stop();
                     let _ = events.send(Event::Connecting(false));
                 } else {
@@ -1392,6 +1598,47 @@ fn run(
                     }
                     last_sync = Instant::now() - HEARTBEAT;
                     asked = true;
+                }
+            }
+            Ok(Command::NativeSettings { view, request, operation }) => {
+                let reconnect = match &operation {
+                    crate::native_settings::SettingsOperation::Reconnect(
+                        key,
+                    ) => Some(*key),
+                    _ => None,
+                };
+                let result = apply_settings_with_tor(
+                    client.as_mut(),
+                    operation,
+                    &tor,
+                );
+                if let (Some(key), Ok(applied)) = (reconnect, &result) {
+                    if let Some(server) = applied
+                        .snapshot
+                        .gateways
+                        .iter()
+                        .find(|g| g.key == key)
+                    {
+                        watchers.lost(server.id);
+                        watchers.heard(server.id);
+                    }
+                    down.reset();
+                    down_retry = None;
+                    asked = true;
+                    last_sync = Instant::now() - HEARTBEAT;
+                }
+                if let (Some(key), true) = (reconnect, result.is_ok()) {
+                    reconnecting = Some(PendingReconnect {
+                        view,
+                        request,
+                        key,
+                        deadline: Instant::now() + im_net::BOOTSTRAP_WAIT,
+                    });
+                } else if events
+                    .send(Event::NativeSettings { view, request, result })
+                    .is_err()
+                {
+                    return;
                 }
             }
             Ok(Command::SetBridges(bridges)) => {
@@ -1430,6 +1677,7 @@ fn run(
                 }
             }
             Ok(Command::Lock) => {
+                reconnecting = None;
                 tor.close();
                 network_active = true;
                 watchers.stop();
@@ -1510,6 +1758,10 @@ fn run(
                             }
                             if phone_send {
                                 send_waiting_for_sync = true;
+                                if let Some((chat, _)) = &preview {
+                                    let _ =
+                                        client.retry_chat_connection(chat);
+                                }
                             } else if !background
                                 && client.snapshot().is_ok_and(|s| {
                                     balance_dropped(&s.gateways)
@@ -1560,9 +1812,12 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
         let since = last_sync.elapsed();
+        let connection_changed =
+            client.as_mut().is_some_and(Client::connections_changed);
         if network_active
             && !cancellation.is_cancelled()
             && ((idle && send_waiting_for_sync)
+                || connection_changed
                 || woken
                 || ((asked || polling) && since >= POLL_EVERY)
                 || down_retry.is_some_and(|at| Instant::now() >= at)
@@ -1571,6 +1826,7 @@ fn run(
             send_waiting_for_sync = false;
             asked = false;
             if let Some(client) = client.as_mut() {
+                let _ = client.background_connections(true);
                 let started = Instant::now();
                 if events.send(Event::Connecting(true)).is_err() {
                     return;
@@ -1580,6 +1836,7 @@ fn run(
                     return;
                 }
                 if cancellation.is_cancelled() {
+                    let _ = client.background_connections(false);
                     continue;
                 }
                 failed = result.is_err();
@@ -1602,6 +1859,17 @@ fn run(
                         }
                     }
                 }
+                let reconnect_result =
+                    reconnecting.as_ref().and_then(|pending| {
+                        match &snapshot {
+                            Ok(snapshot) => {
+                                pending.result(snapshot, Instant::now())
+                            }
+                            Err(_) => {
+                                Some(Err("Could not read server status"))
+                            }
+                        }
+                    });
                 if let Ok(snapshot) = snapshot {
                     let lost = snapshot.removal_lost.is_some();
                     if events
@@ -1613,6 +1881,19 @@ fn run(
                     // the app shows the lost removal once
                     if lost {
                         let _ = client.clear_removal_lost();
+                    }
+                }
+                if let Some(result) = reconnect_result {
+                    let pending = reconnecting.take().unwrap();
+                    if events
+                        .send(Event::NativeSettings {
+                            view: pending.view,
+                            request: pending.request,
+                            result,
+                        })
+                        .is_err()
+                    {
+                        return;
                     }
                 }
                 if online
@@ -1649,6 +1930,7 @@ fn run(
                     client.watch_mailbox(gateway)
                 });
                 polling |= watchers.retrying();
+                let _ = client.background_connections(false);
             }
             last_sync = Instant::now();
         }
@@ -1901,12 +2183,20 @@ mod tests {
 
         // A worker of alice, unlocked, after its first update.
         fn alice(&self) -> (SyncSender<Command>, Receiver<Event>) {
-            self.alice_with(no_tor())
+            self.alice_started(no_tor(), false)
         }
 
         fn alice_with(
             &self,
             factory: TorFactory,
+        ) -> (SyncSender<Command>, Receiver<Event>) {
+            self.alice_started(factory, true)
+        }
+
+        fn alice_started(
+            &self,
+            factory: TorFactory,
+            connected: bool,
         ) -> (SyncSender<Command>, Receiver<Event>) {
             let (commands, events) =
                 spawn_with(Cancellation::default(), factory).unwrap();
@@ -1919,10 +2209,24 @@ mod tests {
                     setup: None,
                 })
                 .unwrap();
-            while !matches!(
-                events.recv_timeout(Duration::from_secs(4)).unwrap(),
-                Event::Update(..)
-            ) {}
+            let until = Instant::now() + Duration::from_secs(4);
+            loop {
+                if let Event::Update(snapshot, _) = events
+                    .recv_timeout(
+                        until.saturating_duration_since(Instant::now()),
+                    )
+                    .unwrap()
+                {
+                    if !connected
+                        || snapshot
+                            .gateways
+                            .iter()
+                            .all(|g| g.confirmed && g.problem.is_none())
+                    {
+                        break;
+                    }
+                }
+            }
             (commands, events)
         }
 
@@ -2234,7 +2538,7 @@ mod tests {
     /// A Tor of the tests: each onion host is the local server.
     struct FakeTor {
         target: std::net::SocketAddr,
-        ready: bool,
+        ready: std::sync::atomic::AtomicBool,
         dials: Mutex<Vec<String>>,
         streams: Mutex<Vec<std::net::TcpStream>>,
         stopped: std::sync::atomic::AtomicBool,
@@ -2257,7 +2561,10 @@ mod tests {
             {
                 thread::sleep(Duration::from_millis(10));
             }
-            if !self.ready || self.stuck || self.stopped.load(SeqCst) {
+            if !self.ready.load(SeqCst)
+                || self.stuck
+                || self.stopped.load(SeqCst)
+            {
                 return Err(anyhow::Error::new(TorNotReady));
             }
             self.dials.lock().unwrap().push(host.to_owned());
@@ -2267,7 +2574,7 @@ mod tests {
         }
 
         fn status(&self) -> im_net::TorStatus {
-            if self.ready {
+            if self.ready.load(SeqCst) {
                 im_net::TorStatus::Ready
             } else {
                 im_net::TorStatus::Connecting(10)
@@ -2308,7 +2615,7 @@ mod tests {
             Arc::new(move |dirs, bridges| {
                 let tor = Arc::new(FakeTor {
                     target,
-                    ready,
+                    ready: std::sync::atomic::AtomicBool::new(ready),
                     dials: Mutex::default(),
                     streams: Mutex::default(),
                     stopped: Default::default(),
@@ -2336,8 +2643,300 @@ mod tests {
         }
     }
 
+    #[test]
+    fn native_server_reconnect_completes_after_confirmed_pass() {
+        use crate::native_settings::SettingsOperation;
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        let key = im_core::client::ServerKey(served.pin().0);
+        let tors = made.count();
+        commands
+            .send(Command::NativeSettings {
+                view: crate::view::ViewId(41),
+                request: 42,
+                operation: SettingsOperation::Reconnect(key),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut started = false;
+        loop {
+            let event = events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .expect("Reconnect did not schedule a sync pass");
+            match event {
+                Event::NativeSettings { view, request, result } => {
+                    assert_eq!((view.0, request), (41, 42));
+                    let shot = result.unwrap().snapshot;
+                    assert_eq!(shot.gateways[0].key, key);
+                    assert!(
+                        started,
+                        "completed before connection attempt"
+                    );
+                    assert!(shot.gateways[0].confirmed);
+                    break;
+                }
+                Event::Connecting(true) => started = true,
+                _ => {}
+            }
+        }
+        assert_eq!(made.count(), tors);
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn native_reconnect_waits_through_tor_not_ready() {
+        use crate::native_settings::SettingsOperation;
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        made.tor(0).ready.store(false, SeqCst);
+        let key = im_core::client::ServerKey(served.pin().0);
+        commands
+            .send(Command::NativeSettings {
+                view: crate::view::ViewId(41),
+                request: 42,
+                operation: SettingsOperation::Reconnect(key),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut waited = false;
+        loop {
+            let event = events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .expect("reconnect did not recover");
+            match event {
+                Event::Update(shot, _)
+                    if shot.gateways.iter().any(|g| {
+                        g.problem == Some(Problem::WaitingForTor)
+                    }) =>
+                {
+                    waited = true;
+                    made.tor(0).ready.store(true, SeqCst);
+                }
+                Event::NativeSettings { request: 42, result, .. } => {
+                    assert!(waited, "completed before Tor was ready");
+                    assert!(
+                        result.unwrap().snapshot.gateways[0].confirmed
+                    );
+                    break;
+                }
+                _ => {}
+            }
+        }
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn native_reconnect_reports_failure_after_tor_wait_budget() {
+        let (_root, alice, _bob, _) = pair();
+        let mut snapshot = alice.snapshot().unwrap();
+        let key = snapshot.gateways[0].key;
+        snapshot.gateways[0].confirmed = false;
+        snapshot.gateways[0].problem = Some(Problem::WaitingForTor);
+        let now = Instant::now();
+        let pending = PendingReconnect {
+            view: crate::view::ViewId(41),
+            request: 42,
+            key,
+            deadline: now + im_net::BOOTSTRAP_WAIT,
+        };
+        assert!(pending.result(&snapshot, now).is_none());
+        assert!(pending
+            .result(&snapshot, pending.deadline)
+            .unwrap()
+            .is_err());
+    }
+
+    #[test]
+    fn native_reconnect_pause_finishes_the_pending_request() {
+        use crate::native_settings::SettingsOperation;
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        made.tor(0).ready.store(false, SeqCst);
+        let key = im_core::client::ServerKey(served.pin().0);
+        commands
+            .send(Command::NativeSettings {
+                view: crate::view::ViewId(41),
+                request: 42,
+                operation: SettingsOperation::Reconnect(key),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .unwrap()
+            {
+                Event::Update(shot, _)
+                    if shot.gateways.iter().any(|g| {
+                        g.problem == Some(Problem::WaitingForTor)
+                    }) =>
+                {
+                    commands
+                        .send(Command::NetworkActive(false, 0))
+                        .unwrap();
+                }
+                Event::NativeSettings { request: 42, result, .. } => {
+                    assert_eq!(
+                        result.err(),
+                        Some("Reconnect paused in background")
+                    );
+                    break;
+                }
+                _ => {}
+            }
+        }
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn native_bridge_failure_consumes_its_ahead_ticket() {
+        use crate::native_settings::SettingsOperation;
+        let tor = Tor::new(no_tor());
+        tor.expect(Bridges::Snowflake);
+        tor.expect(Bridges::Off);
+        assert!(apply_settings_with_tor(
+            None,
+            SettingsOperation::Bridges(Bridges::Snowflake),
+            &tor
+        )
+        .is_err());
+        assert!(tor.applied_ahead(&Bridges::Off));
+    }
+
     fn no_tor() -> TorFactory {
         Arc::new(|_, _| panic!("this profile must start no Tor"))
+    }
+
+    #[test]
+    fn opening_a_profile_does_not_wait_for_the_poll_timer() {
+        let served = Served::new();
+        let signal = Cancellation::default();
+        let (commands, events) =
+            spawn_with(signal.clone(), no_tor()).unwrap();
+        commands
+            .send(Command::Unlock {
+                path: served.root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut ready = None;
+        let mut delay = None;
+        while Instant::now() < until {
+            match events.recv_timeout(Duration::from_millis(100)) {
+                Ok(Event::Ready(_)) => ready = Some(Instant::now()),
+                Ok(Event::Connecting(true)) => {
+                    delay = ready.map(|at| at.elapsed());
+                    break;
+                }
+                _ => {}
+            }
+        }
+        signal.cancel();
+        let _ = commands.try_send(Command::Quit);
+        drop(events);
+        assert!(
+            delay.is_some_and(|d| d < Duration::from_millis(500)),
+            "first pass waited for the timer: {delay:?}"
+        );
+    }
+
+    #[test]
+    fn direct_connects_while_primary_tor_dial_is_stuck() {
+        let onion = Served::onion();
+        let direct = Served::new();
+        let mut bob = direct.bob();
+        let code = bob
+            .create_contact(&NewDirect {
+                name: "Direct peer".into(),
+                note: None,
+            })
+            .unwrap();
+        let ready = Arc::new(Made::default());
+        let tor = Tor::new(ready.factory(onion.address, true));
+        let path = onion.root.path().join("a");
+        tor.open(im_net::tor_dirs(&path), Bridges::Off);
+        let mut alice = Client::open(
+            Vault::open(&path, PASSWORD).unwrap(),
+            connector(&Cancellation::default(), &tor),
+        )
+        .unwrap();
+        alice.join(&code).unwrap();
+        drop((alice, bob));
+        tor.close();
+
+        let made = Arc::new(Made::default());
+        let signal = Cancellation::default();
+        let (commands, events) = spawn_with(
+            signal.clone(),
+            made.factory_stuck(onion.address, true, true),
+        )
+        .unwrap();
+        commands
+            .send(Command::Unlock {
+                path,
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let limit = Instant::now() + Duration::from_secs(3);
+        let mut connected = false;
+        let mut state =
+            crate::state::AppState::new(false, PathBuf::new(), false);
+        let started = Instant::now();
+        while Instant::now() < limit {
+            if let Ok(Event::Update(snapshot, online)) =
+                events.recv_timeout(Duration::from_millis(100))
+            {
+                connected = snapshot.gateways.iter().any(|g| {
+                    g.key.0 == direct.pin.0
+                        && g.confirmed
+                        && g.problem.is_none()
+                });
+                if connected {
+                    assert!(snapshot.gateways.iter().any(|g| {
+                        g.key.0 == onion.pin.0
+                            && !g.confirmed
+                            && g.problem == Some(Problem::WaitingForTor)
+                    }));
+                    state.apply(Event::Update(snapshot, online));
+                    let lines = crate::sync_status::server_lines(&state);
+                    assert!(lines.iter().any(|(_, s)| s == "Connected"));
+                    assert!(lines
+                        .iter()
+                        .any(|(_, s)| { s == "Waiting for Tor…" }));
+                    eprintln!(
+                        "direct confirmed after {:?}",
+                        started.elapsed()
+                    );
+                    break;
+                }
+            }
+        }
+        signal.cancel();
+        let _ = commands.try_send(Command::Quit);
+        if made.count() > 0 {
+            made.tor(0).stop();
+        }
+        drop(events);
+        assert!(connected, "direct waited for the primary Tor dial");
     }
 
     fn gateway_problem(events: &Receiver<Event>) -> Option<Problem> {
@@ -2458,9 +3057,13 @@ mod tests {
         let made = Arc::new(Made::default());
         let (commands, events) =
             served.alice_with(made.factory(served.address, true));
-        thread::sleep(Duration::from_millis(1500));
         commands.send(Command::SetBridges(Bridges::Snowflake)).unwrap();
-        thread::sleep(Duration::from_millis(500));
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !made.tor(0).stopped.load(SeqCst)
+            && Instant::now() < deadline
+        {
+            let _ = events.recv_timeout(Duration::from_millis(100));
+        }
         assert!(made.tor(0).stopped.load(SeqCst), "the old Tor runs");
         let mut bob = served.bob_via_tor();
         bob.send(served.chat.clone(), "after the change").unwrap();
@@ -2471,6 +3074,91 @@ mod tests {
         assert_eq!(made.count(), 2);
         assert_eq!(made.bridges(1), Bridges::Snowflake);
         assert!(!made.tor(1).dials.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn foreground_resume_restarts_stuck_tor_without_a_bridge_button() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let cancellation = Cancellation::default();
+        let (commands, events, choice) = spawn_tor(
+            cancellation.clone(),
+            made.factory_stuck(served.address, true, true),
+        )
+        .unwrap();
+        let path = served.root.path().join("a");
+        commands
+            .send(Command::Unlock {
+                path: path.clone(),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let mut session = crate::session::Session::test_with_worker(
+            path,
+            commands,
+            events,
+            choice,
+            cancellation,
+        );
+        let started = Instant::now();
+        while made.count() == 0
+            && started.elapsed() < Duration::from_secs(4)
+        {
+            session.tick();
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(made.count(), 1, "initial onion pass did not begin");
+        session.tick();
+        session.set_network_active(false);
+        session.set_network_active(true);
+        let mut bob = served.bob_via_tor();
+        bob.send(
+            served.chat.clone(),
+            "after automatic foreground recovery",
+        )
+        .unwrap();
+        bob.push().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut recovered = false;
+        while Instant::now() < deadline {
+            session.tick();
+            recovered = session.state.snapshot.chats.iter().any(|chat| {
+                chat.messages.iter().any(|message| {
+                    message.text == "after automatic foreground recovery"
+                })
+            });
+            recovered &= session.state.online == Some(true)
+                && !session.state.connection_pending;
+            if recovered {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if recovered {
+            session.set_network_active(true);
+            let until = Instant::now() + Duration::from_millis(1400);
+            while Instant::now() < until {
+                session.tick();
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(
+                made.count(),
+                2,
+                "a repeated active notification restarted healthy Tor"
+            );
+        }
+        made.tor(0).stop();
+        drop(session);
+        assert!(recovered, "foreground resume left the worker waiting for the stale Tor dial");
+        assert_eq!(made.count(), 2, "resume must restart once");
+        assert_eq!(
+            made.bridges(1),
+            Bridges::Off,
+            "resume changed the user's bridge mode"
+        );
     }
 
     #[test]

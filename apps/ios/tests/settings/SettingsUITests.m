@@ -43,7 +43,6 @@
         [NSPredicate predicateWithFormat:
             @"identifier BEGINSWITH 'server-'"]];
     [[servers elementBoundByIndex:1] tap];
-    [self.app.cells[@"settings-server-bridges"] tap];
     XCUIElement *field = self.app.textFields[@"settings-bridge-input"];
     XCTAssertTrue([field waitForExistenceWithTimeout:5]);
     [field tap]; [field typeText:@"obfs4 fixture\n"];

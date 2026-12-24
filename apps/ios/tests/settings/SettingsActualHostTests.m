@@ -84,6 +84,37 @@
     [self.app.navigationBars.buttons.firstMatch tap];
     XCTAssertTrue([menu waitForExistenceWithTimeout:5]);
 }
+- (void)testActualHostReconnectKeepsItsConfirmedResult {
+    [self unlock]; [self showList];
+    [self.app.buttons[@"header-menu-list"] tap];
+    [self.app.buttons[@"Settings"] tap];
+    [self.app.cells[@"settings-connection"] tap];
+    XCUIElementQuery *servers = [self.app.cells containingPredicate:
+        [NSPredicate predicateWithFormat:
+            @"identifier BEGINSWITH 'server-'"]];
+    XCTAssertTrue([[servers firstMatch] waitForExistenceWithTimeout:5]);
+    // The disposable stand enrolls its reachable server first.
+    [[servers firstMatch] tap];
+    XCUIElement *reconnect = self.app.cells[@"settings-server-reconnect"];
+    XCTAssertTrue([reconnect waitForExistenceWithTimeout:5]);
+    if (!reconnect.hittable) [self.app.tables.firstMatch swipeUp];
+    [reconnect tap];
+    XCUIElement *result = [[self.app descendantsMatchingType:
+        XCUIElementTypeAny] matchingPredicate:[NSPredicate
+            predicateWithFormat:@"label == %@",@"Connection confirmed."]]
+        .firstMatch;
+    BOOL confirmed = [result waitForExistenceWithTimeout:10];
+    if (!confirmed) NSLog(@"Actual host hierarchy: %@",
+        self.app.debugDescription);
+    XCTAssertTrue(confirmed);
+    XCTAssertTrue(reconnect.enabled);
+    [self capture:@"Actual host confirmed reconnect"];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    XCTAssertTrue([self.app.buttons[@"header-menu-list"]
+        waitForExistenceWithTimeout:5]);
+}
 - (void)testActualHostMessagesAndRecovery {
     [self unlock]; [self selectReachableFixture];
     XCUIElement *input = self.app.textViews[@"native-message-input"];

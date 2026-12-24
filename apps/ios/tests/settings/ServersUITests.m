@@ -41,7 +41,7 @@
         [NSPredicate predicateWithFormat:
             @"identifier BEGINSWITH 'server-'"]];
     [[servers elementBoundByIndex:1] tap];
-    XCTAssertTrue([app.cells[@"settings-server-bridges"]
+    XCTAssertTrue([app.switches[@"settings-bridge-snowflake"]
         waitForExistenceWithTimeout:5]);
     XCTAssertTrue(app.staticTexts[@"Snowflake"].exists);
     XCTAssertFalse(app.staticTexts[@"Chat tokens"].exists);
@@ -64,11 +64,12 @@
     busyImage.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:busyImage];
     [app.tables.firstMatch swipeDown];
-    [app.cells[@"settings-server-bridges"] tap];
-    XCTAssertTrue([app.navigationBars[@"Tor bridges"]
-        waitForExistenceWithTimeout:5]);
-    XCTAssertTrue(app.cells[@"settings-bridge-snowflake"].exists);
-    [app.navigationBars.buttons.firstMatch tap];
+    XCUIElement *snowflake = app.switches[@"settings-bridge-snowflake"];
+    if (!snowflake.hittable) [app.tables.firstMatch swipeDown];
+    [snowflake tap];
+    XCTAssertEqualObjects(snowflake.value,@"0");
+    [snowflake tap];
+    XCTAssertEqualObjects(snowflake.value,@"1");
     XCTAssertTrue(app.navigationBars[@"Server"].exists);
     [app.navigationBars.buttons.firstMatch tap];
     XCTAssertTrue(app.navigationBars[@"Connection"].exists);
@@ -129,9 +130,9 @@
         [NSPredicate predicateWithFormat:@"label ==[c] %@",
             @"Chat background"]].firstMatch;
     XCTAssertTrue([background waitForExistenceWithTimeout:5]);
-    XCTAssertTrue([app.staticTexts matchingPredicate:
+    XCTAssertTrue(([app.staticTexts matchingPredicate:
         [NSPredicate predicateWithFormat:@"label ==[c] %@",
-            @"Theme"]].firstMatch.exists);
+            @"Theme"]].firstMatch.exists));
     XCTAssertTrue(app.cells[@"settings-theme-dark"].exists);
     XCTAttachment *appearance = [XCTAttachment
         attachmentWithScreenshot:app.screenshot];

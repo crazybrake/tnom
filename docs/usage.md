@@ -462,16 +462,21 @@ overlay. it resets only that server's cached connection and watcher, then
 requests sync; it keeps access, chats, and bridge choices. for example,
 open Connection, choose an unavailable server, and tap Reconnect.
 
-a Tor server also has a Tor bridges row with its selected mode: Automatic,
-Snowflake, or Custom bridges. tap it to open bridge choices and Tor
-progress in a separate Status section. the page omits the long guidance
-paragraph and duplicate bridge summary. these choices apply to all onion
-servers on this device, not just this row. No bridge is the default and
-does not turn Tor off; automatic fallback can try Snowflake when Tor makes
-no progress. for example, choose a Tor server, open Tor bridges, then
-choose Snowflake, or enter an obfs4 or webtunnel line and press Return or
-Add bridge line. bridge choices can restart Tor while the shared worker
-waits. normal recovery needs no Settings action.
+onion-server details show a Snowflake switch, Tor progress, and custom
+bridge input on the same page. there is no separate Tor settings page.
+bridge choices apply to all onion servers on this device. direct Tor is the
+default. turning Snowflake off selects direct Tor and native iOS does not
+automatically re-enable Snowflake. desktop and terminal fallback is
+unchanged. for example, choose an onion server and enable Snowflake, or
+enter an obfs4 or webtunnel line and press Return or Add bridge line.
+bridge choices can restart Tor while the shared worker waits.
+
+Reconnect shows a native activity indicator and Reconnecting footer until
+the selected server confirms the new connection or the operation reports a
+failure. its result remains visible. a temporary TorNotReady does not end
+the request before the normal 60-second Tor startup budget; normal network
+deadlines still bound each attempt. moving to the background ends the
+visible request as paused. normal recovery needs no Settings action.
 
 the pencil beside Name starts editing in the same Server section. Done or
 Return saves; Cancel discards the edit. saving keeps its input and shows an

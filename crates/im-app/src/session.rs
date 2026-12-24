@@ -150,6 +150,12 @@ impl Session {
         true
     }
 
+    /// Native iOS bridge switches stay off until explicitly enabled.
+    /// Other clients keep automatic fallback unless they opt out.
+    pub fn set_automatic_tor_bridges(&mut self, enabled: bool) {
+        self.tor.automatic_bridges(enabled);
+    }
+
     /// Save a phone navigation step before the profile can be closed.
     pub fn set_main_chat_visible(&mut self, visible: bool) {
         if self.locking {

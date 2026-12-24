@@ -176,17 +176,21 @@ Devices source cannot open Connection. header entry pushes Connection
 without an intermediate Settings page, so Back returns to its source. menu
 entry retains the Settings hierarchy. the native host suppresses the old
 GPUI Status sheet. desktop and standalone GPUI keep that sheet. the
-Connection page is only a server list; onion details open the shared bridge
-page. this navigation does not change per-server routing or bridge policy.
+Connection page is only a server list; onion details contain the bridge
+controls directly. routing by server address is unchanged. native iOS
+disables automatic bridge fallback once at session startup; an off
+Snowflake switch must not enable itself later. the shared Tor controller
+keeps automatic fallback enabled by default for other clients.
 
 native Settings applies the existing saved theme to its host window before
 navigation, then follows successful preference changes. inline server-name
 edits remain open until their own request completes; errors keep the draft.
-Reconnect uses a native table action row with no separate button overlay.
-native value rows use the same trait-aware font and paragraph style for
-measurement and display. status changes and Dynamic Type changes invalidate
-row heights without animation; hidden pages defer that layout until shown.
-these presentation updates do not issue new worker or transport commands.
+Reconnect uses a native table action row with a standard accessory spinner
+and an outcome footer; there is no separate button overlay. native value
+rows use the same trait-aware font and paragraph style for measurement and
+display. status changes and Dynamic Type changes invalidate row heights
+without animation; hidden pages defer that layout until shown. these
+presentation updates do not issue new worker or transport commands.
 
 native server details retain the selected pinned server key independently
 of list pagination. removed keys produce a missing-server screen and cannot
@@ -194,8 +198,13 @@ select a reused storage slot. Reconnect is a typed worker request;
 execution resolves the current key, drops only its cached mailbox and
 health, resets that server's watcher, and schedules sync without changing
 bridges, credentials, or chats. it does not interrupt an operation already
-running on the shared worker. local-name changes use the same stable key
-and the existing encrypted alias storage.
+running on the shared worker. its pending worker request now spans the
+actual sync pass. success requires confirmation from the selected server; a
+temporary WaitingForTor keeps the request pending through the normal Tor
+startup budget. cancellation on network pause finishes it as paused. the
+native page correlates its spinner and retained outcome to that request, so
+another settings completion cannot finish the indication. local-name
+changes use the same stable key and the existing encrypted alias storage.
 
 device authorization keeps a distinct form request and output owner.
 cancelled child forms cannot display late results. a wrong password keeps

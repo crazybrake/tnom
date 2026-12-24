@@ -2,28 +2,35 @@
 
 ## status
 
-owner requests of 2026-12-21, in progress in the existing isolated iOS
-worktree. the installation commands are committed in `34b8413`; search and
-Settings feedback remain in progress. Servers commit `13071a3` was followed
-by owner phone review on 2026-12-22. the native header entry,
-Connection-only list, concise value rows, and bridge child page are
-implemented. the owner authorized commit and push on 2026-12-22; merge
-remains a separate owner action. the latest follow-up keeps the saved
-theme, uses a plain Reconnect action row with no busy overlay, edits Name
-inline through a pencil with Done/Cancel, removes Local name, and returns
-direct entry to its source chat/list. entry through Settings keeps that
-hierarchy.
+the 2026-12-22 Settings follow-up is committed in `af20ec2` and was pushed
+by the owner. the 2026-12-24 Connection fixes below are implemented in the
+same worktree. the owner reported improvement and authorized commit and
+push on 2026-12-24. merge remains a separate owner action.
 
-latest presentation checks passed: 13 native contract and two UI cases on
-iOS 26.4; four focused contract and one large-text UI case on iOS 17.5.
-they cover updated Status values, maximum accessibility text, separate
-Theme and Chat background groups, and the concise bridge page. the Status
-tests failed before the wrapping/height fix. older bridge Rust, adapter,
-Root, Info, and Clippy evidence still applies; no Rust or network code
-changed in the presentation fix. owner phone acceptance remains pending.
-the owner also authorized the stage-5 stand and actual-host test changes in
-this commit. commit and push are authorized; do not merge without a
-separate owner command.
+focused Rust checks passed: worker 63, session 11, Settings adapter 29, Tor
+five, Root 28, and one gateway isolation case. scoped Clippy, format,
+Markdown, links, and diff checks passed. the current iOS Simulator app
+built successfully. final native checks passed: 25 contracts and one
+actual-app Reconnect UI case on iOS 26.4; five contracts and two UI cases
+on iOS 17.5. earlier iOS 26.4 server UI cases also passed. the full-app
+test first exposed a clipped outcome footer; standard self-sizing footer
+content and explicit accessibility fixed it, and the final test passed.
+phone acceptance remains pending. the owner's prolonged Tor failure and
+background work remain separate open investigations.
+
+## connection fixes of 2026-12-24
+
+the owner authorized implementation. Reconnect previously completed after
+only dropping the cached connection, before a real network pass. the new
+pending request ends on selected-server confirmation or failure, retries
+TorNotReady within the normal startup budget, and ends as paused on network
+suspension. the native page shows a standard spinner and retained outcome.
+bridge controls move into server details; Snowflake uses UISwitch. native
+iOS disables automatic fallback so off stays off; other clients keep it.
+focused worker, session, adapter, Tor and native checks passed; actual-host
+validation passed in a separate disposable Simulator container. the owner
+authorized commit and push after review; per-scenario phone acceptance and
+merge remain separate.
 
 ## required behavior
 
@@ -45,13 +52,14 @@ separate owner command.
   Local name section is removed. native pages retain the selected
   System/Light/Dark theme. omit internal token counts, registration, and
   client protocol details. onion servers show Tor bridges with the selected
-  mode and open a separate bridge page. bridge policy remains shared across
-  onion servers; Connection has no bridge controls.
+  mode through a Snowflake switch and custom bridge input on the same page.
+  bridge policy remains shared across onion servers; Connection has no
+  bridge controls.
 - Appearance separates Theme from Chat background. show saving/waiting once
-  in a footer. Tor bridges shows controls and one status, with no long hint
-  or duplicate bridge summary. Status wraps by word and resizes on content
-  and Dynamic Type changes. the reported Snowflake 92% connection failure
-  remains a separate open network defect.
+  in a footer. onion details show bridge controls and one Tor status, with
+  no long hint or duplicate bridge summary. Status wraps by word and
+  resizes on content and Dynamic Type changes. the reported Snowflake 92%
+  connection failure remains a separate open network defect.
 
 ## implementation order
 

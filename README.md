@@ -35,11 +35,12 @@ built in, which hides where the people and the servers are. the
 the iOS interface is moving to native screens in stages, starting with
 Settings. native navigation, Appearance, Connection, and Devices are
 connected. Connection lists servers with status below each name; each
-server has its own details, inline Name editing, and Reconnect. the header
-connection label opens Connection and returns to its source screen.
-Appearance separates Theme and Chat background. native pages keep the
-selected theme, and status rows resize with text and system text size.
-final integration checks remain. see
+server has its own details, inline Name editing, and Reconnect with visible
+progress and an outcome. onion details include a Snowflake switch and
+custom bridge input on the same page. the header connection label opens
+Connection and returns to its source screen. Appearance separates Theme and
+Chat background. native pages keep the selected theme, and status rows
+resize with text and system text size. final integration checks remain. see
 [the plan](docs/superpowers/plans/2026-12-20-ios-native-settings.md).
 
 the source of tnom is public, and the programs work: a few people use them.

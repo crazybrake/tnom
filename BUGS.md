@@ -54,6 +54,31 @@ connection separately on an isolated profile, with bounded timeouts and
 sanitized diagnostics. preserve the working profile and bridge choices. the
 current Settings presentation fixes do not close this network defect.
 
+follow-up diagnostic on 2026-12-24: a separate profile-free iOS 26.4
+Simulator host, using the current Arti implementation and pinned native
+IPtProxy adapter, reached a public control onion service by direct Tor in
+6.67 seconds and by Snowflake in 31.93 seconds. both returned an HTTP
+response. the reported onion server also accepted a Tor stream on port 443
+in 13.85 seconds. that last check did not verify pinned TLS or application
+authorization. these fresh-state checks do not reproduce the failed
+application session or establish the cause of its earlier failure. the
+ordinary `local.im.client` copy reached the password screen; its executable
+is dated 2026-12-13, so it is not evidence of the current failing session.
+no profile was unlocked or changed. retain this defect until the failing
+session is traced. diagnostic source and logs remain in ignored local work
+files.
+
+additional shared-state check: after a successful direct connection, a
+Snowflake connection using the same Tor cache initially returned
+TorNotReady while the directory was usable but the bridge guards were not
+ready. its bootstrap log reached about 93%, consistent with the truncated
+UI value near 92%. a second run that kept the same Tor alive and retried
+recovered and connected to the reported server in 35.76 seconds, within the
+normal 60-second dial budget. this transient error does not establish the
+cause of the owner's prolonged failure. do not treat it as a confirmed
+permanent Snowflake defect or close the live report from the diagnostic
+success.
+
 ## iOS Appearance mixes the theme and chat background
 
 owner reports on 2026-12-21 and 2026-12-22: Appearance combines
@@ -70,6 +95,21 @@ acceptance pending. the earlier jumping-menu report is not independently
 reproduced by the current screenshots.
 
 ## iOS keeps doing interface work in the background
+
+owner follow-up on 2026-12-23: the app appears to keep attempting
+connections in the background and drain the battery. the installed build,
+current Notifications setting, duration, and energy measurements are not
+yet known.
+
+source check at `af20ec2`: `Session::set_network_active(false)` cancels
+client work and queues the watcher/sync pause, but sends no pause to the
+independent Tor controller. its control channel has Choose and Resume only.
+an existing Tor bootstrap can outlive a canceled dial; the Tor status loop
+also continues polling. with Notifications enabled, background entry keeps
+the profile open, and ending the allowed refresh window pauses client
+network work without stopping Tor. this is a lifecycle gap, not proof of
+continuous execution while iOS has suspended the process or measured energy
+use on the reported phone.
 
 owner requested a background CPU check on 2026-12-19. the owner confirmed
 that the app was in the background with Notifications enabled. the live
@@ -259,31 +299,6 @@ rule to remove the primary form action.
 preserve validation, disabled and pending states, and protection against
 accidental loss of entered text. recorded only; no window redesign is part
 of the current header/search repair.
-
-## iOS connection status entry and server details need native presentation
-
-owner reports on 2026-12-18 and 2026-12-22: the header Connecting label
-still opens the old Status sheet. server details stack non-actionable
-values under labels, show internal token/protocol information, and make
-Reconnect look like another information row. an onion server gives no
-Snowflake context. later checks show a dark app opening white native pages,
-nested action pills with busy text behind them, a duplicate Local name
-section, and header entry returning to Settings instead of its source.
-
-cause of the header entry: it requests Status, while the native Settings
-entry previously intercepted only Devices. legacy multiline value cells
-also need an explicit row height to keep long addresses inside their row.
-
-required fix: open native Connection from the header, with Back to the
-source chat or list. entry through Settings keeps Back to Settings.
-Connection contains only server names and subtitle statuses. server details
-use standard label/value rows for name, address, and status; a blue
-Reconnect action row and pencil-driven inline Name edit. keep the selected
-theme, remove the duplicate Local name section, and render no busy-state
-text under a separate button. onion details show the selected Tor bridge
-mode and open its settings. omit internal token and protocol metadata. the
-fix is implemented; owner acceptance is pending. do not
-infer a confirmed Snowflake transport failure from this UI.
 
 ## rejoining a group with a fresh one-time code can silently fail on iOS
 

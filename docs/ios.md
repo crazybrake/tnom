@@ -507,29 +507,32 @@ default; an empty field restores the server name. failed saves retain the
 edit. the native window applies the saved theme before pushing a Settings
 page and on successful preference updates, including System inheritance.
 Reconnect drops only the selected cached connection and watcher and asks
-for sync; it preserves chats, access, and bridges.
+for sync; it preserves chats, access, and bridges. its correlated request
+finishes after the selected server confirms the new connection or an
+attempt fails. TorNotReady is retried within the normal 60-second Tor
+startup budget; it is not reported as immediate success. the row shows a
+native progress indicator and a footer, then keeps the outcome visible.
 
-a Tor server shows Tor bridges with Automatic, Snowflake, or Custom
-bridges. this row opens a separate bridge page with Tor progress, No
-bridge, Snowflake, and custom bridge input in the Bridge section. a
-separate Connection section has one Status value. long guidance and a
-repeated bridge-mode summary are absent. bridge choices apply to all onion
-servers on the device. No bridge is the default; automatic fallback can try
-Snowflake if progress stops. for example, open Connection, choose a Tor
-server, and select Tor bridges > Snowflake. Return in the bridge field runs
-Add bridge line. the independent Tor control path remains available while a
-device operation waits. internal token counts, protocol versions, and
-registration details are absent from server presentation. the code-warning
-switch is on by default. Notifications remains off until explicit opt-in.
-each chat's **Settings** in Info can override its background and circle
-colors and rename the chat. the owner edits its shared group title; other
-members edit a local name and see the shared title read-only. group owners
-can also set the rights of the admin role. **Default** restores inherited
-colors, or theme colors in app settings. chats choose from the least-used
-automatic circle colors. a color picked in a chat's Settings takes
-precedence. colors apply as soon as they are selected and save in the
-encrypted local profile. after unlock, the first chat screen uses the saved
-colors even while the servers are unreachable.
+onion-server details include a Snowflake switch, Tor progress, and custom
+bridge input directly in the Connection section. there is no Tor child
+page. bridge choices apply to all onion servers on the device. direct Tor
+is the default; turning Snowflake off selects direct Tor. native iOS opts
+out of automatic Snowflake fallback, so an off switch stays off. desktop
+and terminal automatic fallback is unchanged. for example, open Connection,
+choose an onion server, and turn Snowflake on. Return in the bridge field
+runs Add bridge line. the independent Tor control path remains available
+while a device operation waits. internal token counts, protocol versions,
+and registration details are absent from server presentation. the
+code-warning switch is on by default. Notifications remains off until
+explicit opt-in. each chat's **Settings** in Info can override its
+background and circle colors and rename the chat. the owner edits its
+shared group title; other members edit a local name and see the shared
+title read-only. group owners can also set the rights of the admin role.
+**Default** restores inherited colors, or theme colors in app settings.
+chats choose from the least-used automatic circle colors. a color picked in
+a chat's Settings takes precedence. colors apply as soon as they are
+selected and save in the encrypted local profile. after unlock, the first
+chat screen uses the saved colors even while the servers are unreachable.
 
 text buttons and single-line fields use the same rounded shape. the
 single-line composer and Send have the same height. the composer grows for

@@ -164,9 +164,10 @@ pub unsafe extern "C" fn im_ios_start(profile: *const c_char) -> i32 {
         return 1;
     };
     unsafe { gpui_ios_set_scene_filter(Some(im_ios_mask_scene)) };
-    let Ok(bridge) = Bridge::new(PathBuf::from(path), false) else {
+    let Ok(mut bridge) = Bridge::new(PathBuf::from(path), false) else {
         return 1;
     };
+    bridge.session.set_automatic_tor_bridges(false);
     let state = gpui_mobile::ios::ffi::gpui_ios_initialize();
     if state.is_null() {
         return 1;

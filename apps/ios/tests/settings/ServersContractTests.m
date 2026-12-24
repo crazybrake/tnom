@@ -5,6 +5,16 @@ extern UINavigationController *fixtureNavigation;
 extern NSMutableDictionary *fixtureData;
 void FixtureReset(void);
 
+static UILabel *LabelWithText(UIView *view, NSString *text) {
+    if ([view isKindOfClass:UILabel.class] &&
+        [((UILabel *)view).text isEqual:text]) return (id)view;
+    for (UIView *child in view.subviews) {
+        UILabel *found = LabelWithText(child,text);
+        if (found) return found;
+    }
+    return nil;
+}
+
 @interface ServersContractTests : XCTestCase
 @property(nonatomic) UIUserInterfaceStyle windowStyle;
 @property(nonatomic) UIUserInterfaceStyle rootStyle;
@@ -118,7 +128,7 @@ void FixtureReset(void);
         XCTAssertNotEqualObjects(row[@"id"],@"settings-server-protocol");
         XCTAssertNotEqualObjects(row[@"id"],@"settings-server-access");
         XCTAssertNotEqualObjects(row[@"id"],@"settings-server-transport");
-        if (row[@"tor_settings"]) bridges = row;
+        if (row[@"bridge_switch"]) bridges = row;
         if (row[@"reconnect"]) {
             XCTAssertTrue([row[@"action"] boolValue]);
             XCTAssertNil(row[@"button"]);
@@ -126,11 +136,92 @@ void FixtureReset(void);
         }
     }
     XCTAssertNotNil(bridges);
-    XCTAssertEqualObjects(bridges[@"detail"],@"Snowflake");
-    [page select:bridges]; [self waitForNavigation];
-    XCTAssertEqualObjects(((ImSettingsPage *)
-        fixtureNavigation.topViewController).kind,@"bridges");
-    XCTAssertEqual(fixtureNavigation.viewControllers.count,5u);
+    UITableViewCell *bridgeCell = [page.tableView cellForRowAtIndexPath:
+        [NSIndexPath indexPathForRow:1 inSection:1]];
+    XCTAssertTrue([bridgeCell.accessoryView isKindOfClass:UISwitch.class]);
+    UISwitch *control = (id)bridgeCell.accessoryView;
+    XCTAssertTrue(control.on);
+    XCTAssertTrue(control.enabled);
+    control.on = NO;
+    [control sendActionsForControlEvents:UIControlEventValueChanged];
+    XCTAssertEqualObjects(fixtureData[@"bridge_mode"],@"off");
+    control.on = YES;
+    [control sendActionsForControlEvents:UIControlEventValueChanged];
+    XCTAssertEqualObjects(fixtureData[@"bridge_mode"],@"snowflake");
+    XCTAssertEqual(fixtureNavigation.topViewController,page);
+    XCTAssertEqual(fixtureNavigation.viewControllers.count,4u);
+}
+- (void)testReconnectShowsPendingAndKeepsItsOwnOutcome {
+    ImSettingsPage *list = [self servers];
+    [list select:[list rows][1]]; [self waitForNavigation];
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    fixtureData[@"hold_reconnect"] = @YES;
+    NSDictionary *reconnect = nil;
+    for (NSDictionary *row in [page rows])
+        if (row[@"reconnect"]) reconnect = row;
+    [page select:reconnect];
+    NSString *pending = [page tableView:page.tableView
+        titleForFooterInSection:2];
+    XCTAssertEqualObjects(pending,@"Reconnecting…");
+    UITableViewCell *cell = [page.tableView cellForRowAtIndexPath:
+        [NSIndexPath indexPathForRow:0 inSection:2]];
+    XCTAssertTrue([cell.accessoryView
+        isKindOfClass:UIActivityIndicatorView.class]);
+    XCTAssertFalse(cell.userInteractionEnabled);
+    NSNumber *request = fixtureData[@"submitted_request"];
+    fixtureData[@"busy"] = @NO;
+    fixtureData[@"request"] = @([request unsignedLongLongValue] + 1);
+    [fixtureSettings poll];
+    XCTAssertEqualObjects([page tableView:page.tableView
+        titleForFooterInSection:2],pending);
+    fixtureData[@"request"] = request;
+    NSMutableDictionary *server = [fixtureData[@"selected_server"]
+        mutableCopy];
+    server[@"connected"] = @YES;
+    fixtureData[@"selected_server"] = server;
+    fixtureData[@"error"] = NSNull.null;
+    [fixtureSettings poll];
+    XCTAssertEqualObjects([page tableView:page.tableView
+        titleForFooterInSection:2],@"Connection confirmed.");
+    [fixtureSettings poll];
+    XCTAssertEqualObjects([page tableView:page.tableView
+        titleForFooterInSection:2],@"Connection confirmed.");
+    cell = [page.tableView cellForRowAtIndexPath:
+        [NSIndexPath indexPathForRow:0 inSection:2]];
+    XCTAssertNil(cell.accessoryView);
+    XCTAssertTrue(cell.userInteractionEnabled);
+    [page.tableView layoutIfNeeded];
+    UILabel *footer = LabelWithText(
+        [page.tableView footerViewForSection:2],@"Connection confirmed.");
+    XCTAssertNotNil(footer);
+    CGRect needed = [footer.text boundingRectWithSize:
+        CGSizeMake(footer.bounds.size.width,CGFLOAT_MAX)
+        options:NSStringDrawingUsesLineFragmentOrigin
+        attributes:@{NSFontAttributeName:footer.font} context:nil];
+    XCTAssertGreaterThanOrEqual(footer.bounds.size.height + 1,
+        needed.size.height);
+    if (footer.numberOfLines == 1)
+        XCTAssertGreaterThanOrEqual(footer.bounds.size.width + 1,
+            [footer.text sizeWithAttributes:
+                @{NSFontAttributeName:footer.font}].width);
+}
+- (void)testReconnectFailureStaysVisibleAndAllowsRetry {
+    ImSettingsPage *list = [self servers];
+    [list select:[list rows][1]]; [self waitForNavigation];
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    NSDictionary *reconnect = nil;
+    for (NSDictionary *row in [page rows])
+        if (row[@"reconnect"]) reconnect = row;
+    [page select:reconnect];
+    XCTAssertTrue([[page tableView:page.tableView
+        titleForFooterInSection:2] containsString:@"Could not reconnect"]);
+    [fixtureSettings poll];
+    XCTAssertTrue([[page tableView:page.tableView
+        titleForFooterInSection:2] containsString:@"Could not reconnect"]);
+    fixtureData[@"hold_reconnect"] = @YES;
+    [page select:reconnect];
+    XCTAssertEqualObjects([page tableView:page.tableView
+        titleForFooterInSection:2],@"Reconnecting…");
 }
 - (void)testBusyServerActionsHaveNoAccessoryOrOverlappingText {
     ImSettingsPage *list = [self servers];
@@ -168,12 +259,6 @@ void FixtureReset(void);
     XCTAssertEqual(page.traitCollection.userInterfaceStyle,
         UIUserInterfaceStyleDark);
     [page select:[page rows][1]]; [self waitForNavigation];
-    page = (id)fixtureNavigation.topViewController;
-    XCTAssertEqual(page.traitCollection.userInterfaceStyle,
-        UIUserInterfaceStyleDark);
-    for (NSDictionary *row in [page rows])
-        if (row[@"tor_settings"]) [page select:row];
-    [self waitForNavigation];
     page = (id)fixtureNavigation.topViewController;
     XCTAssertEqual(page.traitCollection.userInterfaceStyle,
         UIUserInterfaceStyleDark);
@@ -294,27 +379,32 @@ void FixtureReset(void);
     XCTAssertTrue([[page tableView:page.tableView
         titleForFooterInSection:1] containsString:@"Waiting"]);
     [page.tableView layoutIfNeeded];
-    XCTAssertTrue([[page.tableView footerViewForSection:1].textLabel.text
-        containsString:@"Waiting"]);
+    UIListContentConfiguration *footer = (id)[page.tableView
+        footerViewForSection:1].contentConfiguration;
+    XCTAssertTrue([footer.text containsString:@"Waiting"]);
 }
-- (void)testBridgePageContainsControlsAndOneProgressValue {
+- (void)testOnionDetailsContainBridgeControlsAndOneProgressValue {
     fixtureData[@"tor_hint"] = @"Long explanatory hint";
     fixtureData[@"tor"] = @[@"Tor: connecting 92%",@"bridges: snowflake"];
     fixtureData[@"busy"] = @YES;
     [fixtureSettings poll];
-    [fixtureSettings show:@"bridges"]; [self waitForNavigation];
+    [fixtureSettings showServer:fixtureData[@"servers"][1][@"key"]];
+    [self waitForNavigation];
     ImSettingsPage *page = (id)fixtureNavigation.topViewController;
-    XCTAssertEqual([page numberOfSectionsInTableView:page.tableView],2);
-    XCTAssertEqual([page rows].count,5u);
+    XCTAssertEqual([page numberOfSectionsInTableView:page.tableView],3);
+    NSUInteger progressRows = 0;
+    for (NSDictionary *row in [page rows])
+        if ([row[@"id"] isEqual:@"settings-tor-status"]) progressRows++;
+    XCTAssertEqual(progressRows,1u);
     for (NSDictionary *row in [page rows]) {
         XCTAssertNotEqualObjects(row[@"id"],@"settings-tor-hint");
         XCTAssertFalse([row[@"title"] containsString:@"bridges:"]);
     }
     UITableViewCell *add = [page.tableView cellForRowAtIndexPath:
-        [NSIndexPath indexPathForRow:3 inSection:0]];
+        [NSIndexPath indexPathForRow:4 inSection:1]];
     XCTAssertTrue(add.userInteractionEnabled);
     UITableViewCell *progress = [page.tableView cellForRowAtIndexPath:
-        [NSIndexPath indexPathForRow:0 inSection:1]];
+        [NSIndexPath indexPathForRow:2 inSection:1]];
     XCTAssertEqualObjects(progress.detailTextLabel.text,
         @"Tor: connecting 92%");
     XCTAssertEqual(progress.selectionStyle,

@@ -645,21 +645,27 @@ change. the state is of 2026-11-21. the file of each module is in the
   statuses and tail truncation. each detail page uses grouped UIKit value
   rows for name, address, and status, a blue Reconnect action row, and
   pencil-driven Name editing with Done/Cancel. native window style follows
-  the saved theme; pending actions render no overlapping button text. a Tor
-  bridges row shows the selected mode and opens shared bridge settings.
-  internal token counts and protocol metadata are absent. local aliases use
-  the existing encrypted device-local record.
-  `native_settings::codec::tests` covers selection across pages and stale
-  keys; `gateways.rs` covers reconnect isolation and retained access.
-  native
+  the saved theme; pending actions render no overlapping button text. onion
+  details contain a Snowflake switch, one Tor progress value, and custom
+  bridge input directly. bridge choices remain shared across onion servers;
+  there is no child bridge page. internal token counts and protocol
+  metadata are absent. local aliases use the existing encrypted
+  device-local record. `native_settings::codec::tests` covers selection
+  across pages and stale keys; `gateways.rs` covers reconnect isolation and
+  retained access. native
   [server contract tests](../apps/ios/tests/settings/ServersContractTests.m)
   check list layout, key-bound actions, removal, retained edits, and full
   long-onion label containment (`testLongOnionAddressFitsItsValueRow`),
   status updates at normal/accessibility size (`testStatusChanges*`), and
-  separate appearance/bridge groups;
+  separate appearance groups, inline bridge controls, and request-owned
+  reconnect progress/outcomes;
   [server UI tests](../apps/ios/tests/settings/ServersUITests.m) check
   list/detail/Back navigation. the worker resets only the selected mailbox
-  and watcher and requests sync; it does not reset Tor.
+  and watcher and requests sync; it does not reset Tor. the request ends on
+  confirmed connection or failure, not on cache reset. the actual-app
+  `SettingsActualHostTests/testActualHostReconnectKeepsItsConfirmedResult`
+  checks the real Rust bridge, local server connection, retained visible
+  outcome, and return to the chat list in a disposable encrypted profile.
 
 - native iOS Invite someone:
   `im-gui/src/views/root/participant/invitation.rs` and
@@ -2305,11 +2311,21 @@ protocol, stored state, or live acceptance marks.
   `tor_off_says_that_tor_stays`), `im-tui/tests/screen.rs`
   (`the_status_line_shows_tor_progress`), `im-tui/tests/cli.rs`
   (`snowflake_and_bridges_flags_conflict`).
+- native Reconnect completion: `worker::PendingReconnect` spans the actual
+  sync pass instead of reporting cache reset as success. tests
+  `native_server_reconnect_completes_after_confirmed_pass`,
+  `native_reconnect_waits_through_tor_not_ready`,
+  `native_reconnect_reports_failure_after_tor_wait_budget`, and
+  `native_reconnect_pause_finishes_the_pending_request`; native tests
+  `testReconnectShowsPendingAndKeepsItsOwnOutcome` and
+  `testReconnectFailureStaysVisibleAndAllowsRetry` cover presentation.
 - automatic Snowflake: `Tor::fallback` in `im-app/src/tor.rs`; a Tor with
   no bridge and no progress for `FALLBACK_AFTER` (20 s) goes to Snowflake,
   a dial that waits goes on through it, and the worker saves it in the
   profile. tests: `a_stalled_direct_tor_falls_back_to_snowflake`,
-  `a_direct_tor_that_moves_or_is_ready_stays`.
+  `a_direct_tor_that_moves_or_is_ready_stays`. native iOS opts out through
+  `Session::set_automatic_tor_bridges(false)`; test
+  `disabled_bridge_fallback_keeps_direct_tor_after_a_stall`.
 - macOS: `im-gui/src/views/tor.rs`, the Tor section in Devices; the
   progress of Tor on the screen "Opening the profile";
   `scripts/build-pt.sh` builds the bridge programs, `scripts/sign-gui.sh`

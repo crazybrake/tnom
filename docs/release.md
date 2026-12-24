@@ -19,10 +19,15 @@ scope since 2026-12-13; the scenarios do not have iOS marks yet.
 
 the native iOS Servers follow-up changes the connection presentation of
 scenarios 11 and 15: Connection lists subtitle statuses and opens one
-server's details with Reconnect and an onion-only Tor bridges child page.
-the header connection label opens Connection directly. it also reuses local
+server's details with Reconnect progress and its retained outcome. onion
+server details include a Snowflake switch and bridge input on the same
+page. native iOS keeps Snowflake off when the person turns it off. the
+header connection label opens Connection directly. it also reuses local
 server names. this adds no release scope and grants no live mark; owner
-phone acceptance is pending.
+phone acceptance is pending. the 2026-12-24 working-tree fixes passed
+focused worker/session/adapter/Tor checks, 25 native contracts and an
+actual-app Reconnect UI check on iOS 26.4, and five contract plus two UI
+checks on iOS 17.5. these checks add no live-device acceptance mark.
 
 ## scope
 

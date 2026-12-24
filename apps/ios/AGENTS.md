@@ -86,20 +86,28 @@ Status wraps by word; only long addresses wrap by character. match the
 measurement font and paragraph style to the cell, invalidate visible row
 heights when values or Dynamic Type change, and defer hidden-page layout.
 Appearance has Theme and Chat background groups; show saving/waiting once
-in a footer. bridge controls and the single Tor progress value are separate
-sections, without guidance paragraphs or a duplicate bridge summary. Name
-has a system pencil button for inline edit with Done/Cancel; no separate
-Local name section. keep failed edits and bind saves to the submitted
-request. do not place a tinted button over a table row's text. apply the
-saved theme to the native window before push and on update. onion details
-show Tor bridges and open a child bridge page; never put bridge controls in
-the Connection list. bridge policy remains shared across onion servers. do
-not show internal token counters or protocol metadata. selection and worker
-actions use the pinned key; never retarget a stale page by row or storage
-slot. codec selection is independent of pagination. run Root routing tests,
+in a footer. bridge controls and one Tor progress value stay on the server
+page, without guidance paragraphs or a duplicate bridge summary. Name has a
+system pencil button for inline edit with Done/Cancel; no separate Local
+name section. keep failed edits and bind saves to the submitted request. do
+not place a tinted button over a table row's text. apply the saved theme to
+the native window before push and on update. onion details show a Snowflake
+switch, one Tor progress value, and custom bridge input on the same detail
+page; do not push a Tor child page or put controls in the Connection list.
+bridge policy remains shared across onion servers. do not show internal
+token counters or protocol metadata. selection and worker actions use the
+pinned key; never retarget a stale page by row or storage slot. codec
+selection is independent of pagination. run Root routing tests,
 native_settings app tests, and native Servers contract/UI checks for
 presentation changes; add gateways tests for changes to reconnect or alias
 execution.
+
+Reconnect must remain pending until the selected server confirms a real
+network pass or the attempt reports failure. keep TorNotReady retries
+within the existing startup budget; never treat a cache reset as success.
+show a native accessory spinner and retained outcome, owned by the request.
+native iOS disables automatic Snowflake fallback at session startup so an
+off switch stays off. other clients retain their default fallback policy.
 
 ## search header replacement
 

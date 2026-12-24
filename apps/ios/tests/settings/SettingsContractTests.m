@@ -56,7 +56,8 @@ void FixtureReset(void);
 }
 - (void)testConnectionEditKeepsTextAndFocusWhenStatusChanges {
     [fixtureSettings openSource:42]; [self waitForNavigation];
-    [fixtureSettings show:@"bridges"]; [self waitForNavigation];
+    [fixtureSettings showServer:fixtureData[@"servers"][1][@"key"]];
+    [self waitForNavigation];
     ImSettingsPage *page = (id)fixtureNavigation.topViewController;
     XCTAssertNotNil(page.bridgeLine);
     page.bridgeLine.text = @"unfinished bridge line";

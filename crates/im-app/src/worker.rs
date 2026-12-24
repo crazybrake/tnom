@@ -691,6 +691,13 @@ impl TorChoice {
         Self { tor: Weak::new(), choices: mpsc::channel().0 }
     }
 
+    pub(crate) fn automatic_bridges(&self, enabled: bool) {
+        if let Some(tor) = self.tor.upgrade() {
+            tor.automatic_fallback
+                .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Wake Tor independently of a worker blocked in an old dial.
     pub(crate) fn resume(&self) {
         let _ = self.choices.send(TorControl::Resume);
@@ -825,6 +832,48 @@ fn keep_bridges(client: &mut Client, tor: &Tor) {
         if let Err(error) = client.set_bridges(&bridges) {
             tracing::warn!(error = %format_args!("{error:#}"), "bridges");
         }
+    }
+}
+
+struct PendingReconnect {
+    view: crate::view::ViewId,
+    request: u64,
+    key: im_core::client::ServerKey,
+    deadline: Instant,
+}
+
+impl PendingReconnect {
+    fn result(
+        &self,
+        snapshot: &Snapshot,
+        now: Instant,
+    ) -> Option<
+        Result<crate::native_settings::SettingsApplied, &'static str>,
+    > {
+        let Some(server) =
+            snapshot.gateways.iter().find(|server| server.key == self.key)
+        else {
+            return Some(Err("Server is no longer available"));
+        };
+        if server.confirmed
+            && server.problem.is_none()
+            && server.halted.is_none()
+        {
+            return Some(Ok(crate::native_settings::SettingsApplied {
+                snapshot: snapshot.clone(),
+                appearance: None,
+                bridges: None,
+                code: None,
+            }));
+        }
+        if now < self.deadline
+            && server.halted.is_none()
+            && (server.problem.is_none()
+                || server.problem == Some(Problem::WaitingForTor))
+        {
+            return None;
+        }
+        Some(Err("Could not reconnect; check the server status"))
     }
 }
 
@@ -1375,6 +1424,7 @@ fn run(
     let mut watchers = Watchers::new(WATCH_WAIT);
     let mut polling = true;
     let mut network_active = true;
+    let mut reconnecting: Option<PendingReconnect> = None;
     // a server that does not answer: the next pass after a pause, so
     // that it does not make a pass each second on the other servers
     let mut down = Backoff::default();
@@ -1502,6 +1552,13 @@ fn run(
             Ok(Command::NetworkActive(active, generation)) => {
                 network_active = active;
                 if !active {
+                    if let Some(pending) = reconnecting.take() {
+                        let _ = events.send(Event::NativeSettings {
+                            view: pending.view,
+                            request: pending.request,
+                            result: Err("Reconnect paused in background"),
+                        });
+                    }
                     watchers.stop();
                     let _ = events.send(Event::Connecting(false));
                 } else {
@@ -1542,7 +1599,14 @@ fn run(
                     asked = true;
                     last_sync = Instant::now() - HEARTBEAT;
                 }
-                if events
+                if let (Some(key), true) = (reconnect, result.is_ok()) {
+                    reconnecting = Some(PendingReconnect {
+                        view,
+                        request,
+                        key,
+                        deadline: Instant::now() + im_net::BOOTSTRAP_WAIT,
+                    });
+                } else if events
                     .send(Event::NativeSettings { view, request, result })
                     .is_err()
                 {
@@ -1585,6 +1649,7 @@ fn run(
                 }
             }
             Ok(Command::Lock) => {
+                reconnecting = None;
                 tor.close();
                 network_active = true;
                 watchers.stop();
@@ -1757,6 +1822,17 @@ fn run(
                         }
                     }
                 }
+                let reconnect_result =
+                    reconnecting.as_ref().and_then(|pending| {
+                        match &snapshot {
+                            Ok(snapshot) => {
+                                pending.result(snapshot, Instant::now())
+                            }
+                            Err(_) => {
+                                Some(Err("Could not read server status"))
+                            }
+                        }
+                    });
                 if let Ok(snapshot) = snapshot {
                     let lost = snapshot.removal_lost.is_some();
                     if events
@@ -1768,6 +1844,19 @@ fn run(
                     // the app shows the lost removal once
                     if lost {
                         let _ = client.clear_removal_lost();
+                    }
+                }
+                if let Some(result) = reconnect_result {
+                    let pending = reconnecting.take().unwrap();
+                    if events
+                        .send(Event::NativeSettings {
+                            view: pending.view,
+                            request: pending.request,
+                            result,
+                        })
+                        .is_err()
+                    {
+                        return;
                     }
                 }
                 if online
@@ -2389,7 +2478,7 @@ mod tests {
     /// A Tor of the tests: each onion host is the local server.
     struct FakeTor {
         target: std::net::SocketAddr,
-        ready: bool,
+        ready: std::sync::atomic::AtomicBool,
         dials: Mutex<Vec<String>>,
         streams: Mutex<Vec<std::net::TcpStream>>,
         stopped: std::sync::atomic::AtomicBool,
@@ -2412,7 +2501,10 @@ mod tests {
             {
                 thread::sleep(Duration::from_millis(10));
             }
-            if !self.ready || self.stuck || self.stopped.load(SeqCst) {
+            if !self.ready.load(SeqCst)
+                || self.stuck
+                || self.stopped.load(SeqCst)
+            {
                 return Err(anyhow::Error::new(TorNotReady));
             }
             self.dials.lock().unwrap().push(host.to_owned());
@@ -2422,7 +2514,7 @@ mod tests {
         }
 
         fn status(&self) -> im_net::TorStatus {
-            if self.ready {
+            if self.ready.load(SeqCst) {
                 im_net::TorStatus::Ready
             } else {
                 im_net::TorStatus::Connecting(10)
@@ -2463,7 +2555,7 @@ mod tests {
             Arc::new(move |dirs, bridges| {
                 let tor = Arc::new(FakeTor {
                     target,
-                    ready,
+                    ready: std::sync::atomic::AtomicBool::new(ready),
                     dials: Mutex::default(),
                     streams: Mutex::default(),
                     stopped: Default::default(),
@@ -2492,7 +2584,7 @@ mod tests {
     }
 
     #[test]
-    fn native_server_reconnect_runs_a_pass_without_resetting_tor() {
+    fn native_server_reconnect_completes_after_confirmed_pass() {
         use crate::native_settings::SettingsOperation;
         let served = Served::onion();
         let made = Arc::new(Made::default());
@@ -2508,7 +2600,7 @@ mod tests {
             })
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
-        let mut applied = false;
+        let mut started = false;
         loop {
             let event = events
                 .recv_timeout(
@@ -2520,17 +2612,131 @@ mod tests {
                     assert_eq!((view.0, request), (41, 42));
                     let shot = result.unwrap().snapshot;
                     assert_eq!(shot.gateways[0].key, key);
-                    assert!(!shot.gateways[0].confirmed);
-                    applied = true;
-                }
-                Event::Update(shot, _) if applied => {
+                    assert!(
+                        started,
+                        "completed before connection attempt"
+                    );
                     assert!(shot.gateways[0].confirmed);
+                    break;
+                }
+                Event::Connecting(true) => started = true,
+                _ => {}
+            }
+        }
+        assert_eq!(made.count(), tors);
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn native_reconnect_waits_through_tor_not_ready() {
+        use crate::native_settings::SettingsOperation;
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        made.tor(0).ready.store(false, SeqCst);
+        let key = im_core::client::ServerKey(served.pin().0);
+        commands
+            .send(Command::NativeSettings {
+                view: crate::view::ViewId(41),
+                request: 42,
+                operation: SettingsOperation::Reconnect(key),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut waited = false;
+        loop {
+            let event = events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .expect("reconnect did not recover");
+            match event {
+                Event::Update(shot, _)
+                    if shot.gateways.iter().any(|g| {
+                        g.problem == Some(Problem::WaitingForTor)
+                    }) =>
+                {
+                    waited = true;
+                    made.tor(0).ready.store(true, SeqCst);
+                }
+                Event::NativeSettings { request: 42, result, .. } => {
+                    assert!(waited, "completed before Tor was ready");
+                    assert!(
+                        result.unwrap().snapshot.gateways[0].confirmed
+                    );
                     break;
                 }
                 _ => {}
             }
         }
-        assert_eq!(made.count(), tors);
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn native_reconnect_reports_failure_after_tor_wait_budget() {
+        let (_root, alice, _bob, _) = pair();
+        let mut snapshot = alice.snapshot().unwrap();
+        let key = snapshot.gateways[0].key;
+        snapshot.gateways[0].confirmed = false;
+        snapshot.gateways[0].problem = Some(Problem::WaitingForTor);
+        let now = Instant::now();
+        let pending = PendingReconnect {
+            view: crate::view::ViewId(41),
+            request: 42,
+            key,
+            deadline: now + im_net::BOOTSTRAP_WAIT,
+        };
+        assert!(pending.result(&snapshot, now).is_none());
+        assert!(pending
+            .result(&snapshot, pending.deadline)
+            .unwrap()
+            .is_err());
+    }
+
+    #[test]
+    fn native_reconnect_pause_finishes_the_pending_request() {
+        use crate::native_settings::SettingsOperation;
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        made.tor(0).ready.store(false, SeqCst);
+        let key = im_core::client::ServerKey(served.pin().0);
+        commands
+            .send(Command::NativeSettings {
+                view: crate::view::ViewId(41),
+                request: 42,
+                operation: SettingsOperation::Reconnect(key),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match events
+                .recv_timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .unwrap()
+            {
+                Event::Update(shot, _)
+                    if shot.gateways.iter().any(|g| {
+                        g.problem == Some(Problem::WaitingForTor)
+                    }) =>
+                {
+                    commands
+                        .send(Command::NetworkActive(false, 0))
+                        .unwrap();
+                }
+                Event::NativeSettings { request: 42, result, .. } => {
+                    assert_eq!(
+                        result.err(),
+                        Some("Reconnect paused in background")
+                    );
+                    break;
+                }
+                _ => {}
+            }
+        }
         commands.send(Command::Quit).unwrap();
     }
 

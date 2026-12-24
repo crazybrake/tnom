@@ -131,10 +131,14 @@ bool im_ios_settings_action(uint64_t token, const uint8_t *input,
             fixtureData[@"request"] = @(nextRequest);
             fixtureData[@"error"] = NSNull.null;
         }
-        if ([op isEqual:@"reconnect"] &&
-            [NSProcessInfo.processInfo.arguments
-                containsObject:@"--busy-reconnect"])
-            fixtureData[@"busy"] = @YES;
+        if ([op isEqual:@"reconnect"]) {
+            fixtureData[@"submitted_request"] = @(++nextRequest);
+            BOOL hold = [fixtureData[@"hold_reconnect"] boolValue] ||
+                [NSProcessInfo.processInfo.arguments
+                    containsObject:@"--busy-reconnect"];
+            fixtureData[@"busy"] = @(hold);
+            if (!hold) fixtureData[@"request"] = @(nextRequest);
+        }
     }
     if ([op isEqual:@"code_warning"])
         fixtureData[@"code_warning"] = request[@"on"];

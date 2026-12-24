@@ -2,8 +2,12 @@
 
 ## status
 
-tasks that have no plan yet. each task gets a spec and a plan before work
-starts. the order is not a priority.
+feature ideas, designs, and technical follow-ups that have no plan yet.
+each task gets a spec and a plan before work starts. the order is not a
+priority. [GitHub Issues](https://github.com/crazybrake/tnom/issues) is the
+source of truth for bugs. migrated defect sections below retain links only;
+do not maintain bug status here. mixed review notes retain planning
+context.
 
 read this file again and again, not only when a task is added: at the start
 of each stage or plan, and before each merge to `master`. at each read,
@@ -13,44 +17,27 @@ that the current work touches. an item that nobody reads is lost.
 
 ## legacy receivers retain a cleared group name
 
-an older receiver chooses the first nonempty name across device leaves. the
-current writer preserves version-one compatibility for nonempty names, but
-that older reader cannot apply an explicit removal over another device's
-stale copy. update the receiving reader to remove that copy; use updated
-writers on all own devices for consistent ordering. current readers also
-rebuild the derived name cache when the profile opens. retain this
-compatibility limit during the live phone acceptance of the name fix.
+tracked in [GitHub issue #9](https://github.com/crazybrake/tnom/issues/9).
+the issue records both old-client reports and owner verification with new
+GUI and TUI receivers.
 
 ## native iOS group-name form exposes an internal placeholder
 
-actual-app Simulator check on 2026-12-24: an empty My name in this group
-field displays `group-info-name`, its accessibility identifier, as the
-visible placeholder. replace technical form identifiers with short,
-person-facing field hints. keep accessibility identifiers stable and check
-empty name forms and the link-limit fields separately. this is a
-presentation follow-up; the linked-device reset fix addresses stored name
-selection.
+tracked in
+[GitHub issue #58](https://github.com/crazybrake/tnom/issues/58). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## native iOS chat search retains unrelated rows
 
-actual-app Simulator check on 2026-12-24: entering the exact group title in
-native Search chats highlights the matching title, but both unrelated
-direct chats remain above it and the count stays at three. the native field
-contains the full query. this can make selection open another chat. the
-group-name investigation found this separate defect; do not confuse it with
-the deferred pull-to-reveal behavior. check the native text update and
-cached Sidebar row refresh, then cover exclusion of unrelated rows through
-the actual application.
+tracked in
+[GitHub issue #59](https://github.com/crazybrake/tnom/issues/59). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## iOS native menu button restoration feels too strong
 
-owner phone check on 2026-12-18: the standard native header menu buttons
-work. their restoration effect after the menu closes feels slightly
-exaggerated. the owner clarified that this is the button/menu dismissal,
-not swipe-back from a chat. review the effect with native navigation during
-the
-[UIKit migration](superpowers/specs/2026-12-18-ios-native-interface.md). do
-not reintroduce a custom press or restoration animation for this note.
+tracked in
+[GitHub issue #60](https://github.com/crazybrake/tnom/issues/60). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## iOS review of 2026-12-16
 
@@ -130,23 +117,9 @@ the SQLCipher log is off, so the failure is now silent. open points:
 
 ## a profile lock held by a child process of a parallel test
 
-found on 2026-12-13 in CI on macOS (PR #5):
-`actual_mls_groups_reload_and_decrypt_after_reopen`
-([`foundation.rs`](../crates/im-core/tests/foundation.rs)) failed with "The
-profile is open in another client" at `Vault::open`, right after the same
-test closed the profile. the change of the branch does not touch the lock;
-a rerun of the job is the check.
-
-probable cause, not proven: `profile.lock` is an `flock` on an open file.
-the crash tests of the same file start a child process (`crash_scenario`)
-in parallel. a child made by fork holds a copy of each open descriptor
-until its exec, and the `flock` of the profile stays with that copy for the
-time. the same race is open in a client that starts a process while it
-opens a profile again.
-
-fix: find if the lock outlives the `Vault`, for example with a loop of open
-and close while another thread starts processes. if so, give the lock a
-short retry, or run the crash tests in their own test file.
+tracked in
+[GitHub issue #61](https://github.com/crazybrake/tnom/issues/61). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## gateways and invitation onboarding
 
@@ -405,19 +378,9 @@ release beyond the devices of the owner.
 
 ## iOS legacy screens overlap at the largest accessibility text size
 
-a current-source simulator check on 2026-12-24 found that the legacy GPUI
-password screen overlaps its biometric label and Continue action at the
-largest accessibility text size. the enlarged password title also pushes
-the field down. this blocked the fixed-coordinate login test before it
-reached the chat; it is not evidence of a Send failure. use native
-scrollable form layout during entry-screen migration. check the largest
-text size with the keyboard open and in both orientations. no owner profile
-was used. after unlocking at normal size, changing to the largest size also
-makes the chat header and verification banner consume the feed; the growing
-composer covers part of that banner. the system Send control remains
-visible and separate from input, but this is not acceptance of the full
-chat layout. a device rotation request left the actual-app fixture in
-portrait; full-app landscape geometry was not confirmed.
+tracked in
+[GitHub issue #62](https://github.com/crazybrake/tnom/issues/62). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## iOS keyboard and modal findings
 
@@ -480,39 +443,15 @@ swipe-mask fix.
 
 ## native iOS input test loses keyboard focus
 
-found during verification on 2026-11-28 in
-[InputTests.swift](../apps/ios/tests/InputTests.swift),
-`testPasswordThenMessageAndBack`. on the iOS 26.4 simulator, the
-password-to-message transition accepts the first text, then XCTest cannot
-type the second burst because it finds no keyboard focus. the host status
-still reports `responder=1`. direct text-view typing and software-keyboard
-taps did not resolve the check; the latter found no keyboard. the other six
-native tests pass, including the biometric rejection check.
-
-cause is not established. a test host with visible input and a fresh
-installation of the disposable host and runner did not resolve the failure.
-the source comparison with HEAD was inconclusive because the runner
-reported older test statements. reproduce with a known current runner and
-inspect the responder, keyboard visibility, and simulator keyboard mode.
-this is a test finding, not a confirmed live-device defect.
-
-recheck on 2026-12-08 during native-composer work: the same named check
-fails at the second typing burst after the Message switch; six other checks
-pass. the legacy fixture also needed its missing `gpui_ios_view_controller`
-callback to link; it now returns the fixture's existing controller. this
-host is separate from the new native composer suite, whose tests pass.
+tracked in
+[GitHub issue #63](https://github.com/crazybrake/tnom/issues/63). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## iOS menu fixture does not rotate during the landscape check
 
-found during native-composer verification on 2026-12-08:
-`testLandscapeChatPreviewKeepsOriginalContentScale` times out waiting for
-landscape in the profile-free message-menu host on iOS 26.4. a separate run
-of the same named test has the same failure. the other seven menu
-contract/UI checks pass. no menu production code changed in this task.
-
-cause is not established. inspect the fixture's supported orientations and
-scene geometry before attributing the timeout to the installed app. this is
-a simulator test finding, not a confirmed phone defect.
+tracked in
+[GitHub issue #64](https://github.com/crazybrake/tnom/issues/64). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## iOS lock by shaking the phone
 
@@ -1273,12 +1212,9 @@ not mark a whole profile ready because one server connected.
 
 ## acknowledge a history request when no entries can move
 
-code inspection during visibility work, 2026-12-13: `upload_history` drops
-an ask when no chat has a movable entry, without notifying the receiver. an
-explicit request can therefore wait for a response that will not come. use
-a completion indication that does not spend a chat token merely to report
-an empty history. this needs a transfer design; the current visibility
-change adds no wire event or network operation.
+tracked in
+[GitHub issue #65](https://github.com/crazybrake/tnom/issues/65). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## chat-list tabs or folders
 
@@ -1639,12 +1575,9 @@ not in them yet:
 
 ## CPU and memory samples of the load tool on Linux
 
-found on 2026-12-12 by the first CI run on Linux: `read_pid` of
-[`tools/load/src/sample.rs`](../tools/load/src/sample.rs) has a body only
-on macOS (the task info of Mach). on Linux it fails with `Unsupported`, so
-a load test against a Linux server records no CPU and no memory of the
-processes. its test now runs only on macOS. fix: read `/proc/PID/stat` and
-`/proc/PID/status` on Linux, and run the test there too.
+tracked in
+[GitHub issue #66](https://github.com/crazybrake/tnom/issues/66). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## dependency advisories of cargo deny
 
@@ -1673,15 +1606,9 @@ project now. remove each entry with the work that fixes it:
 
 ## a long notice in a terminal form is cut
 
-found on 2026-11-24 in the rename to tnom. the forms of `tnom` (setup,
-unlock, link) show a notice on one line, cut to the room of the form (56
-cells, `fit` in [forms.rs](../crates/im-tui/src/view/forms.rs)). a longer
-text loses its end with no mark: the busy text with the product name read
-"close it fir". the rename made the busy text shorter ("another client"),
-but each other long notice (a server error, a redeem problem) is still cut.
-fix: wrap the notice over two or three lines in the form, or end a cut text
-with "…". test: a notice of 80 characters shows its last word in an
-80-column terminal.
+tracked in
+[GitHub issue #67](https://github.com/crazybrake/tnom/issues/67). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## devices stage 3b follow-ups
 
@@ -1843,17 +1770,9 @@ TLS path itself adds nothing.
 
 ## iOS signed build cache across devices
 
-found during two-phone installation on 2026-11-28. reusing the same signed
-derived-data directory for different phone destinations let Xcode thin
-Assets.car for the second device without rerunning CodeSign. installation
-was accepted, but local strict signature verification then reported a
-modified sealed resource. the second launch was separately blocked because
-its screen was locked.
-
-a fresh signed derived-data directory is the installation workaround.
-update [install.sh][ios-install] to isolate destination-specific signing
-outputs or force a new seal after asset thinning. verify the signed app
-before installation and test two different destinations in sequence.
+tracked in
+[GitHub issue #68](https://github.com/crazybrake/tnom/issues/68). reports,
+evidence, and acceptance are maintained in the issue.
 
 [ios-install]: ../apps/ios/install.sh
 
@@ -1874,55 +1793,27 @@ timestamp on snapshot changes if the scan is significant.
 
 ## a running sync can delay local iOS writes
 
-independent transport setup now removes pending TCP/TLS/Tor dials from the
-worker's background pass. RPCs on already established transports still run
-serially; one slow protocol reply can delay other work and status updates.
-this remaining case needs a bounded RPC scheduling design and a slow-reply
-regression, while preserving one vault owner and fresh private streams.
-
-the phone shows a send preview immediately. once the worker writes it, the
-worker starts the next sync without waiting for the timer. a sync already
-waiting on the network still holds the same worker, so the encrypted outbox
-write can wait behind it. measure this on a phone with a stalled gateway
-before changing how the worker schedules network and local work.
+tracked in
+[GitHub issue #69](https://github.com/crazybrake/tnom/issues/69). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## GUI command results can use another window's action context
 
-found during the iOS quality review on 2026-11-30.
-[AppState](../crates/im-app/src/state.rs) retains one `sender` for general
-worker events. concurrent commands from multiple windows can therefore
-route an untagged result through another action's context. device-link
-success and failure now carry an explicit view and have independent pending
-state; other command kinds still need a routing audit.
-
-proposed work: tag each foreground command/result with its originating view
-or request and test two windows with interleaved success and failure. this
-is outside the iOS quality fixes.
+tracked in
+[GitHub issue #70](https://github.com/crazybrake/tnom/issues/70). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## the local name of a closed group in iOS Info
 
-found during the removed-member leave fix on 2026-12-12. native group Info
-offers "Chat name on this device" (command 54) with no setup block, but
-[the handler](../crates/im-gui/src/views/root/participant/group.rs) refuses
-it when setup is not Ready. a removed member can open the local name form
-but cannot save it. local rename should use the same rules as the chat-list
-action; it needs no current group membership. the leave fix only exempts
-command 55, so this remains a separate task.
+tracked in
+[GitHub issue #71](https://github.com/crazybrake/tnom/issues/71). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## disposable GUI stand uses old invitation API
 
-on 2026-12-17, the iOS peer fixture did not compile against current
-`Action::Contact(NewDirect)` and `Action::Join(code, alias)`. the
-checked-in stand now uses those signatures (2026-12-22). no client runtime
-failure was established by this harness-only issue.
-
-the Simulator also reused an old participant XCTest runner after a new
-binary was built. the binary contained the new landscape method while the
-run omitted it and reported old source lines. reinstalling only the fixture
-runner made the current error and landscape checks pass. make the test
-script detect a stale runner rather than count an omitted test as a pass.
-XCTest entry of the public fixture password also needs a reliable input
-driver; this did not establish a production password defect.
+tracked in
+[GitHub issue #72](https://github.com/crazybrake/tnom/issues/72). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## align rustls versions and migrate the shared TLS provider
 
@@ -2283,13 +2174,9 @@ profile or Status area, and in the "+" menu), and keep the app menu item.
 
 ## a send can show as failed while it is queued
 
-found by the load tests (2026-12-05): the `Command::Send` arm of the worker
-(`crates/im-app/src/worker.rs`) ignores a failed `push()` and then calls
-`client.snapshot()?`; when that fails, the worker sends `SendFailed` with
-the text, although `send_text` already wrote it to the vault as queued, and
-it goes out later. a screen shows "not sent"; a person who sends it again
-makes a duplicate. fix: after a good `send_text`, report a later failure as
-a problem of the snapshot, not as a failed send.
+tracked in
+[GitHub issue #73](https://github.com/crazybrake/tnom/issues/73). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## load test findings
 
@@ -2374,14 +2261,9 @@ receives it. the cause of the injection failure is not established.
 
 ## faint input text outside an iOS form
 
-observed on 2026-12-11 in the isolated new-group simulator fixture. while
-typing a group title with the software keyboard, a faint copy of the text
-appeared at the upper-left edge behind the Chats header. portrait and
-landscape screenshots showed it. the cause is not established; check the
-native input host placement and visibility. the form itself kept its text
-and controls above the keyboard. the native group creation page bypasses
-this GPUI path; check other remaining shared input forms. this is separate
-from server selection.
+tracked in
+[GitHub issue #74](https://github.com/crazybrake/tnom/issues/74). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## desktop server alias editing
 
@@ -2507,29 +2389,15 @@ own devices. retain the existing local aliases during that work.
 
 ## a burst of sync passes while Tor fails at once
 
-found in a live check on 2026-12-11 (a switch to Snowflake in `tnom`, log
-with `-vv`): when a dial through Tor fails at once ("Failed to obtain
-hidden service circuit", "attempted to use unbootstrapped client"), the
-watcher and the worker go round with no pause: `watch` fails in 2 ms, the
-watcher wakes the worker (`Wake::Lost`), the pass fails in 5 ms, and the
-next `watch` goes out. the log shows 13 passes in one second (15:36:54
-UTC), then it stopped. a pass after a failure must keep the pause of 1 s
-(`POLL_EVERY`) and the watcher its backoff (`FIRST_BACKOFF`) also when the
-failure is at once, see [architecture](architecture.md), the watchers.
+tracked in
+[GitHub issue #75](https://github.com/crazybrake/tnom/issues/75). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## real-server contact-code wait
 
-an automatic check on 2026-12-12 at `857a415` opened a fresh voucher
-profile on the owner's onion server, then exceeded a 180-second deadline
-while making its first contact code. a retry on the same encrypted profile
-succeeded, and subsequent direct and group exchanges passed. no server
-restart or new voucher was needed.
-
-the first run did not capture enough state to identify the cause. this is
-an unclassified observation, not proof of a server or client defect. if it
-recurs, capture Tor progress, worker state, and the operation result
-without logging codes or server addresses. see the
-[real-server report](evidence/2026-12-12-real-server.md).
+tracked in
+[GitHub issue #76](https://github.com/crazybrake/tnom/issues/76). reports,
+evidence, and acceptance are maintained in the issue.
 
 ## Settings of tnom-gui in the form of macOS
 

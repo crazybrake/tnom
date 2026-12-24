@@ -56,8 +56,9 @@ names on clear. phone acceptance remains pending.
 
 the source of tnom is public, and the programs work: a few people use them.
 version 0.1.0 has no release tag yet. the details are in other documents:
-the [release criteria](docs/release.md), the [known defects](BUGS.md), and
-the [open tasks](docs/backlog.md).
+the [release criteria](docs/release.md), the
+[known defects](https://github.com/crazybrake/tnom/issues), and the
+[open tasks](docs/backlog.md).
 
 | program | systems |
 | --- | --- |
@@ -387,7 +388,7 @@ contributor: tests, documentation, navigation, and git.
 - [code map](docs/code-map.md)
 - [plans and designs](docs/superpowers/README.md)
 - [backlog](docs/backlog.md)
-- [open defects](BUGS.md)
+- [open defects](https://github.com/crazybrake/tnom/issues)
 - [group admission plan][admission]
 - [project overview](PROJECT.md)
 - [repository instructions](AGENTS.md)

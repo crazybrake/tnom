@@ -535,6 +535,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 
 ## documents
 
+- [bug report template](../.github/ISSUE_TEMPLATE/bug_report.md): GitHub
+  bug intake; GitHub Issues holds reports and acceptance.
+
 - [publication](publication.md): source export and private audit
   boundaries.
 - [licensing](licensing.md): MIT, dependency inventory, and distribution
@@ -546,8 +549,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - [protocol](protocol.md), [storage](storage.md),
   [threat model](threat-model.md), [standards](standards.md): the reference
   documents.
-- [backlog](backlog.md): open work with no plan. [defects](../BUGS.md):
-  open defects found on live devices.
+- [backlog](backlog.md): features and technical follow-ups with no plan.
+  [GitHub Issues](https://github.com/crazybrake/tnom/issues): bugs.
+  [former defect headings](../BUGS.md): migration links, not bug status.
 - [plans and designs](superpowers/README.md): the stages, their state, the
   next step. `specs/` and `plans/` hold the designs and plans by date.
 - [`docs/adr/`](adr/): decision records.

@@ -32,16 +32,22 @@
 1. plans: [`docs/superpowers/README.md`](docs/superpowers/README.md) is the
    start point: the order of the stages, the state of each, and the next
    step. update its table when a stage starts, ends, or merges.
-1. backlog: read [`docs/backlog.md`](docs/backlog.md) by its outline
-   (`rg -n '^#' docs/backlog.md`) at the start of each stage or plan and
-   before each merge to `master`. remove the done items. tell the owner
-   each item that is a defect or that the current work touches. write each
-   new finding that is out of the current task into it in the same session.
-1. defects: [`BUGS.md`](BUGS.md) holds the open defects that the owner
-   found on live devices: what a person sees, the cause if known, the
-   proposed fix. read its outline (`rg -n '^#' BUGS.md`) with the backlog.
-   remove an entry in the commit that fixes it. a defect found in a review
-   or a test goes to [`docs/backlog.md`](docs/backlog.md).
+1. backlog: [`docs/backlog.md`](docs/backlog.md) holds feature ideas,
+   designs, and technical follow-ups without a plan. read its outline at
+   the start of a stage and before a merge. defects go to GitHub Issues,
+   not to a new local bug list. mixed review notes may keep design context;
+   link any defect selected for work to its issue.
+1. defects: [GitHub Issues](https://github.com/crazybrake/tnom/issues) is
+   the source of truth for all bugs, including owner, review, and test
+   findings. search open and closed issues before creating one. keep the
+   symptom, affected client/build, reproduction, expected result, known
+   cause, and evidence in the issue. label bugs `bug`. link commits and
+   plans to the issue. distinguish implementation, automated checks, and
+   owner acceptance; keep a live-device report open while its live check
+   remains pending. close it after the matching check or owner acceptance.
+   [`BUGS.md`](BUGS.md) is a migration link index only; do not add bug
+   reports there or duplicate their status in the backlog. sanitize logs
+   and never attach profiles, credentials, or invitation codes.
 1. release: [`docs/release.md`](docs/release.md) gives the scope of the
    next release and its scenarios. read it at the start of each stage and
    before each merge to `master`: tell the owner which scenarios the work
@@ -202,7 +208,7 @@ do not read whole directories. read only the lines that the task needs.
 | tests across crates | [`crates/im-evidence/tests/`](crates/im-evidence/tests/) |
 | GUI check with live data | [`tools/gui-stand/README.md`](tools/gui-stand/README.md) |
 | schema versions, stored samples of releases | [`schema.rs`](crates/im-server/src/schema.rs), [`vault.rs`](crates/im-core/src/vault.rs), [`samples.rs`](crates/im-evidence/tests/samples.rs) |
-| open work, defects | [`docs/backlog.md`](docs/backlog.md), [`BUGS.md`](BUGS.md) |
+| open work, defects | [feature backlog](docs/backlog.md), [GitHub Issues](https://github.com/crazybrake/tnom/issues) |
 | terminal proof | [`scripts/prove_first_chat.py`](scripts/prove_first_chat.py) |
 | protocol, storage, threats | [`protocol.md`](docs/protocol.md), [`storage.md`](docs/storage.md), [`threat-model.md`](docs/threat-model.md) |
 | design and open questions | [`PROJECT.md`](PROJECT.md) (read by section) |
@@ -233,5 +239,5 @@ do not read whole directories. read only the lines that the task needs.
 - [markdown rules](docs/rules/markdown.md)
 - [coding style](docs/rules/code.md)
 - [backlog](docs/backlog.md)
-- [defects](BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 - [release](docs/release.md)

@@ -17,7 +17,7 @@ times. keep the private old-to-new commit map for verification.
 
 publication preparation does not mark release 0.1 complete. the acceptance
 scenarios and remaining defects stay in [release](release.md) and
-[the owner defect list](../BUGS.md).
+[the owner defect list](https://github.com/crazybrake/tnom/issues).
 
 ## private audit
 

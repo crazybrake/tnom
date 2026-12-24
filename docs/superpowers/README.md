@@ -5,7 +5,7 @@
 this file is the start point of the planning. it gives the order of the
 work, the state of each stage, and the next step. update it when a stage
 starts, when its branch is done, and when the owner merges it. the state is
-of 2026-12-12.
+of 2026-12-25.
 
 "gateways" is the work on servers (gateways) that give access by
 invitation, with no account and no phone number: a person gets in with a
@@ -20,15 +20,17 @@ fixes from the load tests are merged to `master`. the iOS branches
 
 Tor (onion servers and bridges) is merged to `master` (2026-12-11).
 
-next: the GUI defects of [BUGS.md](../../BUGS.md), the change of the server
-code from `ims1:` to `tnom:`, then the live checks of the owner, then the
-release steps; the order is in [release 0.1](../release.md), "blockers". an
-async client core is out of 0.1. see [the next stages](#the-next-stages).
+next: the GUI defects of
+[BUGS.md](https://github.com/crazybrake/tnom/issues), the change of the
+server code from `ims1:` to `tnom:`, then the live checks of the owner,
+then the release steps; the order is in [release 0.1](../release.md),
+"blockers". an async client core is out of 0.1. see
+[the next stages](#the-next-stages).
 
 ## how a stage goes
 
 1. an idea or a defect goes to the [backlog](../backlog.md) or to
-   [defects](../../BUGS.md).
+   [defects](https://github.com/crazybrake/tnom/issues).
 1. the owner picks a stage. a design (`specs/DATE-NAME-design.md`) records
    the decisions of the owner discussion.
 1. a plan (`plans/DATE-NAME.md`) splits the design into tasks. each task
@@ -46,6 +48,7 @@ state is in the table below.
 
 | stage | design | plan | state |
 | --- | --- | --- | --- |
+| GitHub bug tracking | owner decision, 2026-12-25 | [GitHub Issues](https://github.com/crazybrake/tnom/issues) | migrated 70 reports with source markers; 69 open and #9 closed after owner verification of new GUI/TUI; BUGS.md preserves heading links only; feature backlog remains local; rules and issue template updated; ready for integration |
 | iOS server sections and header feedback | owner request, 2026-12-18 | matching circular native header buttons, server sections, transient scroll indicator | implemented with native list search, standard UIButton/UIMenu behavior, shared header colors, and centered private titles; targeted Rust and iOS 26.4 native checks passed; standard controls installed and accepted by the owner on iPhone; menu dismissal restoration feels too strong and is recorded in backlog; other live acceptance remains pending |
 | iPhone Settings and search feedback | owner feedback of 2026-12-21 | [bounded follow-up](plans/2026-12-21-ios-feedback.md) | started; installation commands, search replacement, server list, inline names and native Settings entry implemented; 2026-12-24 follow-up replaces the Tor child page with inline bridge controls, keeps an off Snowflake switch off on iOS, and tracks Reconnect through actual connection confirmation; focused Rust/native checks and current-source Simulator build passed; 25 final native contracts and actual-app Reconnect passed on iOS 26.4; five contracts and two UI cases passed on iOS 17.5; owner phone acceptance, background Tor investigation remains pending; own group-name reset reproduced with linked devices; shared-core fix, legacy nonempty-name compatibility, cached-hint refresh and actual-app checks on iOS 26.4 passed; owner phone acceptance pending; independent direct/Tor transport setup and fresh resume confirmation pass focused worker, gateway, network and Settings checks; worker 65, terminal 78, GUI header 5, scoped Clippy, Simulator build and final-source actual-app Send and Reconnect on iOS 26.4 passed; phone acceptance pending; inactive search implemented as the hidden first scrollable list item, with tap activation and fixed viewport; simulator checked, phone acceptance pending |
 | Native iOS interface migration | [owner direction and staged boundary](specs/2026-12-18-ios-native-interface.md) | [Settings and session adapter](plans/2026-12-20-ios-native-settings.md) | stage 1 approved and started on 2026-12-20; independent session adapter implemented; 351 app tests and scoped Clippy passed; native navigation and bounded ABI implemented; 14 adapter/codec, 544 GUI (one ignored), four native checks, scoped Clippy, and Simulator build passed; Appearance and Connection implemented with serial preferences; 362 app tests, 547 GUI (one ignored), eight Settings native checks and three notification-off checks passed; Devices implemented; 369 app, 548 GUI (one ignored), 88 device, 27 transfer, 78 terminal-screen, and 17 native Settings checks passed; scoped Clippy and Simulator build passed; final host acceptance pending; next: finish Settings checks, then chat list and chat screen; remaining GPUI removal pending |
@@ -169,7 +172,7 @@ are open. the iOS client is in release 0.1, not in the App Store.
 - [Android client discussion](../android.md) (feasibility note)
 - [release 0.1](../release.md)
 - [backlog](../backlog.md)
-- [defects](../../BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 - [feature map](../features.md)
 - [project instructions](../../AGENTS.md)
 

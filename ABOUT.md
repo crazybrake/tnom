@@ -209,4 +209,5 @@ from someone who can; there is no release to install yet.
 - [each command and option](docs/usage.md)
 - [current development status](README.md#current-status)
 - [planned work and known limitations](docs/backlog.md)
+- [bug reports](https://github.com/crazybrake/tnom/issues)
 - [detailed security limits](docs/threat-model.md)

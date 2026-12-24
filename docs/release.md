@@ -8,8 +8,10 @@ them; a change of the scope needs the owner.
 
 this file tells what release 0.1 needs, what works, and what blocks it. the
 work itself goes through the [plans](superpowers/README.md), the
-[backlog](backlog.md), and the [defects](../BUGS.md); this file only points
-to them. it is not a second list of tasks.
+[backlog](backlog.md), and the
+[defects](https://github.com/crazybrake/tnom/issues); this file only points
+to them. GitHub Issues holds all bug reports and acceptance; BUGS.md is a
+migration link index. this is not a second list of tasks.
 
 the iOS integration `72c2d10` was checked on 2026-12-11 with the full
 workspace: 2255 passed, 16 ignored. it changes shared server selection and
@@ -50,8 +52,13 @@ clear. revisioned names and explicit removal now order edits across
 devices; transfer and own commits preserve them. this changes no release
 scope and grants no live mark. deployed clients still read nonempty names.
 an old receiver needs a reader update for removal across stale copies; own
-writers need current builds for consistent ordering. phone acceptance
-remains pending.
+writers need current builds for consistent ordering. the owner confirmed on
+2026-12-25 that old TUI and old GUI still show a name after clearing; the
+old GUI restores the first name that was set. the owner then confirmed that
+clearing works with both new GUI and new TUI receivers;
+[issue #9](https://github.com/crazybrake/tnom/issues/9) records that
+acceptance. older receiver binaries still require an update. this does not
+grant a live pass to the whole group scenario.
 
 ## scope
 
@@ -111,7 +118,8 @@ a closed task does not make a scenario ready. each scenario has two marks:
   date, the commit, and the client.
 
 a scenario is ready when both marks are there for the current commit of the
-release, and no open defect of [BUGS.md](../BUGS.md) blocks it.
+release, and no open
+[GitHub issue](https://github.com/crazybrake/tnom/issues) blocks it.
 
 values: yes, part (a part of the scenario is covered), no.
 
@@ -171,7 +179,7 @@ checks do not replace terminal checks for release 0.1.
   removed participant. whether the composer prevents sending is not
   confirmed yet. the owner also reported that a removed participant cannot
   leave through the group menu, although leaving through the chat list
-  works; see [the defect list](../BUGS.md).
+  works; see [the defect list](https://github.com/crazybrake/tnom/issues).
 - scenario 5, part: the test participant joined again with a fresh
   invitation, then left. the exit event appeared on macOS, and a new
   message did not arrive at the participant who left. the member-list
@@ -184,13 +192,13 @@ checks do not replace terminal checks for release 0.1.
   reusable link and through fresh one-time codes, both after an app restart
   and without one. the initial failure is intermittent and stays open; a
   restart requirement is not established. see
-  [the defect list](../BUGS.md).
+  [the defect list](https://github.com/crazybrake/tnom/issues).
 - scenario 5, part: the owner confirmed all three name checks. a group
   title changed on macOS reached iOS with a rename event; a personal chat
   name set on iOS did not change the macOS title and survived an iOS app
   restart.
 - scenario 13, fail: no backup warning appeared during first start. see
-  [the defect list](../BUGS.md).
+  [the defect list](https://github.com/crazybrake/tnom/issues).
 
 ## focused automated check of 2026-12-12
 
@@ -200,7 +208,8 @@ assertions failed and reproduced open defects. no product fix was made.
 - confirmed defects: deletion does not reduce unread; a first send after
   approval can fail despite a Ready snapshot; native group Info blocks a
   removed participant from leaving; a closed direct chat has no read-only
-  composer state. see [the defects](../BUGS.md).
+  composer state. see
+  [the defects](https://github.com/crazybrake/tnom/issues).
 - passed: reader restrictions and promotion back to member, admission
   policy, approval and join retries, leave/removal rejoin, eight repeated
   rejoin cycles without restart, direct unread in the core, phone list
@@ -234,7 +243,8 @@ passed. Markdown and links were checked against the existing baseline.
 scenario 5 has new automatic evidence; its live mark is unchanged. no iOS
 build, installation, or physical acceptance check ran for this fix. the
 failed-message indicator's missing explanation remains open in
-[the defect list](../BUGS.md). the other release defects remain open.
+[the defect list](https://github.com/crazybrake/tnom/issues). the other
+release defects remain open.
 
 ## deleted unread fix of 2026-12-12
 
@@ -300,7 +310,7 @@ no coverage, full GUI Clippy, native app build, install, or physical
 acceptance check ran for this fix. scenario 4 has new automatic evidence;
 its live mark and the release scope remain unchanged. the four reproduced
 walkthrough defects are fixed in this branch. the other open owner reports
-remain in [the defect list](../BUGS.md).
+remain in [the defect list](https://github.com/crazybrake/tnom/issues).
 
 ## real-server automatic check of 2026-12-12
 
@@ -366,7 +376,8 @@ found on 2026-11-21:
    GUI marks each chat "offline", because the worker makes one flag of the
    whole sync.
 1. no live check is recorded with its commit. "live" in the table above
-   comes only from [BUGS.md](../BUGS.md).
+   comes only from
+   [GitHub Issues](https://github.com/crazybrake/tnom/issues).
 1. the [manual check of tnom-gui](evidence/gui-manual-check.md) starts from
    a server code and an enrollment. stage E removes the enrollment, so the
    list needs the voucher and the invitation start.
@@ -390,9 +401,10 @@ found on 2026-11-21:
 
 ## blockers
 
-the defects of [BUGS.md](../BUGS.md) that block a scenario are in part 0 of
-stage E ([plans](superpowers/README.md), "the next stages"). stages E, 3b,
-and 3c are merged. the order of the work up to the release:
+the defects in [GitHub Issues](https://github.com/crazybrake/tnom/issues)
+that block a scenario are in part 0 of stage E
+([plans](superpowers/README.md), "the next stages"). stages E, 3b, and 3c
+are merged. the order of the work up to the release:
 
 1. removal fixes and server statistics: the cheap residuals of device
    removal, the test hooks out of the executables, and new totals and dates
@@ -572,5 +584,5 @@ rebuild. owner phone acceptance remains pending.
 - [plans and designs](superpowers/README.md)
 - [feature map](features.md)
 - [backlog](backlog.md)
-- [defects](../BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 - [testing](../TESTING.md)

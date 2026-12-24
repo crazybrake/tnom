@@ -20,7 +20,7 @@ active row in [the stage table][stages].
 | threads, connections, timers, and message path | [architecture][architecture] |
 | people, devices, and their operations | [model][model] |
 | iOS host and platform work | [iOS agent guide][ios] |
-| live defects and other open work | [bugs][bugs] and [backlog][backlog] |
+| defects and other open work | [GitHub Issues][bugs] and [feature backlog][backlog] |
 | release scope and acceptance | [release][release] |
 
 find a document heading with `rg -n '^#' FILE`, then read that section.
@@ -72,6 +72,6 @@ agents for navigation.
 [architecture]: architecture.md
 [model]: model.md
 [ios]: ../apps/ios/AGENTS.md
-[bugs]: ../BUGS.md
+[bugs]: https://github.com/crazybrake/tnom/issues
 [backlog]: backlog.md
 [release]: release.md

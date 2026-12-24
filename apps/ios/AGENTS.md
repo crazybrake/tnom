@@ -233,7 +233,7 @@ when a dated handoff differs from it.
 - [native interface direction][native-direction]
 - [feature map](../../docs/features.md)
 - [iOS usage and build notes](../../docs/ios.md)
-- [live device defects](../../BUGS.md)
+- [live device defects](https://github.com/crazybrake/tnom/issues)
 - [iOS follow-ups](../../docs/backlog.md#ios-keyboard-and-modal-findings)
 
 [host]: native/main.m

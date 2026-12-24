@@ -592,7 +592,8 @@ messages, verification, restart, recovery, and a group of four people with
 titles, names, aliases, and deletion. each chat has its own identity and
 its own log on the server. the project is not published and not ready for
 production use: the open work is in [docs/backlog.md](backlog.md), and the
-open defects found on live devices are in [BUGS.md](../BUGS.md).
+bugs are tracked in
+[GitHub Issues](https://github.com/crazybrake/tnom/issues).
 
 ### commands
 

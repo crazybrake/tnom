@@ -7,7 +7,8 @@ legacy nonempty-name compatibility and derived-cache refresh, and
 independent server transport setup. automated results below remain separate
 from owner phone acceptance. the legacy removal limit and slow
 established-connection RPCs remain in the backlog; fixed live-defect
-entries leave BUGS.md in this commit.
+entries leave BUGS.md in this commit. bug tracking moved to GitHub Issues
+on 2026-12-25; BUGS.md now preserves migration links only.
 
 the 2026-12-22 Settings follow-up is committed in `af20ec2` and was pushed
 by the owner. the 2026-12-24 Connection fixes below are implemented in the
@@ -97,8 +98,12 @@ it receives the iOS nonempty rename; its old clear behavior restores the
 stale name. reopening that same closed profile with the updated reader
 removes the cached hint before any network pass. stored profile and worker
 unlock checks cover the cache refresh. the release scope does not change;
-owner phone acceptance remains pending. no new commit or push is implied by
-the earlier Send/search commit authorization.
+commit `732090e` records the fix. the owner first confirmed that old TUI
+and old GUI retained a name after clearing; the old GUI restored the first
+name. the owner then confirmed that clearing works with both new GUI and
+new TUI receivers. [issue #9](https://github.com/crazybrake/tnom/issues/9)
+records that acceptance and is closed. older binaries still require a
+reader update. no broader live release pass is inferred from this check.
 
 ## search reveal follow-up of 2026-12-24
 
@@ -121,7 +126,7 @@ version/provider migration remains deferred until after merge.
 the owner later clarified an alternating pull toggle for the inactive row:
 second pull hides it, third reveals it. the owner explicitly deferred this
 follow-up and kept the current scrolling behavior for now. it remains in
-[the live defect list](../../../BUGS.md#ios-chat-list-search-does-not-alternate-on-repeated-pulls).
+[issue #10](https://github.com/crazybrake/tnom/issues/10).
 
 ## required behavior
 
@@ -186,7 +191,7 @@ granting new live acceptance marks. no automatic phone installation.
 ## links and references
 
 - [iOS guide](../../../apps/ios/AGENTS.md)
-- [open defects](../../../BUGS.md)
+- [open defects](https://github.com/crazybrake/tnom/issues)
 - [backlog](../../backlog.md)
 - [stage table](../README.md)
 - [existing Settings plan](2026-12-20-ios-native-settings.md)

@@ -863,7 +863,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `phone_context_menu_arrows_reveal_the_last_item` checks keyboard
   visibility. [shell](../crates/im-gui/src/views/shell.rs) checks that
   message deletion remains globally centered above a tall composer.
-  Reachability remains a live-device follow-up in [BUGS.md](../BUGS.md).
+  Reachability remains a live-device follow-up in
+  [BUGS.md](https://github.com/crazybrake/tnom/issues).
 
 - native iOS message input: [UIKit composer](../apps/ios/native/Composer.m)
   owns editing, selection, system edit actions, undo, and autocorrection.
@@ -2427,8 +2428,8 @@ protocol, stored state, or live acceptance marks.
   [backlog](backlog.md#ios-push-notifications).
 
 
-see `docs/backlog.md` for open work with no plan, and `BUGS.md` for open
-defects found on live devices.
+see the [feature backlog](backlog.md) for work with no plan and
+[GitHub Issues](https://github.com/crazybrake/tnom/issues) for bugs.
 
 ## links and references
 
@@ -2437,7 +2438,7 @@ defects found on live devices.
 - [threat model](threat-model.md)
 - [backlog](backlog.md)
 - [code map](code-map.md)
-- [defects](../BUGS.md)
+- [defects](https://github.com/crazybrake/tnom/issues)
 
 [ios-handover]: ios-handoff-2026-11-14.md
 

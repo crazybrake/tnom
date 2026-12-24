@@ -134,7 +134,8 @@ state is in the table below.
 ## the next stages
 
 the order: Tor, live checks, the release ([release 0.1](../release.md)).
-the iOS client comes later.
+the iOS client is in release 0.1; native interface migration is in
+progress.
 
 devices stage 3b syncs the data of a person between the own devices: own
 names for peers, chat names, verified marks, read markers, and the last

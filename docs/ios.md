@@ -8,6 +8,11 @@ is development software; it is not an App Store release.
 
 ## shared functions and phone controls
 
+direct and onion servers establish transport connections independently. a
+pending Tor dial does not delay the direct server's own confirmation in
+Connection. pause cancels pending attempts and resume needs fresh replies.
+the core still serializes message RPCs and profile updates on its worker.
+
 deleted messages have no placeholder in the iOS feed. date separators and
 the first-unread marker use the visible messages; stored tombstones stay
 available for synchronization. desktop and terminal presentation is
@@ -276,10 +281,13 @@ group headers and Info actions also use UIKit. non-owners see the shared
 group name as read-only information, without a forbidden edit action or
 permission explanation. other actions follow the current role rights. Group
 name keeps the phone owner gate; My name changes the name seen by all
-members; the existing local name control remains for other roles. Members
-opens a native list and pushes the existing participant profile. Back
-returns to that list, then to group Info. member departure returns to the
-nearest group page.
+members; clear the field and Save to remove it. the shared core orders name
+changes across own devices, so a stale copied name does not return. use
+current client builds for consistent display of revisioned names. the
+existing local name control remains for other roles. Members opens a native
+list and pushes the existing participant profile. Back returns to that
+list, then to group Info. member departure returns to the nearest group
+page.
 
 group invitation pages use the existing one-time and reusable-link actions.
 links default to 50 uses and 7 days, with limits of 1 to 1000 uses and 1 to

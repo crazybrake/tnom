@@ -56,6 +56,27 @@ cargo run --manifest-path tools/gui-stand/demo/Cargo.toml -- \
   /tmp/im-ios/phone verify-ios
 ```
 
+the optional third argument `group` adds a two-member group named
+`Name reset fixture`, initially with own name `Fixture name`, and an
+offline linked own device with a copied name. this development fixture uses
+test hooks only to remove transfer pauses while preparing the profiles. the
+peer prints `GROUP_PEER_NAME` when that member's name changes. use a fresh
+profile with `testActualHostGroupNameResetPersists` to check clearing by
+Delete and by the system clear button, setting another name, and restart.
+
+```sh
+cargo run --manifest-path tools/gui-stand/demo/Cargo.toml -- \
+  /tmp/im-ios-group ios group
+```
+
+the optional stdin command `legacy-peer` closes the peer vault and prints
+`LEGACY_PEER_PROFILE` after it is safe for another receiver process to
+open. the server keeps running. use a terminal or pipe that keeps stdin
+open; never let two clients open the same writable profile at once. a
+deployed receiver should continue to show nonempty names. an old reader can
+still restore a stale device name on clear; an updated reader must refresh
+that cached hint when it opens the profile.
+
 the actual-host checks use a separate disposable Simulator app with a
 bundle identifier that starts with `local.im.settings-acceptance`. run
 [the host test script](../../apps/ios/test-settings-host.sh) with its

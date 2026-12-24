@@ -83,6 +83,19 @@ held press after chat navigation. preserve the existing Rust preview-send,
 draft, read-only, and pending checks. run composer/root tests, the native
 composer suite, and a current-app local-peer send check.
 
+## own group-name reset
+
+empty My name in this group submits SetName(None). a name restored after
+clear can be a stale copy on another device leaf, rather than a form bug.
+keep the shared revisioned name/removal record and its transfer metadata.
+cover linked devices and the peer, device removal, restart, and a real-app
+UIKit save. single-device form fixtures alone do not cover this defect.
+keep deployed version-one name readers compatible for nonempty values;
+check a legacy receiver and profile reopen after its cached hint goes
+stale. old receivers still need their reader updated for removal across
+stale leaves. do not claim that changing the sender patches an old
+receiver.
+
 ## native server settings
 
 Connection contains only server names and subtitle statuses. the header
@@ -111,6 +124,14 @@ selection is independent of pagination. run Root routing tests,
 native_settings app tests, and native Servers contract/UI checks for
 presentation changes; add gateways tests for changes to reconnect or alias
 execution.
+
+independent transport dials run outside the profile worker; a pending Tor
+dial must not delay direct confirmation. keep pending dial errors typed
+through batches and retries. pause cancels attempts and clears cached
+confirmation; old child cancellation must survive resume. private streams
+stay separate and are consumed once. RPCs and the vault still belong to the
+worker. test mixed direct/Tor startup, Send, Reconnect, and pause/resume
+when changing this boundary.
 
 Reconnect must remain pending until the selected server confirms a real
 network pass or the attempt reports failure. keep TorNotReady retries

@@ -13,19 +13,28 @@ const CANCEL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// A signal shared with the owner of a cancellable connection.
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation {
+    cancelled: Arc<AtomicBool>,
+    parent: Option<Box<Cancellation>>,
+}
 
 impl Cancellation {
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.cancelled.store(true, Ordering::Relaxed);
     }
 
     pub fn reset(&self) {
-        self.0.store(false, Ordering::Relaxed);
+        self.cancelled.store(false, Ordering::Relaxed);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.cancelled.load(Ordering::Relaxed)
+            || self.parent.as_ref().is_some_and(|p| p.is_cancelled())
+    }
+
+    /// A child can stay cancelled after its owner resets the parent.
+    pub fn child(&self) -> Self {
+        Self { parent: Some(Box::new(self.clone())), ..Self::default() }
     }
 
     pub(crate) fn check(&self) -> io::Result<()> {
@@ -41,6 +50,23 @@ impl Cancellation {
     ) -> io::Result<Duration> {
         self.check()?;
         Ok(remaining(deadline)?.min(CANCEL_INTERVAL))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_child_stays_cancelled_after_parent_resume() {
+        let parent = Cancellation::default();
+        let old = parent.child();
+        parent.cancel();
+        assert!(old.is_cancelled());
+        old.cancel();
+        parent.reset();
+        assert!(old.is_cancelled());
+        assert!(!parent.child().is_cancelled());
     }
 }
 

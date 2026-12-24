@@ -133,6 +133,7 @@ pub fn gateway_line(gateway: &GatewayView) -> (String, String) {
         Some(Problem::WaitingForTor) => {
             parts.push("waiting for Tor".into())
         }
+        Some(Problem::Connecting) => parts.push("connecting".into()),
         Some(_) => parts.push("offline".into()),
         None => {}
     }

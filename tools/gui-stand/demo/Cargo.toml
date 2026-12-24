@@ -7,7 +7,7 @@ edition = "2021"
 [dependencies]
 anyhow = "1"
 im-app = { path = "../../../crates/im-app" }
-im-core = { path = "../../../crates/im-core" }
+im-core = { path = "../../../crates/im-core", features = ["test-hooks"] }
 im-net = { path = "../../../crates/im-net" }
 im-server = { path = "../../../crates/im-server" }
 im-wire = { path = "../../../crates/im-wire" }

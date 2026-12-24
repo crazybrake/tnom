@@ -11,6 +11,37 @@ remove the done items, and name to the owner each item that is a defect or
 that the current work touches. an item that nobody reads is lost.
 
 
+## legacy receivers retain a cleared group name
+
+an older receiver chooses the first nonempty name across device leaves. the
+current writer preserves version-one compatibility for nonempty names, but
+that older reader cannot apply an explicit removal over another device's
+stale copy. update the receiving reader to remove that copy; use updated
+writers on all own devices for consistent ordering. current readers also
+rebuild the derived name cache when the profile opens. retain this
+compatibility limit during the live phone acceptance of the name fix.
+
+## native iOS group-name form exposes an internal placeholder
+
+actual-app Simulator check on 2026-12-24: an empty My name in this group
+field displays `group-info-name`, its accessibility identifier, as the
+visible placeholder. replace technical form identifiers with short,
+person-facing field hints. keep accessibility identifiers stable and check
+empty name forms and the link-limit fields separately. this is a
+presentation follow-up; the linked-device reset fix addresses stored name
+selection.
+
+## native iOS chat search retains unrelated rows
+
+actual-app Simulator check on 2026-12-24: entering the exact group title in
+native Search chats highlights the matching title, but both unrelated
+direct chats remain above it and the count stays at three. the native field
+contains the full query. this can make selection open another chat. the
+group-name investigation found this separate defect; do not confuse it with
+the deferred pull-to-reveal behavior. check the native text update and
+cached Sidebar row refresh, then cover exclusion of unrelated rows through
+the actual application.
+
 ## iOS native menu button restoration feels too strong
 
 owner phone check on 2026-12-18: the standard native header menu buttons
@@ -1842,6 +1873,12 @@ timestamp on snapshot changes if the scan is significant.
 [ios-sidebar]: ../crates/im-gui/src/views/sidebar.rs
 
 ## a running sync can delay local iOS writes
+
+independent transport setup now removes pending TCP/TLS/Tor dials from the
+worker's background pass. RPCs on already established transports still run
+serially; one slow protocol reply can delay other work and status updates.
+this remaining case needs a bounded RPC scheduling design and a slow-reply
+regression, while preserving one vault owner and fresh private streams.
 
 the phone shows a send preview immediately. once the worker writes it, the
 worker starts the next sync without waiting for the timer. a sync already

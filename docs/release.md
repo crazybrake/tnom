@@ -44,6 +44,15 @@ swipe/tap/close check passes on iOS 26.4. this changes the iOS interaction
 only, adds no release scope, and grants no live mark. phone acceptance
 remains pending.
 
+the 2026-12-24 own group-name reset fix addresses an existing group-name
+scenario. a linked-device regression reproduced an old name returning after
+clear. revisioned names and explicit removal now order edits across
+devices; transfer and own commits preserve them. this changes no release
+scope and grants no live mark. deployed clients still read nonempty names.
+an old receiver needs a reader update for removal across stale copies; own
+writers need current builds for consistent ordering. phone acceptance
+remains pending.
+
 ## scope
 
 the owner decided on 2026-11-21:
@@ -540,6 +549,23 @@ removal, and replacement of a SAS request. the actual unsigned Simulator
 app built. actual-host profile/messaging acceptance and physical device
 checks remain pending. the existing background CPU and long-suspension Tor
 defects remain open.
+
+## independent connection setup checks of 2026-12-25
+
+this follow-up changes connection recovery and the status shown in
+scenarios 10 and 11, without changing scope or acceptance marks. a blocked
+primary onion dial reproduced delayed direct confirmation. independent
+transport setup passes the mixed-server regression and the worker module
+(65 tests), gateway module (8), network crate (13), connection-pool cases
+(3), Settings adapter (19), and session cases (11). direct needs its own
+real reply; pause invalidates old confirmation and attempts. slow RPCs on
+established connections still share the worker. terminal screen (78) and
+GUI header (5) checks passed. the final-source actual-app Send and
+Reconnect checks passed on iOS 26.4; the local recipient received the exact
+37-byte test text. a local blocked-Tor fixture confirmed direct in about
+210 ms after removing the startup polling wait. a Send/dial-failure race
+fix passes the worker tests, scoped Clippy, and the final Simulator
+rebuild. owner phone acceptance remains pending.
 
 ## links and references
 

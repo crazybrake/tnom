@@ -179,6 +179,68 @@
     XCTAssertTrue(self.app.keyboards.firstMatch.exists);
     [self capture:@"Actual host native Send after submission"];
 }
+- (void)openNameResetFixture {
+    [self unlock]; [self showList];
+    XCUICoordinate *start = [self.app coordinateWithNormalizedOffset:
+        CGVectorMake(.5, .38)];
+    [start pressForDuration:.1 thenDragToCoordinate:
+        [self.app coordinateWithNormalizedOffset:CGVectorMake(.5,.58)]];
+    XCUIElement *reveal = self.app.buttons[@"reveal-chat-list-search"];
+    XCTAssertTrue([reveal waitForExistenceWithTimeout:5]);
+    [reveal tap];
+    [self.app.searchFields.firstMatch typeText:@"Name reset fixture"];
+    [self capture:@"Group search results"];
+    [[self.app coordinateWithNormalizedOffset:
+        CGVectorMake(.5,.4)] tap];
+    XCUIElement *menu = self.app.buttons[@"header-menu-chat"];
+    XCTAssertTrue([menu waitForExistenceWithTimeout:5]);
+    [menu tap]; [self.app.buttons[@"Info"] tap];
+    XCUIElement *row = self.app.cells[@"group-info-51"];
+    XCTAssertTrue([row waitForExistenceWithTimeout:5]);
+}
+- (void)testActualHostGroupNameResetPersists {
+    [self openNameResetFixture];
+    XCUIElement *row = self.app.cells[@"group-info-51"];
+    [row tap];
+    XCUIElement *field = self.app.textFields[@"group-info-name"];
+    XCTAssertTrue([field waitForExistenceWithTimeout:5]);
+    if (![field.value isEqual:@"Fixture name"]) {
+        [field typeText:@"Fixture name\n"];
+        XCTAssertTrue([row waitForExistenceWithTimeout:5]);
+        [row tap];
+        XCTAssertTrue([field waitForExistenceWithTimeout:5]);
+    }
+    XCTAssertEqualObjects(field.value, @"Fixture name");
+    [self.app.navigationBars.buttons[@"Save"] tap];
+    XCTAssertTrue([row waitForExistenceWithTimeout:5]);
+    [row tap];
+    XCTAssertTrue([field waitForExistenceWithTimeout:5]);
+    XCTAssertEqualObjects(field.value, @"Fixture name");
+    [field typeText:[@"" stringByPaddingToLength:12
+        withString:XCUIKeyboardKeyDelete startingAtIndex:0]];
+    XCTAssertEqualObjects(field.value, @"group-info-name");
+    [self.app.navigationBars.buttons[@"Save"] tap];
+    XCTAssertTrue([row waitForExistenceWithTimeout:5]);
+    [self capture:@"Actual group Info after clearing own name"];
+    [row tap];
+    XCTAssertTrue([field waitForExistenceWithTimeout:5]);
+    XCTAssertEqualObjects(field.value, @"group-info-name");
+    [self capture:@"Actual group name reopened after reset"];
+    [field typeText:@"Reset probe\n"];
+    XCTAssertTrue([row waitForExistenceWithTimeout:5]);
+    [row tap];
+    XCTAssertTrue([field waitForExistenceWithTimeout:5]);
+    XCTAssertEqualObjects(field.value, @"Reset probe");
+    [field.buttons[@"Clear text"] tap];
+    XCTAssertEqualObjects(field.value, @"group-info-name");
+    [self.app.navigationBars.buttons[@"Save"] tap];
+    XCTAssertTrue([row waitForExistenceWithTimeout:5]);
+    [self.app terminate]; [self.app launch];
+    [self openNameResetFixture];
+    XCTAssertFalse(row.staticTexts[@"Fixture name"].exists);
+    XCTAssertFalse(row.staticTexts[@"Reset probe"].exists);
+    [self capture:@"Actual group name remains reset after restart"];
+}
 - (void)testActualHostNativeSendLayout {
     [self unlock]; [self selectReachableFixture];
     [self checkNativeSendLayout];

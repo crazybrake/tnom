@@ -91,6 +91,10 @@ introduce the same server again.
   tokens go to each leaf of the person in a sealed access record.
 - the group state is a group context extension: roles, rights, the
   invitations, the title (`crates/im-core/src/group/extension.rs`).
+- an own group name is one optional hint per person, not one name per
+  device. the latest revision in that person's leaves wins, including an
+  explicit removal. another device's stale leaf does not restore a cleared
+  name. a new linked device keeps the current name revision.
 - each member checks each commit against the rules before it merges it
   (`crates/im-core/src/group/rules.rs`, `check`). the check is pure, so the
   members do not split on a decision. the author checks the rules first.

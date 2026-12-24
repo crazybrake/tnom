@@ -10,7 +10,6 @@ use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
         device::{sign_link, verify_link, DeviceChange, DeviceLink},
-        extension::member_extensions,
         forget_signer,
         link_code::{GatewayGrant, GRANT_VERSION},
         load_signer, new_identity, GroupKind, LogRef, MemberId,
@@ -182,6 +181,8 @@ pub(super) struct ChatOffer {
     pub creator: Option<MemberId>,
     pub label: Option<String>,
     pub own_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_name_revision: Option<u64>,
     /// The gateway of the chat log. None is the gateway of the self
     /// group (the first gateway for an older profile), and an old device
     /// reads such an offer.
@@ -657,8 +658,11 @@ fn rooted_offer(
     let root = chat_crypto::root_signer(&secret.0, &offer.root)?;
     let (signer, _, leaf) = new_identity(conn)?;
     let link = sign_link(&root, &gid, &leaf)?;
-    let extensions =
-        member_extensions(offer.own_name.as_deref(), Some(&link))?;
+    let extensions = crate::group::extension::member_extensions_at(
+        offer.own_name.as_deref(),
+        Some(&link),
+        offer.own_name_revision,
+    )?;
     let package = chat_crypto::key_package(
         conn,
         &signer,
@@ -1008,8 +1012,11 @@ fn linked(
         return Ok(());
     }
     let signer = load_signer(conn, &arrival.leaf)?;
-    let extensions =
-        member_extensions(arrival.offer.own_name.as_deref(), Some(link))?;
+    let extensions = crate::group::extension::member_extensions_at(
+        arrival.offer.own_name.as_deref(),
+        Some(link),
+        arrival.offer.own_name_revision,
+    )?;
     let package = chat_crypto::key_package(
         conn,
         &signer,
@@ -1453,8 +1460,14 @@ pub(super) fn return_views(state: &State) -> Vec<ReturnView> {
 }
 
 /// What a new device needs to use one chat.
-pub(super) fn chat_offer(state: &State, chat: &Chat) -> Result<ChatOffer> {
+pub(super) fn chat_offer(
+    conn: &Connection,
+    state: &State,
+    chat: &Chat,
+) -> Result<ChatOffer> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
+    let own_name_revision =
+        chat_crypto::own_name_revision(conn, &gid, &chat.own)?;
     let gateway = if state.self_group_gateway()?.id == chat.gateway {
         None
     } else {
@@ -1471,6 +1484,7 @@ pub(super) fn chat_offer(state: &State, chat: &Chat) -> Result<ChatOffer> {
         label: chat.label.clone(),
         own_name: super::names::own_name(chat, &chat.own)
             .map(str::to_owned),
+        own_name_revision,
         gateway,
         aliases: chat.aliases.clone(),
         verified: chat.verified.clone(),
@@ -1480,11 +1494,16 @@ pub(super) fn chat_offer(state: &State, chat: &Chat) -> Result<ChatOffer> {
 }
 
 /// The offer of one chat for a new device.
-fn offer_of(state: &State, chat: &Chat, to: &MemberId) -> Result<SelfApp> {
+fn offer_of(
+    conn: &Connection,
+    state: &State,
+    chat: &Chat,
+    to: &MemberId,
+) -> Result<SelfApp> {
     Ok(SelfApp::Offer {
         version: EVENT_VERSION,
         to: to.clone(),
-        chat: Box::new(chat_offer(state, chat)?),
+        chat: Box::new(chat_offer(conn, state, chat)?),
     })
 }
 
@@ -1633,7 +1652,12 @@ fn advance(
                     transfer.step = Step::Linked;
                 } else {
                     transfer.step = Step::Offered;
-                    outbox.push(offer_of(state, chat, &transfer.device)?);
+                    outbox.push(offer_of(
+                        conn,
+                        state,
+                        chat,
+                        &transfer.device,
+                    )?);
                 }
             }
             Step::Waiting(WaitReason::OldPeer) => {
@@ -1936,7 +1960,7 @@ impl Client {
                 }
                 for chat in state.chats.iter().filter(|c| transferable(c))
                 {
-                    forged.push(offer_of(&state, chat, &device)?);
+                    forged.push(offer_of(conn, &state, chat, &device)?);
                     let mut payload = WELCOME_MAGIC.to_vec();
                     payload.extend_from_slice(&[0; 40]);
                     forged.push(SelfApp::Welcome {
@@ -2150,6 +2174,7 @@ pub(super) mod tests {
                 creator: None,
                 label: None,
                 own_name: None,
+                own_name_revision: None,
                 gateway: None,
                 aliases: Vec::new(),
                 verified: None,
@@ -2510,6 +2535,7 @@ pub(super) mod tests {
                 creator: None,
                 label: None,
                 own_name: None,
+                own_name_revision: None,
                 gateway: None,
                 aliases: Vec::new(),
                 verified: None,

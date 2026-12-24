@@ -13,16 +13,18 @@ const VERSION: u16 = 2;
 const MAX_TITLE: usize = 64;
 /// The private-range MLS leaf extension type of `im.member.v1`.
 pub const MEMBER_EXTENSION_TYPE: u16 = 0xF0A3;
+// Version two remains reserved for the experimental revisioned writer.
 const MEMBER_VERSION: u16 = 1;
 const MAX_OWN_NAME: usize = 32;
 
-/// The own name of a member, in its leaf.
-/// A new field raises the version: a member writes it back, and an
-/// older client would drop an unknown field.
+/// A name readable by deployed clients, with optional device ordering.
+/// Another person cannot rewrite this leaf and drop its revision.
 #[derive(Serialize, Deserialize)]
 struct MemberInfo {
     version: u16,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,10 +235,22 @@ pub fn member_extensions(
     name: Option<&str>,
     link: Option<&DeviceLink>,
 ) -> Result<Extensions<LeafNode>> {
+    member_extensions_at(name, link, None)
+}
+
+/// A revisioned name includes an explicit empty value for removal.
+pub(crate) fn member_extensions_at(
+    name: Option<&str>,
+    link: Option<&DeviceLink>,
+    revision: Option<u64>,
+) -> Result<Extensions<LeafNode>> {
     let mut list = Vec::new();
-    if let Some(name) = name {
-        let info =
-            MemberInfo { version: MEMBER_VERSION, name: name.to_owned() };
+    if name.is_some() || revision.is_some() {
+        let info = MemberInfo {
+            version: MEMBER_VERSION,
+            name: name.unwrap_or("").to_owned(),
+            revision,
+        };
         list.push(Extension::Unknown(
             MEMBER_EXTENSION_TYPE,
             UnknownExtension(serde_json::to_vec(&info)?),
@@ -262,10 +276,44 @@ pub fn member_bytes(leaf: &LeafNode) -> Option<Vec<u8>> {
 
 /// The own name in a leaf. A name that breaks the rules counts as none.
 pub fn own_name_of(leaf: &LeafNode) -> Option<String> {
+    own_name_record(leaf).and_then(|(name, _)| name)
+}
+
+/// Legacy names have revision zero; a revision can remove a name.
+pub(crate) fn own_name_record(
+    leaf: &LeafNode,
+) -> Option<(Option<String>, u64)> {
     let found = leaf.extensions().unknown(MEMBER_EXTENSION_TYPE)?;
     let info: MemberInfo = serde_json::from_slice(&found.0).ok()?;
-    (info.version == MEMBER_VERSION && valid_own_name(&info.name))
-        .then_some(info.name)
+    match (info.version, info.revision) {
+        (MEMBER_VERSION, None) if valid_own_name(&info.name) => {
+            Some((Some(info.name), 0))
+        }
+        (1 | 2, Some(revision))
+            if revision > 0
+                && (info.name.is_empty()
+                    || valid_own_name(&info.name)) =>
+        {
+            Some(((!info.name.is_empty()).then_some(info.name), revision))
+        }
+        _ => None,
+    }
+}
+
+/// A same-value save still rewrites the experimental version two.
+pub(crate) fn own_name_legacy_matches(
+    leaf: &LeafNode,
+    name: Option<&str>,
+) -> bool {
+    let Some(found) = leaf.extensions().unknown(MEMBER_EXTENSION_TYPE)
+    else {
+        return name.is_none();
+    };
+    let Ok(info) = serde_json::from_slice::<MemberInfo>(&found.0) else {
+        return false;
+    };
+    info.version == MEMBER_VERSION
+        && valid_own_name(&info.name).then_some(info.name.as_str()) == name
 }
 
 /// Capabilities that each key package and leaf must list.

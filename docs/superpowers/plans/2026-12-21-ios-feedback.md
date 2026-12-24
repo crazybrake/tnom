@@ -2,6 +2,13 @@
 
 ## status
 
+commit preparation on 2026-12-25 includes the linked-device name reset,
+legacy nonempty-name compatibility and derived-cache refresh, and
+independent server transport setup. automated results below remain separate
+from owner phone acceptance. the legacy removal limit and slow
+established-connection RPCs remain in the backlog; fixed live-defect
+entries leave BUGS.md in this commit.
+
 the 2026-12-22 Settings follow-up is committed in `af20ec2` and was pushed
 by the owner. the 2026-12-24 Connection fixes below are implemented in the
 same worktree. the owner reported improvement and authorized commit and
@@ -19,6 +26,23 @@ phone acceptance remains pending. the owner's prolonged Tor failure and
 background work remain separate open investigations.
 
 ## connection fixes of 2026-12-24
+
+follow-up: the owner found direct confirmation waiting for Tor. the mixed
+local TLS regression failed with a blocked primary onion dial. independent
+endpoint/pin transport setup now lets background passes skip pending dials
+and wake when they finish. private streams stay separate and consume-once;
+RPCs and vault work remain serialized. cancellation children, per-server
+dial backoff, explicit Send wake, and typed pending states cover lifecycle
+and reconnect. the worker 65, gateway 8, network 13, pool 3, Settings 19,
+and session 11 tests pass. consumer checks pass: terminal screens 78 and
+GUI header 5. final-source actual-app Send and Reconnect checks passed on
+iOS 26.4; the recipient received the exact 37-byte fixture text. startup no
+longer waits for the one-second poll: the blocked-Tor local fixture
+confirmed direct in about 210 ms. a Send/dial-failure race now bypasses old
+backoff and has its own regression. final worker, Clippy, and Simulator
+rebuild checks pass; phone acceptance remains pending. slow
+established-connection RPCs remain in the backlog, not claimed as
+parallelized by this change.
 
 the owner authorized implementation. Reconnect previously completed after
 only dropping the cached connection, before a real network pass. the new
@@ -46,7 +70,35 @@ received the exact multilingual text once; the keyboard stayed open. phone
 acceptance remains pending. own group-name removal passes a native form
 check and an existing core peer test; the live report remains open: the
 owner confirmed in the latest iPhone build that removal still fails.
-actual-app diagnosis is the next task.
+actual-app diagnosis follows the linked-device report below.
+
+## own group-name reset of 2026-12-24
+
+the owner clarified that clearing a name restores a much older name. the
+linked-device regression reproduces First name after a later name is
+cleared: the core used the first nonempty leaf name of the root. single-
+device native and actual-host checks missed the cause.
+
+the working fix writes a revisioned name record, including explicit
+removal; name resolution takes the latest revision per root. transfer and
+adopt preserve the revision in an optional offer field. legacy leaf records
+and offers still read. the initial version-two writer broke a deployed text
+client's name display. the corrected writer keeps version one and optional
+revision metadata, with frozen legacy-reader checks. old receivers still
+need a reader update for removal across stale leaves; own writers need
+current builds for consistent ordering. permissions and identity rules
+remain unchanged. tests cover legacy parsing, three own devices, peers,
+group operations and device transfers. 92 core group/MLS checks, 27
+transfer checks and 238 group/device integration checks pass; scoped
+Clippy, formatting and document checks pass. a current-app linked-device
+case on iOS 26.4 confirms both clearing methods, peer updates and restart.
+a compatibility run also uses the previous client core and text formatter:
+it receives the iOS nonempty rename; its old clear behavior restores the
+stale name. reopening that same closed profile with the updated reader
+removes the cached hint before any network pass. stored profile and worker
+unlock checks cover the cache refresh. the release scope does not change;
+owner phone acceptance remains pending. no new commit or push is implied by
+the earlier Send/search commit authorization.
 
 ## search reveal follow-up of 2026-12-24
 

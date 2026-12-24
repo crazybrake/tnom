@@ -67,8 +67,9 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
 
 ## the connections of a client
 
-- the client keeps one TLS connection to each gateway of its profile, made
-  at the first request of a pass and kept while it works (`Mailboxes` in
+- the client keeps one TLS connection to each gateway of its profile,
+  opened before background sync in app workers or at first use by a direct
+  core caller, and kept while it works (`Mailboxes` in
   `crates/im-core/src/client/gateways.rs`). the TLS key of the server is
   pinned; the profile holds the pin.
 - some requests go on a new connection of their own (`Mailboxes::apart`),
@@ -83,6 +84,16 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
 - all network calls of the client block: rustls over a blocking
   `TcpStream`. the client core has no async runtime; the server does
   (tokio).
+- app workers start independent transport dials before background sync.
+  each endpoint and pin has one pending normal dial; private operations use
+  a separate, consume-once stream. the pass skips unfinished dials without
+  sending an RPC, then wakes when a dial completes. a direct server can
+  confirm its own response while Tor is still connecting. RPCs, profile
+  transactions, and their results remain serialized.
+- dial failures use per-connection exponential backoff from one to thirty
+  seconds. explicit Send bypasses its own server's dial backoff. pause
+  cancels pending children and clears open mailboxes and confirmation;
+  resetting the parent cancellation cannot revive a cancelled child.
 - the address of a gateway decides its path (`connect_cancellable` in
   `crates/im-net/src/tls.rs`). an onion host goes to the `OnionDialer` of
   the connection, with a deadline of at least `BOOTSTRAP_WAIT` (60 s); the
@@ -155,6 +166,11 @@ does not finish an in-flight group request. these local operations create
 no network revocation, thread, timer, or own-device sync record.
 
 ## the worker and the screens
+
+opening a writable client profile refreshes the derived own-name cache from
+available ready-group MLS state. this local step precedes the first
+snapshot and makes no network request. it prevents an old reader's saved
+hint from surviving an update after the signed group state already changed.
 
 native iOS Settings uses a toolkit-independent `SettingsFlow` in `im-app`.
 it borrows the existing session and owns a separate view, flow token, and
@@ -640,8 +656,9 @@ server".
 
 - the server: one global lock for all requests (one at a time); the
   connections are tasks.
-- the client: the worker blocks on the network and on the vault for the
-  whole pass; a slow gateway delays the commands that wait behind it.
+- the client: the worker blocks on the network and on the vault for the RPC
+  work of a pass; a slow RPC delays commands behind it. pending transport
+  setup runs separately and does not hold up other servers.
 - the client core stays synchronous: a pass blocks the worker, and a
   watcher is a thread with a blocking connection. an async client core
   (part 2 of the async I/O stage) is out of release 0.1

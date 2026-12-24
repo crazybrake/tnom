@@ -605,6 +605,28 @@ change. the state is of 2026-11-21. the file of each module is in the
 - local names (two random words), own names in the MLS leaf, aliases, and
   chat labels: `client/names.rs`. a label resets with an empty `/rename` or
   an empty field in the GUI (`Client::clear_label`).
+- name records keep version one and optional revision metadata on edit. old
+  peers still read nonempty names; experimental version two still reads.
+  explicit removal wins over a stale device leaf. transfer, adopt and later
+  own commits keep the revision, including after device removal. tests:
+  `name_records_keep_legacy_names_and_explicit_removal`,
+  `a_legacy_peer_reads_the_new_nonempty_name`,
+  `experimental_name_records_request_a_legacy_readable_rewrite`, and
+  `removing_the_name_editing_device_keeps_the_removal` in the core group
+  tests, and `clearing_an_own_name_does_not_restore_a_linked_leaf_name` in
+  [device synchronization checks](../crates/im-evidence/tests/devices_sync.rs).
+- writable profile open refreshes derived name hints from available MLS
+  state. `an_updated_reader_refreshes_cached_names_on_open` in the device
+  synchronization checks covers stale cached names and removal without a
+  new sync pass.
+- native iOS group-name diagnosis: `testActualHostGroupNameResetPersists`
+  in [the actual-host checks][ios-name-host] uses the optional `ios group`
+  [disposable peer fixture][ios-name-peer]. it checks clearing, setting a
+  new name and restart through the real application. this diagnostic does
+  not close the owner's live reset defect.
+
+[ios-name-host]: ../apps/ios/tests/settings/SettingsActualHostTests.m
+[ios-name-peer]: ../tools/gui-stand/README.md#ios-peer-mode
 
 ## hash chain and history checks
 
@@ -711,6 +733,18 @@ change. the state is of 2026-11-21. the file of each module is in the
 - the shared
   [first-start and password screens](../crates/im-gui/src/views/onboarding.rs)
   embed the existing app icon instead of a separate text mark.
+
+- independent app transport setup:
+  [connections](../crates/im-app/src/connections.rs) prepares endpoint/pin
+  bound transports on separate threads. background passes defer pending
+  dials; RPC handling stays on the profile worker. private streams are
+  separate and consumed once. completed dials wake the worker without the
+  polling delay. pause clears pending attempts and prior confirmation;
+  explicit Send bypasses its own gateway's dial backoff. worker tests
+  `direct_connects_while_primary_tor_dial_is_stuck`, reconnect,
+  pause/resume, Send, and idle-watch cases cover the boundary; gateway unit
+  tests cover pass status, and net cancellation tests cover permanent child
+  cancel.
 
 - iOS service connection progress: the
   [header model](../crates/im-gui/src/model/header.rs) combines worker

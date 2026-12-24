@@ -14,7 +14,7 @@ use im_core::{
     profile_lock::ProfileBusy,
     vault::{Vault, WrongPassword},
 };
-use im_net::{Cancellation, OnionDialer, RemoteMailbox, TorStatus};
+use im_net::{Cancellation, OnionDialer, TorStatus};
 use im_wire::{Operation, Reply, Token};
 use std::{
     path::PathBuf,
@@ -458,18 +458,13 @@ fn connector(
     cancellation: &Cancellation,
     tor: &Arc<Tor>,
 ) -> Box<dyn Connector> {
-    let cancellation = cancellation.clone();
-    let tor = tor.clone();
-    Box::new(move |connection: &ConnectionInfo| {
-        Ok(Box::new(LazyMailbox::new(
-            connection.clone(),
-            cancellation.clone(),
-            tor.clone(),
-        )) as Box<dyn Mailbox>)
-    })
+    Box::new(crate::connections::Connections::new(
+        cancellation.clone(),
+        tor.clone(),
+    ))
 }
 
-struct LazyMailbox {
+pub(crate) struct LazyMailbox {
     connection: ConnectionInfo,
     connect: Dial,
     remote: Option<Box<dyn Mailbox>>,
@@ -483,6 +478,20 @@ enum Unlocked {
 }
 
 impl LazyMailbox {
+    pub(crate) fn with_dial(
+        connection: ConnectionInfo,
+        cancellation: Cancellation,
+        connect: Dial,
+    ) -> Self {
+        Self {
+            connection,
+            cancellation,
+            connect,
+            remote: None,
+            deadline: None,
+        }
+    }
+    #[cfg(test)]
     fn new(
         connection: ConnectionInfo,
         cancellation: Cancellation,
@@ -492,12 +501,12 @@ impl LazyMailbox {
         Self {
             connection,
             connect: Box::new(move |connection, deadline| {
-                let remote = RemoteMailbox::connect_cancellable(
+                let remote = im_net::RemoteMailbox::connect_cancellable(
                     &connection.endpoint,
                     connection.pin.clone(),
                     deadline,
                     signal.clone(),
-                    Some(tor.clone() as Arc<dyn OnionDialer>),
+                    Some(tor.clone() as Arc<dyn im_net::OnionDialer>),
                 )?;
                 Ok(Box::new(remote) as Box<dyn Mailbox>)
             }),
@@ -563,9 +572,20 @@ impl LazyMailbox {
                 }
                 Err(error) => {
                     let text = format!("{error:#}");
+                    let tor = im_core::mailbox::is_tor_wait(&error);
+                    let pending =
+                        im_core::mailbox::is_connection_pending(&error);
                     return operations
                         .iter()
-                        .map(|_| Err(anyhow!(text.clone())))
+                        .map(|_| {
+                            Err(if tor {
+                                im_core::mailbox::TorNotReady.into()
+                            } else if pending {
+                                im_core::mailbox::ConnectionPending.into()
+                            } else {
+                                anyhow!(text.clone())
+                            })
+                        })
                         .collect();
                 }
             }
@@ -869,7 +889,10 @@ impl PendingReconnect {
         if now < self.deadline
             && server.halted.is_none()
             && (server.problem.is_none()
-                || server.problem == Some(Problem::WaitingForTor))
+                || matches!(
+                    server.problem,
+                    Some(Problem::WaitingForTor | Problem::Connecting)
+                ))
         {
             return None;
         }
@@ -1475,6 +1498,7 @@ fn run(
                                     return;
                                 }
                                 client = Some(*opened);
+                                last_sync = Instant::now() - HEARTBEAT;
                                 if let Some(notice) = notice {
                                     let _ = events
                                         .send(Event::Problem(notice));
@@ -1520,6 +1544,7 @@ fn run(
                                         return;
                                     }
                                     client = Some(opened);
+                                    last_sync = Instant::now() - HEARTBEAT;
                                     if let Some(notice) = notice {
                                         let _ = events
                                             .send(Event::Problem(notice));
@@ -1552,6 +1577,9 @@ fn run(
             Ok(Command::NetworkActive(active, generation)) => {
                 network_active = active;
                 if !active {
+                    if let Some(client) = client.as_mut() {
+                        client.pause_connections();
+                    }
                     if let Some(pending) = reconnecting.take() {
                         let _ = events.send(Event::NativeSettings {
                             view: pending.view,
@@ -1730,6 +1758,10 @@ fn run(
                             }
                             if phone_send {
                                 send_waiting_for_sync = true;
+                                if let Some((chat, _)) = &preview {
+                                    let _ =
+                                        client.retry_chat_connection(chat);
+                                }
                             } else if !background
                                 && client.snapshot().is_ok_and(|s| {
                                     balance_dropped(&s.gateways)
@@ -1780,9 +1812,12 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
         let since = last_sync.elapsed();
+        let connection_changed =
+            client.as_mut().is_some_and(Client::connections_changed);
         if network_active
             && !cancellation.is_cancelled()
             && ((idle && send_waiting_for_sync)
+                || connection_changed
                 || woken
                 || ((asked || polling) && since >= POLL_EVERY)
                 || down_retry.is_some_and(|at| Instant::now() >= at)
@@ -1791,6 +1826,7 @@ fn run(
             send_waiting_for_sync = false;
             asked = false;
             if let Some(client) = client.as_mut() {
+                let _ = client.background_connections(true);
                 let started = Instant::now();
                 if events.send(Event::Connecting(true)).is_err() {
                     return;
@@ -1800,6 +1836,7 @@ fn run(
                     return;
                 }
                 if cancellation.is_cancelled() {
+                    let _ = client.background_connections(false);
                     continue;
                 }
                 failed = result.is_err();
@@ -1893,6 +1930,7 @@ fn run(
                     client.watch_mailbox(gateway)
                 });
                 polling |= watchers.retrying();
+                let _ = client.background_connections(false);
             }
             last_sync = Instant::now();
         }
@@ -2145,12 +2183,20 @@ mod tests {
 
         // A worker of alice, unlocked, after its first update.
         fn alice(&self) -> (SyncSender<Command>, Receiver<Event>) {
-            self.alice_with(no_tor())
+            self.alice_started(no_tor(), false)
         }
 
         fn alice_with(
             &self,
             factory: TorFactory,
+        ) -> (SyncSender<Command>, Receiver<Event>) {
+            self.alice_started(factory, true)
+        }
+
+        fn alice_started(
+            &self,
+            factory: TorFactory,
+            connected: bool,
         ) -> (SyncSender<Command>, Receiver<Event>) {
             let (commands, events) =
                 spawn_with(Cancellation::default(), factory).unwrap();
@@ -2163,10 +2209,24 @@ mod tests {
                     setup: None,
                 })
                 .unwrap();
-            while !matches!(
-                events.recv_timeout(Duration::from_secs(4)).unwrap(),
-                Event::Update(..)
-            ) {}
+            let until = Instant::now() + Duration::from_secs(4);
+            loop {
+                if let Event::Update(snapshot, _) = events
+                    .recv_timeout(
+                        until.saturating_duration_since(Instant::now()),
+                    )
+                    .unwrap()
+                {
+                    if !connected
+                        || snapshot
+                            .gateways
+                            .iter()
+                            .all(|g| g.confirmed && g.problem.is_none())
+                    {
+                        break;
+                    }
+                }
+            }
             (commands, events)
         }
 
@@ -2759,6 +2819,126 @@ mod tests {
         Arc::new(|_, _| panic!("this profile must start no Tor"))
     }
 
+    #[test]
+    fn opening_a_profile_does_not_wait_for_the_poll_timer() {
+        let served = Served::new();
+        let signal = Cancellation::default();
+        let (commands, events) =
+            spawn_with(signal.clone(), no_tor()).unwrap();
+        commands
+            .send(Command::Unlock {
+                path: served.root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut ready = None;
+        let mut delay = None;
+        while Instant::now() < until {
+            match events.recv_timeout(Duration::from_millis(100)) {
+                Ok(Event::Ready(_)) => ready = Some(Instant::now()),
+                Ok(Event::Connecting(true)) => {
+                    delay = ready.map(|at| at.elapsed());
+                    break;
+                }
+                _ => {}
+            }
+        }
+        signal.cancel();
+        let _ = commands.try_send(Command::Quit);
+        drop(events);
+        assert!(
+            delay.is_some_and(|d| d < Duration::from_millis(500)),
+            "first pass waited for the timer: {delay:?}"
+        );
+    }
+
+    #[test]
+    fn direct_connects_while_primary_tor_dial_is_stuck() {
+        let onion = Served::onion();
+        let direct = Served::new();
+        let mut bob = direct.bob();
+        let code = bob
+            .create_contact(&NewDirect {
+                name: "Direct peer".into(),
+                note: None,
+            })
+            .unwrap();
+        let ready = Arc::new(Made::default());
+        let tor = Tor::new(ready.factory(onion.address, true));
+        let path = onion.root.path().join("a");
+        tor.open(im_net::tor_dirs(&path), Bridges::Off);
+        let mut alice = Client::open(
+            Vault::open(&path, PASSWORD).unwrap(),
+            connector(&Cancellation::default(), &tor),
+        )
+        .unwrap();
+        alice.join(&code).unwrap();
+        drop((alice, bob));
+        tor.close();
+
+        let made = Arc::new(Made::default());
+        let signal = Cancellation::default();
+        let (commands, events) = spawn_with(
+            signal.clone(),
+            made.factory_stuck(onion.address, true, true),
+        )
+        .unwrap();
+        commands
+            .send(Command::Unlock {
+                path,
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let limit = Instant::now() + Duration::from_secs(3);
+        let mut connected = false;
+        let mut state =
+            crate::state::AppState::new(false, PathBuf::new(), false);
+        let started = Instant::now();
+        while Instant::now() < limit {
+            if let Ok(Event::Update(snapshot, online)) =
+                events.recv_timeout(Duration::from_millis(100))
+            {
+                connected = snapshot.gateways.iter().any(|g| {
+                    g.key.0 == direct.pin.0
+                        && g.confirmed
+                        && g.problem.is_none()
+                });
+                if connected {
+                    assert!(snapshot.gateways.iter().any(|g| {
+                        g.key.0 == onion.pin.0
+                            && !g.confirmed
+                            && g.problem == Some(Problem::WaitingForTor)
+                    }));
+                    state.apply(Event::Update(snapshot, online));
+                    let lines = crate::sync_status::server_lines(&state);
+                    assert!(lines.iter().any(|(_, s)| s == "Connected"));
+                    assert!(lines
+                        .iter()
+                        .any(|(_, s)| { s == "Waiting for Tor…" }));
+                    eprintln!(
+                        "direct confirmed after {:?}",
+                        started.elapsed()
+                    );
+                    break;
+                }
+            }
+        }
+        signal.cancel();
+        let _ = commands.try_send(Command::Quit);
+        if made.count() > 0 {
+            made.tor(0).stop();
+        }
+        drop(events);
+        assert!(connected, "direct waited for the primary Tor dial");
+    }
+
     fn gateway_problem(events: &Receiver<Event>) -> Option<Problem> {
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(10) {
@@ -2877,9 +3057,13 @@ mod tests {
         let made = Arc::new(Made::default());
         let (commands, events) =
             served.alice_with(made.factory(served.address, true));
-        thread::sleep(Duration::from_millis(1500));
         commands.send(Command::SetBridges(Bridges::Snowflake)).unwrap();
-        thread::sleep(Duration::from_millis(500));
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !made.tor(0).stopped.load(SeqCst)
+            && Instant::now() < deadline
+        {
+            let _ = events.recv_timeout(Duration::from_millis(100));
+        }
         assert!(made.tor(0).stopped.load(SeqCst), "the old Tor runs");
         let mut bob = served.bob_via_tor();
         bob.send(served.chat.clone(), "after the change").unwrap();

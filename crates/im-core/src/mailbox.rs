@@ -35,6 +35,22 @@ impl fmt::Display for TorNotReady {
 
 impl std::error::Error for TorNotReady {}
 
+/// A background transport dial has not completed. No RPC was sent.
+#[derive(Debug)]
+pub struct ConnectionPending;
+
+impl fmt::Display for ConnectionPending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("connection is being established")
+    }
+}
+
+impl std::error::Error for ConnectionPending {}
+
+pub fn is_connection_pending(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<ConnectionPending>())
+}
+
 /// The error, or one of its causes, is that Tor is not ready.
 pub fn is_tor_wait(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.is::<TorNotReady>())

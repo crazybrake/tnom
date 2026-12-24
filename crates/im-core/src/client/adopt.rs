@@ -25,7 +25,7 @@ pub(super) fn root_event(
     let signer = load_signer(conn, &chat.own)?;
     Ok(SelfApp::Root {
         version: EVENT_VERSION,
-        chat: Box::new(chat_offer(state, chat)?),
+        chat: Box::new(chat_offer(conn, state, chat)?),
         secret: Secret::new(chat_crypto::raw_private(&signer)?),
     })
 }

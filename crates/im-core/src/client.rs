@@ -164,6 +164,8 @@ pub enum Problem {
     LostPrimary,
     /// The server has an onion address and Tor is not ready.
     WaitingForTor,
+    /// This server's transport is being established independently.
+    Connecting,
 }
 
 /// The line of a chat that a commit took this device from.
@@ -213,6 +215,7 @@ impl Problem {
             Self::Lost => LOST_TEXT,
             Self::LostPrimary => LOST_PRIMARY_TEXT,
             Self::WaitingForTor => "Waiting for Tor",
+            Self::Connecting => "Connecting",
             Self::EnrollmentRejected => {
                 "Enrollment rejected; enroll again with the current secret"
             }
@@ -816,6 +819,33 @@ fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
 }
 
 impl Client {
+    /// Defer transport setup during worker background network work.
+    /// The profile and all RPC handling stay on its owning worker.
+    pub fn background_connections(&mut self, enabled: bool) -> Result<()> {
+        self.mailboxes.background(enabled);
+        if enabled {
+            let state = self.state()?;
+            self.mailboxes.prepare(&state);
+        }
+        Ok(())
+    }
+
+    pub fn connections_changed(&mut self) -> bool {
+        self.mailboxes.changed()
+    }
+
+    pub fn pause_connections(&mut self) {
+        self.mailboxes.pause();
+    }
+
+    /// An explicit Send bypasses dial backoff for its own server only.
+    pub fn retry_chat_connection(&mut self, chat: &ChatId) -> Result<()> {
+        let state = self.state()?;
+        let index = state.chat_index(chat)?;
+        let gateway = state.gateway(state.chats[index].gateway)?;
+        self.mailboxes.retry(&gateway.connection);
+        Ok(())
+    }
     pub fn connection(vault: &Vault) -> Result<Option<ConnectionInfo>> {
         let Some(state) = vault.get::<State>(STATE)? else {
             return Ok(None);
@@ -1172,7 +1202,10 @@ impl Client {
         mut vault: Vault,
         connector: Box<dyn Connector>,
     ) -> Result<Self> {
-        vault.transaction(|conn| State::load(conn).map(|_| ()))?;
+        vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            names::refresh_cached_names(conn, &mut state)
+        })?;
         Ok(Self::from_parts(vault, Mailboxes::new(connector)))
     }
 

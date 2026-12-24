@@ -232,6 +232,9 @@ impl SettingsFlow {
                     connecting: g.halted.is_none()
                         && (state.connection_pending
                             || state.online.is_none()
+                            || matches!(g.problem, Some(
+                                im_core::client::Problem::Connecting
+                                | im_core::client::Problem::WaitingForTor))
                             || (g.problem.is_some() && state.connecting)),
                 })
                 .collect(),

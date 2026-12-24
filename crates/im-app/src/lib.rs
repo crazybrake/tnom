@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod commands;
+mod connections;
 pub mod history;
 pub mod onboard;
 pub mod search;

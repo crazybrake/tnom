@@ -87,22 +87,30 @@ changing. people with the right permissions can remove members or delete
 messages. a local name helps you recognize someone without changing what
 the rest of the group sees. a group can have up to 300 members.
 
+you can set or clear the displayed name you give other people in a group.
+clearing it must not restore an old copy from another device. use current
+builds on your devices so that they agree on name changes and removals.
+older clients can still show a nonempty name; an old receiver may need an
+update to remove a stale name copied on another device.
+
 ## using tnom on your devices
 
 the iOS Settings screen is being moved to standard iPhone navigation.
 Appearance, Connection, and Devices are connected; final checks remain.
-Connection lists your servers with a short status below each name. tap one
-to see its address and connection status or use Reconnect. for an onion
-server, its settings include a Snowflake switch, Tor progress, and custom
-bridge input without another page. Reconnect shows progress and keeps its
-confirmed result or failure visible. tapping the connection status in the
-chat header opens Connection directly; Back returns to the chat or list
-where you opened it. the pencil next to a server's Name edits its name on
-this device. native pages keep your theme. Appearance separates the
-light/dark theme from the chat background color; background colors do not
-recolor menus. device rows show their registration date and identity, so
-equal names are distinct. successful link authorization opens the QR on its
-own screen. theme changes show a saving state and report a failed save.
+Connection lists your servers with a short status below each name. a direct
+server can become Connected while an onion server still waits for Tor. each
+Connected status needs a server reply. tap a server to see its address and
+connection status or use Reconnect. for an onion server, its settings
+include a Snowflake switch, Tor progress, and custom bridge input without
+another page. Reconnect shows progress and keeps its confirmed result or
+failure visible. tapping the connection status in the chat header opens
+Connection directly; Back returns to the chat or list where you opened it.
+the pencil next to a server's Name edits its name on this device. native
+pages keep your theme. Appearance separates the light/dark theme from the
+chat background color; background colors do not recolor menus. device rows
+show their registration date and identity, so equal names are distinct.
+successful link authorization opens the QR on its own screen. theme changes
+show a saving state and report a failed save.
 
 the welcome and password screens use the same icon as the app. your Saved
 messages keeps its name and its place; you can edit and delete individual

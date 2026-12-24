@@ -209,6 +209,9 @@ iOS). `im-app` uses `im-server` only in its tests.
 
 ## im-app
 
+- [`connections.rs`](../crates/im-app/src/connections.rs): independent
+  transport dials, cancellation, private streams, and dial backoff.
+
 - [`native_settings.rs`](../crates/im-app/src/native_settings.rs): native
   Settings presentation, source-bound authorization, and worker results.
 - [`native_settings/codec.rs`](../crates/im-app/src/native_settings/codec.rs):

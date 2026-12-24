@@ -898,11 +898,13 @@ bad fields is dropped with no line.
 the rule of growth. the skip of unknown fields holds only for a record that
 a client reads and does not write back (`App`, `SelfApp`, `JoinRequest`,
 `LinkRequest`, `GatewayGrant`, the refusal). the group extension
-(`GroupState`, `InviteRecord`), the own name in a leaf (`MemberInfo`), and
-the self extension (`SelfState`, `DeviceEntry`) are state that each member
-writes back in its next commit: an older client would drop a field that it
-does not know. so a new field in these structures raises their version, and
-an older client refuses the state.
+(`GroupState`, `InviteRecord`) and the self extension (`SelfState`,
+`DeviceEntry`) are state that each member writes back in its next commit:
+an older client would drop a field that it does not know. so a new field in
+these structures raises their version, and an older client refuses the
+state. the optional own-leaf name revision is a display-compatibility
+exception described under own names; it does not change a peer's name field
+or let it rewrite another person's leaf.
 
 the welcome goes to the answer slot of the joiner as `IMW2`, the log number
 of the add commit (8 bytes), the chain hash at that number (32 bytes), and
@@ -1086,22 +1088,45 @@ group whose manager was away keeps its management.
 
 ### own names
 
-the leaf extension `im.member.v1` (type `0xF0A3`) holds JSON with
-`version: 1` and `name`. a name has 1 to 32 bytes and follows the character
-rules of a title. an update commit with `force_self_update` changes it and
-needs no right, but it must change the raw bytes of the extension, so that
-an empty commit cannot win an epoch. a name that breaks the rules shows as
-no name, and the commit still counts for all members. the update keeps the
-signature key and the credential of the leaf. other members show an own
-name only as a hint after the alias or the local name.
+the leaf extension `im.member.v1` (type `0xF0A3`) keeps JSON with
+`version: 1` and `name`, readable by deployed clients. updated writers add
+optional `revision`, the positive MLS epoch of the edit. a nonempty name
+has 1 to 32 bytes and follows the character rules of a title. an empty name
+with a revision is an explicit removal for updated readers.
+
+for each root, the highest revision wins; legacy names have revision zero.
+equal revisions keep the first leaf in MLS order. an own commit also
+carries the current revision into its author leaf, so removing the device
+that made the last edit does not uncover an older copy. revisions above the
+current group epoch are ignored. new device packages preserve the selected
+name and revision, including removals. old transfer offers omit optional
+`own_name_revision`. no server or vault schema change is needed.
+
+revision is advisory metadata on the author's own leaf: another person's
+old client reads its name without rewriting that leaf. an old own-device
+writer can drop the revision, so update own devices for consistent
+ordering. an old receiver still chooses the first nonempty device leaf; it
+needs a reader update to suppress a stale copy after removal. deployed
+nonempty name display remains supported. experimental version-two records
+from the earlier reset build still read; an explicit same-value Save
+rewrites an own experimental record in version one. updated writers never
+emit version two. that version stays reserved for those experimental
+records and must not be reused for a different state format.
+
+an update commit with `force_self_update` changes it and needs no right,
+but it must change the raw bytes of the extension, so that an empty commit
+cannot win an epoch. a name that breaks the rules shows as no name, and the
+commit still counts for all members. the update keeps the signature key and
+the credential of the leaf. other members show an own name only as a hint
+after the alias or the local name.
 
 ## devices
 
 stages 1 to 3a of more devices for one person; see the [design][devices].
 stage 2 adds the link flow, the self group, and the transfer of direct
 chats and groups to a new device. stage 3a adds the chats that a device
-makes after the link, and the leave of a chat as a person. names, saved
-messages, the recovery key, and removal come in later stages.
+makes after the link, and the leave of a chat as a person. the sections
+below also describe own data and device removal.
 
 ### device leaf
 
@@ -1319,10 +1344,10 @@ devices exchange events as application records of the self group. each
 event is JSON with `kind` and `version: 1`. these kinds exist:
 
 1. `offer`, from D1: `to` (leaf of D2) and the chat: group ID, kind, log
-   with tokens, manage token, root, peer, creator, label, `own_name`, and
-   `gateway` (`endpoint` and `pin` of the gateway of the log; it is missing
-   for the first gateway). D2 finds the gateway by its pin or adds it with
-   no secret.
+   with tokens, manage token, root, peer, creator, label, `own_name`,
+   optional `own_name_revision`, and `gateway` (`endpoint` and `pin` of the
+   gateway of the log; it is missing for the first gateway). D2 finds the
+   gateway by its pin or adds it with no secret.
 1. `leaf`, from D2: `gid` and `leaf`, the new leaf key for the chat.
 1. `link`, from D1: `to`, `gid`, and `link`, the `im.device.v1` binding
    signed by the root.

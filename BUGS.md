@@ -12,25 +12,6 @@ this alternating toggle. the owner explicitly deferred this follow-up and
 asked to keep the current behavior for now. do not change it as part of the
 next iOS task.
 
-## iOS cannot reset the own displayed name in a group
-
-owner report on 2026-12-22: the person cannot clear or reset their own
-displayed name in a group through My name in this group. the exact app
-build and response to an empty field were not supplied.
-
-current-source check on 2026-12-24: the native form saves an empty name and
-reopens it empty; the Rust adapter maps it to removal. a focused core test
-confirms removal at the peer. the report did not reproduce in these checks.
-the owner checked the latest iPhone build on 2026-12-24 and confirmed that
-the name still does not reset. the isolated checks do not cover this live
-failure. trace the actual app entry path, dispatched value, completion and
-persisted state before changing the UI or core. keep this entry open.
-
-proposed fix: allow clearing the optional own name in that group and
-restore the default defined by the existing name rules. verify the save
-action and empty-field behavior without changing another member's name.
-this entry records the defect; implementation is a separate task.
-
 ## iOS Snowflake selection does not establish the reported connection
 
 owner live report on 2026-12-22: selecting Snowflake does not establish a

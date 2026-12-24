@@ -455,7 +455,10 @@ error. Chat background starts at Default; the existing eight named colors
 remain available. they tint chats, not native menus. waiting or saving
 appears once in the matching group footer, not below every choice.
 
-Connection lists only servers, with a short status below each name. long
+Connection lists only servers, with a short status below each name.
+transport waits are independent: a direct server can show Connected while
+an onion server shows Waiting for Tor. Connected needs an actual reply from
+that server; old confirmation is discarded after a network pause. long
 names end with an ellipsis. the header connection label opens this page
 directly; Back returns to the chat or chat list. entry through Settings
 keeps Back to Settings. select a server to see its name, address, and
@@ -662,6 +665,11 @@ name never selects a member, because anyone can choose any own name; it
 shows only as a grey hint after the name, with `!` when two members use the
 same one. the same own name in two of your groups links them for people in
 both, and the client warns about it.
+
+`/name` with no argument removes the optional group name. in iOS, clear My
+name in this group and tap Save. older copies on linked devices must not
+restore it. name edits use revisioned records; update the clients on your
+devices for consistent display and editing.
 
 a command must start the composer. an unknown command is not sent as a
 message. `//text` sends text that starts with `/`. a text with line breaks

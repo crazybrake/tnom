@@ -579,6 +579,31 @@ Reconnect checks passed on iOS 26.4; the local recipient received the exact
 fix passes the worker tests, scoped Clippy, and the final Simulator
 rebuild. owner phone acceptance remains pending.
 
+## iOS integration checks of 2026-12-25
+
+the final workspace run passed 2397 tests with 16 ignored and no failures.
+workspace Clippy with all targets and warnings denied, the locked workspace
+build, formatting, Markdown, relative links, and the Simulator build pass.
+this changes no release scope or whole-scenario live acceptance mark.
+
+pre-merge checking found
+[issue #79](https://github.com/crazybrake/tnom/issues/79): vertical scroll
+was consumed by the virtual list before row-action cleanup. the row now
+observes vertical start in capture, retaining hit testing and horizontal
+ownership. its regression covers outside release and outside scroll; the
+full GUI unit run passed 554 tests with one ignored. the net test module
+was moved below production items for the Clippy gate.
+
+on iOS 26.4, the actual app passed native Send and the recipient received
+the exact 37-byte fixture. the search case failed once in the combined
+Send/search invocation, then passed unchanged alone. a preserved pre-fix
+app also passed that case.
+[issue #80](https://github.com/crazybrake/tnom/issues/80) retains the
+intermittent observation and unproven cause; no assertion was weakened or
+live-phone success inferred. tests used disposable encrypted profiles only.
+physical phone, battery, and long OS suspension checks were not repeated.
+owner acceptance of new GUI/TUI name reset is recorded in #9.
+
 ## links and references
 
 - [plans and designs](superpowers/README.md)

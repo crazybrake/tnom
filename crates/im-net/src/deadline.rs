@@ -53,23 +53,6 @@ impl Cancellation {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cancelled_child_stays_cancelled_after_parent_resume() {
-        let parent = Cancellation::default();
-        let old = parent.child();
-        parent.cancel();
-        assert!(old.is_cancelled());
-        old.cancel();
-        parent.reset();
-        assert!(old.is_cancelled());
-        assert!(!parent.child().is_cancelled());
-    }
-}
-
 pub(crate) fn remaining(deadline: Instant) -> io::Result<Duration> {
     deadline
         .checked_duration_since(Instant::now())
@@ -177,5 +160,22 @@ impl Write for DeadlineSocket {
             socket.set_write_timeout(Some(timeout))?;
             socket.flush()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_child_stays_cancelled_after_parent_resume() {
+        let parent = Cancellation::default();
+        let old = parent.child();
+        parent.cancel();
+        assert!(old.is_cancelled());
+        old.cancel();
+        parent.reset();
+        assert!(old.is_cancelled());
+        assert!(!parent.child().is_cancelled());
     }
 }

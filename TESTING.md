@@ -7,6 +7,16 @@ how much of the code the tests reach. the coverage below is of 2026-11-21,
 branch `feat/gateways-d` (stage D), on macOS (1478 tests passed, none
 failed) and on Linux x86_64 (all tests passed).
 
+## latest integration verification
+
+on 2026-12-25, the iOS usability integration passed the full workspace:
+2397 tests passed, 16 ignored, no failures. workspace Clippy with all
+targets and warnings denied, the locked build, formatting, and document
+checks passed. this run does not update the older coverage measurements.
+[the release check record](docs/release.md#ios-integration-checks-of-2026-12-25)
+keeps the Simulator results and the intermittent search check separate from
+physical-phone acceptance.
+
 ## kinds of tests
 
 - unit tests: in each source file, in a `#[cfg(test)]` module. they check

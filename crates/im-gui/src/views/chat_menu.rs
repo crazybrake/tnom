@@ -1090,6 +1090,15 @@ mod tests {
             bounds.left() - px(72.)
         );
         cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(-20.), px(-20.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            touch_phase: gpui::TouchPhase::Started,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(shell
+            .read_with(cx, |s, cx| { s.sidebar.read(cx).swipe_open() }));
+        cx.simulate_event(gpui::ScrollEvent {
             position: start,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
             touch_phase: gpui::TouchPhase::Started,

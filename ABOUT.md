@@ -95,6 +95,9 @@ update to remove a stale name copied on another device.
 
 ## using tnom on your devices
 
+on iPhone, starting a vertical scroll in a chat row closes its revealed
+delete or leave action.
+
 the iOS Settings screen is being moved to standard iPhone navigation.
 Appearance, Connection, and Devices are connected; final checks remain.
 Connection lists your servers with a short status below each name. a direct

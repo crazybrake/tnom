@@ -373,9 +373,10 @@ the chat ellipsis and Shift-F10; Esc closes the native menu.
 
 swipe a row left to reveal a red trash button while it moves. tap the
 button to ask for deletion or leave without opening chat Settings. a short
-or cancelled swipe closes the reveal; swipe right, tap a row, or press Esc
-to close it. vertical drags keep scrolling. owner-transfer and
-pending-action guards also apply to trash.
+or cancelled swipe closes the reveal; starting a vertical scroll in a chat
+row also closes it. swipe right, tap a row, or press Esc to close it.
+vertical drags keep scrolling. owner-transfer and pending-action guards
+also apply to trash.
 
 the phone group header shows only the member count; your own group name
 remains in Info. tap outside a member card or press Esc to close it. the

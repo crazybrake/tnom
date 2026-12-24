@@ -989,6 +989,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   native actions nearby. GPUI hold feedback remains for the desktop test
   fallback. a horizontal left swipe progressively reveals a red trash
   button; trash uses the same confirmation and owner/pending guards.
+  vertical scroll-start closes an open row action during capture, before
+  the virtual list consumes the event. scrolling outside the list leaves
+  the row unchanged. `phone_swipe_keeps_its_owner_when_release_is_outside`
+  covers outside release, outside scroll, and inside vertical dismissal.
   real-touch swipe regressions cover direct deletion, member leave and
   owner blocking. action forms use non-exclusive app view contexts,
   preserving selection and unread state. Info alone navigates. owners have

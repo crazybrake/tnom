@@ -802,7 +802,32 @@ impl Sidebar {
                                       phase,
                                       window,
                                       cx| {
-                                    if !phase.bubble() || window.default_prevented() { return; }
+                                    if !phase.bubble() {
+                                        let delta = event.delta
+                                            .pixel_delta(px(1.));
+                                        if event.touch_phase
+                                            == gpui::TouchPhase::Started
+                                            && delta.y.abs()
+                                                > delta.x.abs()
+                                            && original
+                                                .contains(&event.position)
+                                            && drag_hitbox.is_hovered_at(
+                                                event.position, window,
+                                            )
+                                        {
+                                            let _ = drag_sidebar
+                                                .update(cx, |s, cx| {
+                                                    if s.swipe.is_some()
+                                                        || s.swiping
+                                                            .is_some()
+                                                    {
+                                                        s.close_swipe(cx);
+                                                    }
+                                                });
+                                        }
+                                        return;
+                                    }
+                                    if window.default_prevented() { return; }
                                     if event.touch_phase == gpui::TouchPhase::Started {
                                         if !original.contains(&event.position) || !drag_hitbox.is_hovered_at(event.position, window) { return; }
                                     } else {

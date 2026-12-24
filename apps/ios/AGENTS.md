@@ -160,6 +160,11 @@ the header ellipsis control. see the feature map for tests.
 
 ## panel transitions
 
+chat-row swipe dismissal observes vertical scroll-start in capture before
+the virtual scroller consumes bubble events. keep hit testing bound to the
+row and preserve horizontal ownership through release outside the list. the
+chat-menu swipe regression covers inside and outside vertical starts.
+
 when a panel takes most of the screen, such as chat Settings, open it with
 a swipe-style transition that keeps the previous screen visibly connected
 to it. avoid an abrupt modal swap. keep the opening and closing motion

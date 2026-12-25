@@ -1168,7 +1168,15 @@ impl Render for Shell {
         if crate::mobile::is_phone(cx) && !self.has_chat(cx) {
             self.narrow = Narrow::List;
         }
-        let shown = self.layout(window, cx);
+        let mut shown = self.layout(window, cx);
+        // An Info column with no space left closes: as a layer it would
+        // hide the chat that the person reads.
+        let was_column =
+            self.last_layout.is_some_and(|l| l.info == Info::Column);
+        if was_column && shown.info == Info::Over {
+            self.info.update(cx, |info, cx| info.toggle(window, cx));
+            shown = self.layout(window, cx);
+        }
         self.last_layout = Some(shown);
         let offset = self.phone_back_offset;
         let opening = shown.back
@@ -4123,6 +4131,32 @@ mod tests {
         let active = bridge
             .read_with(cx, |b, _| b.session.state.view().active.clone());
         assert_eq!(active.as_deref(), Some("a"));
+    }
+
+    #[gpui::test]
+    fn an_info_column_does_not_cover_the_chat_of_a_narrower_window(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::layout::Info;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        let resize = |width, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_resize(gpui::size(px(width), px(700.)));
+            cx.run_until_parked();
+            screen.read_with(cx, |s, _| s.last_layout.unwrap())
+        };
+        resize(1200., cx);
+        keys(cx, "cmd-i");
+        assert_eq!(resize(1200., cx).info, Info::Column);
+        let shown = resize(800., cx);
+        assert!(shown.chat);
+        assert_eq!(shown.info, Info::Closed);
+        assert!(cx.debug_bounds("info-over").is_none());
+        // the person opens it here: now it is a layer
+        keys(cx, "cmd-i");
+        assert_eq!(resize(800., cx).info, Info::Over);
+        assert_eq!(resize(700., cx).info, Info::Over);
     }
 
     #[gpui::test]

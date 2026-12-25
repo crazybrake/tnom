@@ -157,7 +157,9 @@ least the list width plus 380 pt wide. a narrower window shows one of them:
 the chat has `‹` with the unread count of the other chats, and Left or Esc
 goes back to the list. with no open chat, the list fills the window. drag
 the list border to change its width, from 240 to 420 pt. the info panel is
-a column from 1000 pt, else it covers the feed.
+a column from 1000 pt, else it covers the feed. a column closes when the
+window gets too narrow for it, so the chat stays in view; Cmd-I opens the
+panel again.
 
 the info panel of a group lists the members with alias, own name, role, and
 verified mark; a right click, Enter, or Shift-F10 on a member opens its

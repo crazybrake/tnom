@@ -269,6 +269,9 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## direct chats
 
+- an Info column closes when the window gets too narrow for it (`Shell`
+  render in `views/shell.rs`), so that it does not cover the chat. test:
+  `an_info_column_does_not_cover_the_chat_of_a_narrower_window`.
 - the GUI chat list shows no count for a chat that the person reads now:
   its end is on screen in an active window (`ViewState.reading`,
   `shown_unread` in `state.rs`). tests:

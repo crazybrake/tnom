@@ -296,6 +296,47 @@ fn a_failed_send_takes_the_text_back_to_the_composer() {
 }
 
 #[test]
+fn a_stored_send_stays_queued_and_goes_with_the_next_snapshot() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Send(secret("hello")));
+    state.take_composer_update();
+    state.apply(Event::SendStored("a".into(), secret("hello")));
+    assert_eq!(shown(&state), [("hello".into(), true, Delivery::Queued)]);
+    assert_eq!(state.draft("a"), "");
+    assert!(state.take_composer_update().is_none());
+    assert!(errored(&state));
+    // the same text again is a second message, not the stored one
+    state.dispatch(Action::Send(secret("hello")));
+    let mut sent = chat("a", "ann");
+    for id in ["one", "two"] {
+        let mut row = message("hello", true);
+        row.id = id.into();
+        row.delivery = Delivery::Queued;
+        sent.messages.push(row);
+    }
+    state.apply(Event::Sent(
+        "a".into(),
+        secret("hello"),
+        snapshot(vec![sent]),
+    ));
+    assert_eq!(shown(&state).len(), 2);
+}
+
+#[test]
+fn a_stored_phone_send_is_not_failed() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("hello")));
+    state.dispatch(Action::PreviewSend(secret("hello")));
+    let id = state.send_previews("a")[0].message.id.clone();
+    state.apply(Event::PreviewStored("a".into(), id));
+    assert!(state.failed_sends("a").is_empty());
+    assert_eq!(state.send_previews("a").len(), 1);
+    state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), false));
+    assert!(state.send_previews("a").is_empty());
+    assert!(state.failed_sends("a").is_empty());
+}
+
+#[test]
 fn a_sent_message_clears_the_matching_composer() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::Send(secret("hello")));

@@ -40,6 +40,8 @@ enum Who {
 }
 
 const SELECT_FIRST: &str = "Open a chat first";
+const SEND_STORED: &str =
+    "The message is saved and goes out later; do not send it again";
 /// A code needs both persons in the chat.
 pub const VERIFY_WAITS: &str = "Verify needs the other person in the chat";
 const NO_LINK_REQUEST: &str = "No device waits to link";
@@ -224,6 +226,9 @@ pub struct AppState {
     /// once at the end of its chat, also after a new snapshot, until its
     /// `Sent` or `SendFailed` comes.
     waiting_sends: Vec<WaitingSend>,
+    /// The local rows, waiting and preview, whose text the vault holds
+    /// already. The next snapshot shows it, so these rows go with it.
+    stored_sends: Vec<MessageId>,
     waiting_next: u64,
     send_previews: BTreeMap<ChatId, Vec<LocalSend>>,
     failed_sends: BTreeMap<ChatId, Vec<LocalSend>>,
@@ -319,6 +324,7 @@ impl AppState {
             invitation_output: None,
             personal_invitation_pending: None,
             waiting_sends: Vec::new(),
+            stored_sends: Vec::new(),
             waiting_next: 0,
             send_previews: BTreeMap::new(),
             failed_sends: BTreeMap::new(),
@@ -1312,6 +1318,7 @@ impl AppState {
                 .or_insert_with(|| Zeroizing::new(chat.draft.clone()));
         }
         self.snapshot = snapshot;
+        self.drop_stored_sends();
         self.show_waiting_sends();
         self.failed_sends.retain(|id, _| {
             self.snapshot.chats.iter().any(|chat| &chat.id == id)
@@ -1614,6 +1621,30 @@ impl AppState {
                     state.at_bottom = true;
                     state.new_marker = None;
                 }
+            }
+            Event::SendStored(chat, text) => {
+                let found = self
+                    .waiting_sends
+                    .iter()
+                    .find(|row| self.waits(row, &chat, &text))
+                    .map(|row| row.id.clone());
+                self.stored_sends.extend(found);
+                // The worker cleared the stored draft with the send.
+                if self.stored.get(&chat).is_some_and(|s| *s == text) {
+                    self.stored
+                        .insert(chat, Zeroizing::new(String::new()));
+                }
+                self.fail(SEND_STORED);
+            }
+            Event::PreviewStored(chat, id) => {
+                if self
+                    .send_previews(&chat)
+                    .iter()
+                    .any(|send| send.message.id == id)
+                {
+                    self.stored_sends.push(id);
+                }
+                self.fail(SEND_STORED);
             }
             Event::PreviewSent(chat, id, snapshot) => {
                 self.take_send_preview(&chat, &id);
@@ -1929,10 +1960,26 @@ impl AppState {
         let found = self
             .waiting_sends
             .iter()
-            .position(|w| w.chat == *chat && w.text.as_str() == text);
+            .position(|w| self.waits(w, chat, text));
         if let Some(index) = found {
             self.waiting_sends.remove(index);
         }
+    }
+
+    // A row whose text is stored waits for a snapshot, not for the worker.
+    fn waits(&self, row: &WaitingSend, chat: &str, text: &str) -> bool {
+        row.chat == chat
+            && row.text.as_str() == text
+            && !self.stored_sends.contains(&row.id)
+    }
+
+    fn drop_stored_sends(&mut self) {
+        let stored = std::mem::take(&mut self.stored_sends);
+        self.waiting_sends.retain(|row| !stored.contains(&row.id));
+        self.send_previews.retain(|_, sends| {
+            sends.retain(|send| !stored.contains(&send.message.id));
+            !sends.is_empty()
+        });
     }
 
     fn send(

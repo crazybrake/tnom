@@ -270,6 +270,10 @@ pub enum Event {
     SendFailed(ChatId, Zeroizing<String>, &'static str),
     PreviewSent(ChatId, String, Snapshot),
     PreviewSendFailed(ChatId, String),
+    /// The text is in the outbox, but the snapshot after it failed. It
+    /// goes out later, so it is not a failed send.
+    SendStored(ChatId, Zeroizing<String>),
+    PreviewStored(ChatId, String),
     Verified(Snapshot),
     Renamed(Snapshot),
     Read(Snapshot),
@@ -989,6 +993,41 @@ fn apply_settings(
     })
 }
 
+// The text is in the outbox already: a snapshot that fails after it must
+// not show the send as failed, or the person sends it twice.
+fn sent(
+    chat: ChatId,
+    text: Zeroizing<String>,
+    snapshot: Result<Snapshot>,
+) -> Event {
+    match snapshot {
+        Ok(snapshot) => Event::Sent(chat, text, snapshot),
+        Err(error) => {
+            log_lost_snapshot(&error);
+            Event::SendStored(chat, text)
+        }
+    }
+}
+
+fn preview_sent(
+    chat: ChatId,
+    preview: String,
+    snapshot: Result<Snapshot>,
+) -> Event {
+    match snapshot {
+        Ok(snapshot) => Event::PreviewSent(chat, preview, snapshot),
+        Err(error) => {
+            log_lost_snapshot(&error);
+            Event::PreviewStored(chat, preview)
+        }
+    }
+}
+
+fn log_lost_snapshot(error: &anyhow::Error) {
+    let problem = action_failure_message(error);
+    tracing::warn!(problem, "no snapshot after a stored send");
+}
+
 fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     let event = match command {
         Command::RememberGroupServer(id) => Event::GroupServerSaved(
@@ -1082,11 +1121,11 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             // The text goes now, not at the next sync; a failure leaves
             // it in the outbox for the sync.
             let _ = client.push();
-            Event::Sent(chat, text, client.snapshot()?)
+            sent(chat, text, client.snapshot())
         }
         Command::PreviewSend(chat, preview, text) => {
             client.send(chat.clone(), text.as_str())?;
-            Event::PreviewSent(chat, preview, client.snapshot()?)
+            preview_sent(chat, preview, client.snapshot())
         }
         Command::Verify(chat, code) => {
             client.verify(chat, &code)?;
@@ -1751,8 +1790,11 @@ fn run(
                     };
                     match apply(client, command) {
                         Ok(Some(event)) => {
-                            let phone_send =
-                                matches!(event, Event::PreviewSent(..));
+                            let phone_send = matches!(
+                                event,
+                                Event::PreviewSent(..)
+                                    | Event::PreviewStored(..)
+                            );
                             if events.send(event).is_err() {
                                 return;
                             }
@@ -3646,6 +3688,21 @@ mod tests {
             }),
         );
         (mailbox, calls, batches)
+    }
+
+    #[test]
+    fn a_failed_snapshot_after_a_send_is_not_a_failed_send() {
+        let text = || Zeroizing::new("hello".to_owned());
+        let event = sent("a".into(), text(), Err(anyhow!("no snapshot")));
+        assert!(matches!(event, Event::SendStored(chat, kept)
+            if chat == "a" && kept.as_str() == "hello"));
+        let event = preview_sent(
+            "a".into(),
+            "id".into(),
+            Err(anyhow!("no snapshot")),
+        );
+        assert!(matches!(event, Event::PreviewStored(chat, id)
+            if chat == "a" && id == "id"));
     }
 
     #[test]

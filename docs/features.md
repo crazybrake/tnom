@@ -1031,13 +1031,19 @@ change. the state is of 2026-11-21. the file of each module is in the
   the text to its chat as a queued own message (`WaitingSend`, ID
   `waiting-N`); each new snapshot keeps it until `Event::Sent` comes, and
   `Event::SendFailed` (the worker maps a failed `Command::Send` to it)
-  takes the text back to the composer. a send does not wait for another
-  action or a sync of the worker. tests: `im-app/tests/state.rs`
+  takes the text back to the composer. a snapshot that fails after the text
+  is in the outbox gives `Event::SendStored` (`Event::PreviewStored` on
+  iOS), not a failed send: the row stays queued until the next snapshot, so
+  that the person does not send the text twice. a send does not wait for
+  another action or a sync of the worker. tests: `im-app/tests/state.rs`
   (`a_sent_text_shows_at_once_and_clears_the_composer`,
   `a_sync_update_keeps_the_waiting_text`,
   `the_confirmed_text_takes_the_place_of_the_waiting_one`,
   `a_failed_send_takes_the_text_back_to_the_composer`,
-  `a_second_send_goes_at_once`).
+  `a_second_send_goes_at_once`,
+  `a_stored_send_stays_queued_and_goes_with_the_next_snapshot`,
+  `a_stored_phone_send_is_not_failed`) and `im-app/src/worker.rs`
+  (`a_failed_snapshot_after_a_send_is_not_a_failed_send`).
 - ordered profile lock: [session.rs](../crates/im-app/src/session.rs) hides
   state and cancels network waits. the worker saves pending writes before
   closing the vault. the session discards late events until

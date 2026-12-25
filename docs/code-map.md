@@ -225,6 +225,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   operation.
 - [`commands.rs`](../crates/im-app/src/commands.rs): slash commands, their
   parser, and the code warning.
+- [`completion.rs`](../crates/im-app/src/completion.rs): what can come next
+  in a typed command.
 - [`session.rs`](../crates/im-app/src/session.rs): `Session`: state and the
   worker, ordered commands.
 - [`worker.rs`](../crates/im-app/src/worker.rs): the worker thread that

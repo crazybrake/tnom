@@ -12,6 +12,7 @@ pub use panels::{
 
 use crate::composer::Composer;
 use crate::setup::Wizard;
+use im_app::completion::Completion;
 use im_app::history::InputHistory;
 use im_app::state::{AppState, Phase};
 use im_core::client::ChatId;
@@ -123,6 +124,17 @@ pub struct UiState {
     pub selection: Option<String>,
     /// Delete was pressed once on the selected message.
     pub confirm_delete: bool,
+    /// The matches that Tab goes through.
+    pub cycle: Option<Cycle>,
+}
+
+/// A completion with several matches. It holds until the line changes.
+pub struct Cycle {
+    pub completion: Completion,
+    /// The match in the line.
+    pub index: usize,
+    /// The line that Tab made.
+    pub line: String,
 }
 
 impl UiState {
@@ -138,6 +150,7 @@ impl UiState {
             histories: HashMap::new(),
             selection: None,
             confirm_delete: false,
+            cycle: None,
         }
     }
 }

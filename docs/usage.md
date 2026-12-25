@@ -725,7 +725,7 @@ command still runs. press Esc to close the search before you send text.
 | --- | --- |
 | Enter | send |
 | Shift-Enter, Alt-Enter, Ctrl-J | new line |
-| Tab | complete a command |
+| Tab, Shift-Tab | complete a command or its next part; next and previous match |
 | Up, Down | move in a multi-line composer, then walk sent input |
 | Alt-Up | select messages; Up past the oldest input also does it |
 | Up, Down, Delete, Esc | in a selection: move, delete (press twice), end |
@@ -736,6 +736,16 @@ command still runs. press Esc to close the search before you send text.
 | Esc | close the overlay or search |
 | Ctrl-C | clear the composer; quit if it is empty |
 | Ctrl-Q | quit and keep the draft |
+
+Tab goes through what can stand at the place of the cursor: the commands,
+their fixed words, and the names that the client knows (chats, members,
+devices, servers, roles, rights, and the numbers of invitations and
+requests). type the first letters to see only what starts with them. a
+space ends the argument, and Tab then goes through the next one. for
+example, `/role `, Tab, Tab, a space, Tab gives the second member and the
+role `owner`. the usage of the command stays under the input field. codes
+and bridge lines are never offered. where a command takes a member as one
+word, a space in the name is a `-`: `/remove bob-two` finds "bob two".
 
 many terminals cannot send Shift-Enter as a separate key.
 `tnom --check-terminal` shows what your terminal supports. Ctrl-J always

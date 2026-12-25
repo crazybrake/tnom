@@ -1052,6 +1052,18 @@ change. the state is of 2026-11-21. the file of each module is in the
 - shared application state: `im-app/src/state.rs` (actions to commands,
   events to state), `action.rs`, `commands.rs` (slash commands, `Place` for
   suggestions), `worker.rs` (calls `Client`).
+- completion of commands (terminal): `im-app/src/completion.rs`
+  (`completion`, `Completion`) gives the choices for the end of the line
+  from the registry and the state; a secret line gets none. Tab and
+  Shift-Tab (`App::complete`, `Cycle` in `im-tui/src/view/mod.rs`) go
+  through the matches of the argument; `suggestion_lines` in
+  `view/frame.rs` shows the usage and the matches. a new command or a new
+  fixed word needs its choices in `arguments`. tests:
+  `im-app/tests/completion.rs`, `im-tui/tests/screen.rs`
+  (`the_usage_of_a_command_stays_while_its_arguments_are_typed`,
+  `the_match_of_the_line_stays_in_the_list`), `im-tui/tests/keys.rs`
+  (`tab_and_shift_tab_complete`), and `im-tui/src/app.rs`
+  (`tab_goes_through_the_matches_of_each_argument`).
 - a sent text shows at once: `AppState::send` clears the composer and adds
   the text to its chat as a queued own message (`WaitingSend`, ID
   `waiting-N`); each new snapshot keeps it until `Event::Sent` comes, and

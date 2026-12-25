@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod commands;
+pub mod completion;
 mod connections;
 pub mod history;
 pub mod onboard;

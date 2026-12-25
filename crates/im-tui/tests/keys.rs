@@ -287,3 +287,18 @@ fn selection_keys_move_delete_and_end() {
         UiEvent::Local(LocalEdit::Composer(ComposerEdit::Insert('a')))
     ));
 }
+
+#[test]
+fn tab_and_shift_tab_complete() {
+    let forward = map_key(plain(KeyCode::Tab), &typed());
+    assert!(matches!(forward, UiEvent::Local(LocalEdit::Complete)));
+    // terminals send Shift-Tab in one of these two forms
+    for key in [
+        plain(KeyCode::BackTab),
+        press(KeyCode::BackTab, KeyModifiers::SHIFT),
+        press(KeyCode::Tab, KeyModifiers::SHIFT),
+    ] {
+        let back = map_key(key, &typed());
+        assert!(matches!(back, UiEvent::Local(LocalEdit::CompleteBack)));
+    }
+}

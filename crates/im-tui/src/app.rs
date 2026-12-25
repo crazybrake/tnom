@@ -4,13 +4,14 @@ use crate::clipboard::copy_with_system_tool;
 use crate::keys::{map_key, ComposerEdit, KeyContext, LocalEdit, UiEvent};
 use crate::setup::{SetupPresets, Wizard};
 use crate::terminal::{restore_terminal, TerminalGuard};
-use crate::view::{draw, osc52, picker_chats, verify_ready, UiState};
+use crate::view::{
+    draw, osc52, picker_chats, verify_ready, Cycle, UiState,
+};
 use anyhow::{anyhow, Result};
 use crossterm::event::{self, Event as TermEvent, KeyCode};
 use im_app::action::Action;
-use im_app::commands::{
-    is_secret_text, parse, suggestions, usage, Parsed,
-};
+use im_app::commands::{is_secret_text, parse, usage, Parsed};
+use im_app::completion::completion;
 use im_app::session::Session;
 use im_app::state::{Notice, Panel, Phase};
 use im_app::worker::Start;
@@ -302,14 +303,43 @@ impl App {
         }
     }
 
-    fn complete(&mut self) {
-        let state = &self.session.state;
-        let found = suggestions(self.ui.composer.text(), state.place());
-        if let Some(spec) = found.first() {
-            let tail = if spec.args.is_empty() { "" } else { " " };
-            self.ui.composer.set(&format!("/{}{tail}", spec.name));
-            self.composer_changed();
-        }
+    // Tab goes through what fits the typed letters, Shift-Tab goes back.
+    // A single match gets a space when another argument can follow.
+    fn complete(&mut self, back: bool) {
+        let text = Zeroizing::new(self.ui.composer.text().to_owned());
+        let cycle = self.ui.cycle.take().filter(|c| c.line == *text);
+        let (completion, last) = match cycle {
+            Some(cycle) => (cycle.completion, Some(cycle.index)),
+            None => {
+                let state = &self.session.state;
+                let Some(found) = completion(&text, state) else {
+                    return;
+                };
+                if let [only] = found.choices.as_slice() {
+                    let tail = if only.more { " " } else { "" };
+                    let line = format!("{}{tail}", found.line(&text, 0));
+                    self.set_line(&line);
+                    return;
+                }
+                let typed = found.typed(&text);
+                (found, typed)
+            }
+        };
+        let count = completion.choices.len();
+        let index = match (last, back) {
+            (Some(at), false) => (at + 1) % count,
+            (Some(at), true) => (at + count - 1) % count,
+            (None, false) => 0,
+            (None, true) => count - 1,
+        };
+        let line = completion.line(&text, index);
+        self.set_line(&line);
+        self.ui.cycle = Some(Cycle { completion, index, line });
+    }
+
+    fn set_line(&mut self, line: &str) {
+        self.ui.composer.set(line);
+        self.composer_changed();
     }
 
     fn submit_form(&mut self) {
@@ -503,7 +533,8 @@ impl App {
             }
             LocalEdit::SubmitForm => self.submit_form(),
             LocalEdit::SubmitComposer => self.submit_composer(),
-            LocalEdit::Complete => self.complete(),
+            LocalEdit::Complete => self.complete(false),
+            LocalEdit::CompleteBack => self.complete(true),
             LocalEdit::StartSearch => {
                 if self.saved_draft.is_none() {
                     let text =
@@ -941,6 +972,42 @@ mod tests {
         app.submit_composer();
         assert!(app.session.state.view().join_confirm.is_none());
         assert_eq!(app.ui.composer.text(), "");
+    }
+
+    #[test]
+    fn tab_goes_through_the_matches_of_each_argument() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        let mut press = |line: Option<&str>, back: bool| {
+            if let Some(line) = line {
+                app.ui.composer.set(line);
+            }
+            app.edit(if back {
+                LocalEdit::CompleteBack
+            } else {
+                LocalEdit::Complete
+            });
+            app.ui.composer.text().to_owned()
+        };
+        // one match: the next argument can follow at once
+        assert_eq!(press(Some("/ren"), false), "/rename ");
+        assert_eq!(press(Some("/set c"), false), "/set code-warning ");
+        assert_eq!(press(None, false), "/set code-warning on");
+        assert_eq!(press(None, false), "/set code-warning off");
+        assert_eq!(press(None, false), "/set code-warning on");
+        assert_eq!(press(None, true), "/set code-warning off");
+        // a space ends this argument: Tab goes through the next one
+        assert_eq!(press(Some("/access "), false), "/access ask");
+        assert_eq!(press(None, false), "/access offer");
+        // a full word that other words start with is not the end
+        assert_eq!(press(Some("/device"), false), "/devices");
+        // Tab starts with the first match, Shift-Tab with the last
+        assert_eq!(press(Some("/access a"), false), "/access ask");
+        assert_eq!(press(Some("/access a"), true), "/access accept");
+        // an edited line starts again
+        assert_eq!(press(Some("/access of"), false), "/access offer ");
+        // a message stays as it is
+        assert_eq!(press(Some("hello"), false), "hello");
     }
 
     #[test]

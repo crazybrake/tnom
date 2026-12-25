@@ -487,9 +487,49 @@ fn suggestions_show_below_the_composer_for_slash_text() {
     assert!(at("/rename [NAME]") > at("› /re"));
     let rename = &lines[at("/rename [NAME]")];
     assert!(rename.contains("set or reset the local"));
-    ui.composer.set("/rename bob");
+    ui.composer.set("/renam bob");
     let text = screen(80, 16, &state, &mut ui).join("\n");
     assert!(!text.contains("set or reset the local"));
+}
+
+#[test]
+fn the_usage_of_a_command_stays_while_its_arguments_are_typed() {
+    let (state, mut ui) = open(vec![chat("a", "bob")]);
+    for line in ["/rename ", "/rename bob"] {
+        ui.composer.set(line);
+        let text = screen(80, 16, &state, &mut ui).join("\n");
+        assert!(text.contains("/rename [NAME]"), "{text}");
+        assert!(text.contains("set or reset the local"), "{text}");
+    }
+    ui.composer.set("/access a");
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("/access ask [NAME]"), "{text}");
+    assert!(text.lines().any(|l| l.trim() == "accept"), "{text}");
+    // a code stays in the composer only
+    ui.composer.set("/join secretcode");
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("/join CODE [NOTE]"), "{text}");
+    assert_eq!(text.matches("secretcode").count(), 1, "{text}");
+    // a message has no hint
+    ui.composer.set("/rename bob\nand more");
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(!text.contains("[NAME]"), "{text}");
+}
+
+#[test]
+fn the_match_of_the_line_stays_in_the_list() {
+    let (state, mut ui) = open(vec![chat("a", "bob")]);
+    let line = "/device history";
+    let found = im_app::completion::completion("/device ", &state);
+    let completion = found.unwrap();
+    let index = completion.choices.len() - 1;
+    ui.composer.set(line);
+    ui.cycle =
+        Some(im_tui::view::Cycle { completion, index, line: line.into() });
+    let lines = screen(80, 16, &state, &mut ui);
+    let text = lines.join("\n");
+    assert!(lines.iter().any(|l| l.trim() == "› history"), "{text}");
+    assert!(lines.iter().any(|l| l.trim() == "remove"), "{text}");
 }
 
 #[test]

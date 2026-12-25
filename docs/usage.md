@@ -40,6 +40,10 @@ all interfaces (`0.0.0.0` or `::`), or when clients reach the server by
 another name, set `--public-endpoint HOST:PORT` (env
 `TNOMD_PUBLIC_ENDPOINT`).
 
+`--setup` makes the profile in a new directory or in an empty one. a
+directory that holds other files is refused, and nothing in it changes.
+when a profile cannot open, the error names the cause.
+
 restart with no options. the server keeps the enrollment secret in its
 encrypted profile: `tnomd --show-enrollment` shows it again on the terminal
 (it works while the server runs), and `--setup` on an existing profile

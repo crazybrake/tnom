@@ -14,6 +14,7 @@ use im_core::client::{
 };
 use im_core::client::{Appearance, AppearanceField};
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
+use im_core::vault::profile_exists;
 pub use im_net::TorStatus;
 use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1822,7 +1823,7 @@ impl AppState {
                 if startup {
                     self.startup_failures += 1;
                     self.phase =
-                        Phase::Locked { first: !self.path.exists() };
+                        Phase::Locked { first: self.first_start() };
                 }
                 self.action_pending = false;
                 self.views
@@ -1862,7 +1863,7 @@ impl AppState {
                     .expect("profile generations exhausted");
                 let generation = self.generation.wrapping_add(1);
                 *self = Self::new(
-                    !self.path.exists(),
+                    self.first_start(),
                     self.path.clone(),
                     self.debug.is_some(),
                 );
@@ -1971,6 +1972,12 @@ impl AppState {
         row.chat == chat
             && row.text.as_str() == text
             && !self.stored_sends.contains(&row.id)
+    // A folder that cannot be read is not a first start: the unlock names
+    // the reason.
+    fn first_start(&self) -> bool {
+        profile_exists(&self.path).is_ok_and(|exists| !exists)
+    }
+
     }
 
     fn drop_stored_sends(&mut self) {

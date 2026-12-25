@@ -11,7 +11,15 @@ change. the state is of 2026-11-21. the file of each module is in the
 ## profiles and storage
 
 - one encrypted SQLCipher vault per profile: `im-core/src/vault.rs`.
-  `profile.lock` lets one client at a time open a profile.
+  `profile.lock` lets one client at a time open a profile. an empty
+  directory is a place for a new profile, and one with other files is
+  refused: `profile_exists` in `im-core/src/vault.rs`, used by `tnomd`, the
+  worker, and the session (tests:
+  `an_empty_directory_is_a_place_for_a_new_profile`,
+  `a_directory_with_other_files_is_no_profile_and_stays`,
+  `unlock_makes_a_profile_in_an_empty_directory`,
+  `setup_makes_a_profile_in_an_empty_directory`,
+  `setup_refuses_a_directory_with_other_files`).
 - SQLCipher keeps its memory locked (`cipher_memory_security`) and writes
   no log of its own: the build flag `SQLCIPHER_OMIT_DEFAULT_LOGGING` in
   `.cargo/config.toml` and `quiet_sqlcipher_log` in `vault.rs`. without

@@ -11,7 +11,8 @@ use im_core::paths::{ensure_parent, server_profile, Env, ProfileError};
 use im_core::profile_lock::ProfileBusy;
 use im_core::server_code::ServerCode;
 use im_core::vault::{
-    harden_process, random_bytes, record_put, Vault, WrongPassword,
+    harden_process, profile_exists, random_bytes, record_put, NotAProfile,
+    Vault, WrongPassword,
 };
 use im_server::net::{self, NetCounters, NetSettings};
 use im_server::objects::StoreSettings;
@@ -942,8 +943,14 @@ fn run() -> Exit {
     if harden_process().is_err() {
         return fail(Exit::Internal, "Process protection could not start");
     }
-    let Ok(exists) = profile.try_exists() else {
-        return fail(Exit::NoPermission, "The profile cannot be read");
+    let exists = match profile_exists(&profile) {
+        Ok(exists) => exists,
+        Err(error) if error.is::<NotAProfile>() => {
+            return fail(Exit::Config, &error.to_string());
+        }
+        Err(_) => {
+            return fail(Exit::NoPermission, "The profile cannot be read");
+        }
     };
     if !exists && !cli.setup && !cli.rotate_enrollment {
         return fail(Exit::Config, &SetupRequired.to_string());
@@ -977,8 +984,10 @@ fn run() -> Exit {
         Err(error) if error.is::<WrongPassword>() => {
             return fail(Exit::NoPermission, "The password is wrong");
         }
-        Err(_) => {
-            return fail(Exit::NoPermission, "The profile could not open");
+        Err(error) => {
+            tracing::warn!("the profile could not open: {error:#}");
+            let text = format!("The profile could not open: {error:#}");
+            return fail(Exit::NoPermission, &text);
         }
     };
     // before any work: a newer database is never changed

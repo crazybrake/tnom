@@ -4,6 +4,7 @@ use crate::view::ViewId;
 use crate::worker::{self, Command, Event, TorChoice};
 use anyhow::Result;
 use im_core::client::check_bridges;
+use im_core::vault::{profile_exists, NotAProfile};
 use im_net::Cancellation;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -28,7 +29,11 @@ pub struct Session {
 
 impl Session {
     pub fn new(path: PathBuf, debug: bool) -> Result<Self> {
-        let first = !path.try_exists()?;
+        // the unlock names the reason when the folder is of another use
+        let first = match profile_exists(&path) {
+            Err(error) if error.is::<NotAProfile>() => false,
+            exists => !exists?,
+        };
         let cancellation = Cancellation::default();
         let (commands, events, tor) =
             worker::spawn_cancellable(cancellation.clone())?;

@@ -2,6 +2,7 @@ use crate::tor::{SleepWatch, Tor, TorFactory};
 use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
 use im_core::client::{Appearance, AppearanceField, WatchPlan};
+use im_core::vault::{profile_exists, NotAProfile};
 use im_core::{
     client::{check_bridges, vault_bridges, Bridges},
     client::{
@@ -328,6 +329,8 @@ pub enum UnlockFailure {
     Device(DeviceProblem),
     /// A newer version made the profile; it stays as it is.
     Newer,
+    /// The profile directory holds files that are not of a profile.
+    OtherFiles,
     Other,
 }
 
@@ -364,6 +367,10 @@ impl UnlockFailure {
                 "This profile was made by a newer version of tnom. \
                  Update the app."
             }
+            Self::OtherFiles => {
+                "The profile folder holds other files; choose an empty \
+                 or a new folder"
+            }
             Self::Busy | Self::Password | Self::Other => return None,
         })
     }
@@ -386,6 +393,8 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
         UnlockFailure::Password
     } else if error.is::<im_core::vault::NewerProfile>() {
         UnlockFailure::Newer
+    } else if error.is::<NotAProfile>() {
+        UnlockFailure::OtherFiles
     } else if let Some(problem) = error.downcast_ref::<JoinProblem>() {
         UnlockFailure::Code(problem.description())
     } else if let Some(problem) = error.downcast_ref::<RedeemProblem>() {
@@ -823,7 +832,7 @@ fn unlock(
     cancellation: &Cancellation,
     tor: &Arc<Tor>,
 ) -> Result<Unlocked> {
-    let vault = if path.try_exists()? {
+    let vault = if profile_exists(&path)? {
         Vault::open(&path, password.as_bytes())
     } else {
         Vault::create(&path, password.as_bytes())
@@ -4227,6 +4236,26 @@ mod tests {
             event,
             Event::UnlockFailed(UnlockFailure::Newer)
         ));
+    }
+
+    #[test]
+    fn unlock_makes_a_profile_in_an_empty_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        let tor = Tor::new(Arc::new(|_, _| Err(anyhow!("no Tor"))));
+        let open = |path: PathBuf| {
+            let password = String::from_utf8(PASSWORD.to_vec()).unwrap();
+            let cancellation = Cancellation::default();
+            unlock(path, password.into(), None, &cancellation, &tor)
+        };
+        let opened = open(path.clone()).unwrap();
+        assert!(matches!(opened, Unlocked::NeedsSetup(_)));
+        let other = root.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("notes.txt"), "mine").unwrap();
+        let error = open(other).err().unwrap();
+        assert_eq!(failure_of(&error), UnlockFailure::OtherFiles);
     }
 
     #[test]

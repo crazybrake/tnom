@@ -1016,12 +1016,15 @@ impl Feed {
         };
         let bottom = !place.scroller.read(cx).is_scrolled_up();
         let view = self.view;
+        let reading =
+            bottom && window.is_window_active() && !self.native_covered;
         self.bridge.update(cx, |bridge, _| {
             if let Some(state) = bridge.session.state.view_mut_of(view) {
                 state.at_bottom = bottom;
+                state.reading = reading;
             }
         });
-        if bottom && window.is_window_active() && !self.native_covered {
+        if reading {
             perform_quiet_in(
                 &self.bridge,
                 self.view,

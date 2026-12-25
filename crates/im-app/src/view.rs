@@ -36,6 +36,9 @@ pub struct ViewState {
     pub link_error: Option<&'static str>,
     pub search: Option<Matches>,
     pub at_bottom: bool,
+    /// The end of the open chat is on screen in an active window: a new
+    /// message there is read at once.
+    pub reading: bool,
     pub new_marker: Option<usize>,
     /// True: a view with no chat opens the first free chat.
     pub auto_select: bool,
@@ -85,6 +88,7 @@ impl ViewState {
             link_error: None,
             search: None,
             at_bottom: true,
+            reading: false,
             new_marker: None,
             auto_select,
             composer_update: None,
@@ -103,6 +107,7 @@ impl ViewState {
         self.read_pending = false;
         self.opened_chat = false;
         self.at_bottom = true;
+        self.reading = false;
         self.code_confirm = None;
         self.join_confirm = None;
     }

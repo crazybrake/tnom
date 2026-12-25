@@ -979,6 +979,22 @@ impl AppState {
         self.other_unread_of(ViewId::MAIN)
     }
 
+    /// The unread messages of a chat for a view. A chat that the person
+    /// reads now has none: its read mark waits for the worker, and a
+    /// count until then would only flash.
+    pub fn shown_unread(&self, chat: &ChatView) -> usize {
+        let read = self.views.iter().any(|(id, view)| {
+            view.reading
+                && view.active.as_ref() == Some(&chat.id)
+                && (*id != ViewId::MAIN || self.main_chat_visible)
+        });
+        if read {
+            0
+        } else {
+            chat.unread
+        }
+    }
+
     /// The unread chats that the view `id` does not show.
     pub fn other_unread_of(&self, id: ViewId) -> Unread {
         let active = self.views.get(&id).and_then(|v| v.active.as_ref());

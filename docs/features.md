@@ -269,6 +269,11 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## direct chats
 
+- the GUI chat list shows no count for a chat that the person reads now:
+  its end is on screen in an active window (`ViewState.reading`,
+  `shown_unread` in `state.rs`). tests:
+  `a_message_in_the_chat_on_screen_shows_no_unread_count`,
+  `a_message_for_an_inactive_window_shows_its_unread_count`.
 - unread counts and first-unread positions exclude deleted texts in direct
   chats and groups. deletion does not advance the read marker. tests: state
   units `deleted_texts_do_not_count_as_unread` and

@@ -1157,6 +1157,49 @@ person, a script, a test, the service guide), and whether a removal changes
 the data or the protocol. the result goes into README.md and the matching
 documents, as each flag has its default and an example there.
 
+## removal of the enrollment
+
+the enrollment (the shared secret of a server, the `ims1:` server code,
+`/enroll`) has no use now: a profile starts by a voucher or by an
+invitation. each profile in use started so, and all of them are test
+profiles. 0.1 is not released, so the wire and the server database can
+still change. this item takes the place of the change of the server code
+from `ims1:` to `tnom:` (see [plans](superpowers/README.md)): with no
+enrollment, there is no server code to change.
+
+ideas for the spec:
+
+1. `tnomd --setup` shows one voucher for the operator in place of the
+   secret, so the server and its first client still start with one command.
+   this is the main question of the spec.
+1. no shared code for a group of friends comes back: the invitations of
+   each person, with their budget, do this. a voucher for many uses only on
+   a real request.
+1. no migration and no compatibility path for a profile that started by the
+   secret. the server reads an old server profile and ignores the stored
+   secret, so a live server keeps its database and its chats.
+1. tests: the common setup of `crates/im-evidence/tests/common/mod.rs`
+   starts each client by a voucher (`redeem` and the VOPRF tokens), not by
+   the secret. measure the change of the test time. no path only for the
+   tests: the tests use the path of the people.
+1. remove together: the wire request `CheckEnrollment` and the `enrollment`
+   field of a new log; `tnomd --show-enrollment`, `--rotate-enrollment`,
+   and the secret in the `--setup` output; `/enroll` of the clients; the
+   server code at the first start; the old voucher form `imv1:`;
+   `TNOM_DEBUG_ENROLLMENT`. the item "a device with a registration and no
+   enrollment cannot make a join box" of stage C follow-ups goes away with
+   it.
+1. documents: ABOUT.md (one kind of code at the start), the table of codes
+   in [protocol](protocol.md), [usage](usage.md), a1 of the
+   [threat model](threat-model.md), the two notes on the enrollment in
+   [release](release.md), the
+   [manual check of tnom-gui](evidence/gui-manual-check.md), and
+   [`scripts/prove_first_chat.py`](../scripts/prove_first_chat.py).
+1. order: after the GUI defects of
+   [GitHub Issues](https://github.com/crazybrake/tnom/issues), before the
+   live checks of 0.1, so that the live checks use the start of the
+   release.
+
 ## a paid source of vouchers (Lightning or Cashu)
 
 an idea, not a plan. a gateway can sell vouchers for a paid Lightning
@@ -1225,6 +1268,51 @@ direct chats), a custom selection made by the user, and All for all chats.
 
 whether these are tabs, folders, or another presentation remains open. this
 is a backlog idea; no implementation is requested yet.
+
+## chat map: a second view of the chats on iOS
+
+owner request, 2026-12-25: show the chats as circles of different sizes and
+colors on a map that a person moves and zooms. the owner tried a throwaway
+UIKit prototype with invented chats on an iPhone and liked the idea. the
+map is a second view; the chat list stays the main one.
+
+behavior that the prototype settled:
+
+- the size shows where something happens now: each message has a weight
+  that halves in a fixed time (6 hours in the prototype), on a logarithmic
+  scale with a smallest and a largest size. unread messages have their own
+  badge and do not change the size.
+- each circle has a home point that only the person changes. a circle that
+  grows pushes its neighbors; they come back when it shrinks. the layout
+  always starts from the homes, not from the last frame, so the circles do
+  not drift. new sizes wait while a finger is on the map.
+- the map has no edge: a person groups the circles by topic at any place,
+  and the places stay after a restart.
+- one finger moves the map, a pinch zooms, a tap opens the chat, and a drag
+  after a hold moves the circle.
+- the zoom changes the content: initials or a picture, then the name and
+  the last message, then the last messages as if under a magnifying glass.
+  the circle stays a circle at each zoom, and the messages under the glass
+  do not scroll.
+- a person can put a photo or an icon on the circle of a chat. the picture
+  is round at each zoom.
+- light and dark themes.
+
+open points:
+
+- the map needs a bridge that gives the chats and the messages to UIKit. it
+  comes after the native chat list of the
+  [native UI direction](#native-ui-for-the-ios-client), or together with
+  it.
+- a look through the glass must not mark messages as read; only an open
+  chat does. confirm this rule.
+- a hold with no move can open the chat menu (picture, mark as read, mute).
+- keep the pictures and the homes in the encrypted profile. decide if they
+  go to the other own devices. the pictures are for this person only,
+  unless decided otherwise.
+- accessibility: VoiceOver, large text, and Reduce Motion.
+- the place of a new chat, and the relation to
+  [tabs or folders](#chat-list-tabs-or-folders).
 
 ## the chat list in a narrow window
 

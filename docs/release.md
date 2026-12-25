@@ -97,13 +97,16 @@ the owner decided on 2026-11-21:
   (Snowflake, obfs4, webtunnel). the address decides the path: an onion
   address only through Tor, any other address only directly. the server
   runs behind a standard `tor` program. an async client core stays out.
-- backup: 0.1 has no backup of a profile. the documents and the first start
-  tell the users: a profile lives only on its devices; a lost device with
-  no second own device is a lost profile.
+- backup (2026-12-25): a backup of a profile and its restore as a new
+  device of the same person are in 0.1
+  ([design](superpowers/specs/2026-12-25-profile-backup-design.md), a
+  draft). it does not exist yet, so until its merge the documents and the
+  first start tell the users: a profile lives only on its devices; a lost
+  device with no second own device is a lost profile.
 
-out of 0.1: a backup of a profile, "remove this device and sign out"
-([backlog](backlog.md)), the iOS client in the App Store, servers of other
-operators as a main path, public users.
+out of 0.1: "remove this device and sign out" ([backlog](backlog.md)), the
+iOS client in the App Store, servers of other operators as a main path,
+public users.
 
 ## how a scenario is ready
 
@@ -420,9 +423,13 @@ are merged. the order of the work up to the release:
    reconnect pauses of at most 5 s, `tnomd --setup` with no terminal).
 5. Tor: onion servers and bridges in `tnom` and `tnom-gui`
    ([design](superpowers/specs/2026-12-10-tor-design.md)).
-6. the live checks of the owner, scenario by scenario (a list of steps for
+6. the backup of a profile and its restore
+   ([design](superpowers/specs/2026-12-25-profile-backup-design.md)): the
+   open points, a plan, then the work. it changes the group rules and the
+   threat model.
+7. the live checks of the owner, scenario by scenario (a list of steps for
    each).
-7. the release steps below.
+8. the release steps below.
 
 ## iOS automatic Tor recovery check of 2026-12-17
 

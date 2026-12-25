@@ -434,6 +434,14 @@ static void wakeFrame(void *context) {
         self.closingProfile = NO;
         [self endClosing];
     }
+    // Nothing to show in the background: poll each second, but at the
+    // full rate while the profile closes or a background check runs.
+    if (!self.active && !locking && !self.closingProfile
+        && !self.background.refreshing
+        && UIApplication.sharedApplication.applicationState
+            == UIApplicationStateBackground) {
+        self.pump.fireDate = [NSDate dateWithTimeIntervalSinceNow:1];
+    }
 }
 - (void)endClosing {
     if (self.closing != UIBackgroundTaskInvalid) {
@@ -517,6 +525,7 @@ static void wakeFrame(void *context) {
     im_ios_network(true);
     gpui_ios_did_become_active(NULL);
     self.frames.paused = NO;
+    self.pump.fireDate = [NSDate date];
     [self poll];
     [self geometry];
     gpui_ios_request_frame(self.gpuiWindow);

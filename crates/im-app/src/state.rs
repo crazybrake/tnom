@@ -14,6 +14,7 @@ use im_core::client::{
 };
 use im_core::client::{Appearance, AppearanceField};
 use im_core::group::{GroupKind, InviteKind, MemberId, Rights, Role};
+use im_core::vault::profile_exists;
 pub use im_net::TorStatus;
 use im_wire::{Token, MAX_TEXT};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -40,6 +41,8 @@ enum Who {
 }
 
 const SELECT_FIRST: &str = "Open a chat first";
+const SEND_STORED: &str =
+    "The message is saved and goes out later; do not send it again";
 /// A code needs both persons in the chat.
 pub const VERIFY_WAITS: &str = "Verify needs the other person in the chat";
 const NO_LINK_REQUEST: &str = "No device waits to link";
@@ -113,6 +116,7 @@ pub const ENROLL_HINT: &str = "/enroll";
 pub const STATUS_HINT: &str = "/status";
 /// The terminal commands that answer an ask or an offer.
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
+pub const REFUSE_HINT: &str = "/access refuse";
 const NOT_GROUP: &str = "Open a group first";
 
 pub struct Notice {
@@ -224,6 +228,9 @@ pub struct AppState {
     /// once at the end of its chat, also after a new snapshot, until its
     /// `Sent` or `SendFailed` comes.
     waiting_sends: Vec<WaitingSend>,
+    /// The local rows, waiting and preview, whose text the vault holds
+    /// already. The next snapshot shows it, so these rows go with it.
+    stored_sends: Vec<MessageId>,
     waiting_next: u64,
     send_previews: BTreeMap<ChatId, Vec<LocalSend>>,
     failed_sends: BTreeMap<ChatId, Vec<LocalSend>>,
@@ -319,6 +326,7 @@ impl AppState {
             invitation_output: None,
             personal_invitation_pending: None,
             waiting_sends: Vec::new(),
+            stored_sends: Vec::new(),
             waiting_next: 0,
             send_previews: BTreeMap::new(),
             failed_sends: BTreeMap::new(),
@@ -971,6 +979,22 @@ impl AppState {
         self.other_unread_of(ViewId::MAIN)
     }
 
+    /// The unread messages of a chat for a view. A chat that the person
+    /// reads now has none: its read mark waits for the worker, and a
+    /// count until then would only flash.
+    pub fn shown_unread(&self, chat: &ChatView) -> usize {
+        let read = self.views.iter().any(|(id, view)| {
+            view.reading
+                && view.active.as_ref() == Some(&chat.id)
+                && (*id != ViewId::MAIN || self.main_chat_visible)
+        });
+        if read {
+            0
+        } else {
+            chat.unread
+        }
+    }
+
     /// The unread chats that the view `id` does not show.
     pub fn other_unread_of(&self, id: ViewId) -> Unread {
         let active = self.views.get(&id).and_then(|v| v.active.as_ref());
@@ -1038,14 +1062,26 @@ impl AppState {
         let Some((chat, ask)) = new else { return };
         let who = clean_text(&ask.from_name);
         let place = clean_text(&chat.label);
-        let text = if ask.offer {
-            format!("{who} offers you access in {place}")
-        } else {
-            format!("{who} asks for access to the server in {place}")
+        let problem = (!ask.offer)
+            .then(|| crate::text::accept_problem(snapshot, chat))
+            .flatten();
+        let text = match (&problem, ask.offer) {
+            (_, true) => format!("{who} offers you access in {place}"),
+            (None, _) => {
+                format!("{who} asks for access to the server in {place}")
+            }
+            (Some(problem), _) => format!(
+                "{who} asks for access to the server in {place}. {problem}"
+            ),
         };
         self.say(text);
         if let Some(notice) = &mut self.notice {
-            notice.hint = Some(ACCESS_HINT);
+            // an accept that cannot work is not offered
+            notice.hint = Some(if problem.is_some() {
+                REFUSE_HINT
+            } else {
+                ACCESS_HINT
+            });
         }
     }
 
@@ -1175,16 +1211,8 @@ impl AppState {
         else {
             return false;
         };
-        let Some((0, next_at)) = gateway.invite_balance else {
+        let Some(text) = crate::text::budget_problem(gateway) else {
             return false;
-        };
-        let text = if gateway.invite_delayed && next_at > 0 {
-            format!(
-                "A new member can invite from {}",
-                crate::time::day(next_at)
-            )
-        } else {
-            AccessProblem::NoBudget.description().to_owned()
         };
         self.fail(text);
         true
@@ -1312,6 +1340,7 @@ impl AppState {
                 .or_insert_with(|| Zeroizing::new(chat.draft.clone()));
         }
         self.snapshot = snapshot;
+        self.drop_stored_sends();
         self.show_waiting_sends();
         self.failed_sends.retain(|id, _| {
             self.snapshot.chats.iter().any(|chat| &chat.id == id)
@@ -1615,6 +1644,30 @@ impl AppState {
                     state.new_marker = None;
                 }
             }
+            Event::SendStored(chat, text) => {
+                let found = self
+                    .waiting_sends
+                    .iter()
+                    .find(|row| self.waits(row, &chat, &text))
+                    .map(|row| row.id.clone());
+                self.stored_sends.extend(found);
+                // The worker cleared the stored draft with the send.
+                if self.stored.get(&chat).is_some_and(|s| *s == text) {
+                    self.stored
+                        .insert(chat, Zeroizing::new(String::new()));
+                }
+                self.fail(SEND_STORED);
+            }
+            Event::PreviewStored(chat, id) => {
+                if self
+                    .send_previews(&chat)
+                    .iter()
+                    .any(|send| send.message.id == id)
+                {
+                    self.stored_sends.push(id);
+                }
+                self.fail(SEND_STORED);
+            }
             Event::PreviewSent(chat, id, snapshot) => {
                 self.take_send_preview(&chat, &id);
                 self.adopt(snapshot);
@@ -1791,7 +1844,7 @@ impl AppState {
                 if startup {
                     self.startup_failures += 1;
                     self.phase =
-                        Phase::Locked { first: !self.path.exists() };
+                        Phase::Locked { first: self.first_start() };
                 }
                 self.action_pending = false;
                 self.views
@@ -1831,7 +1884,7 @@ impl AppState {
                     .expect("profile generations exhausted");
                 let generation = self.generation.wrapping_add(1);
                 *self = Self::new(
-                    !self.path.exists(),
+                    self.first_start(),
                     self.path.clone(),
                     self.debug.is_some(),
                 );
@@ -1929,10 +1982,32 @@ impl AppState {
         let found = self
             .waiting_sends
             .iter()
-            .position(|w| w.chat == *chat && w.text.as_str() == text);
+            .position(|w| self.waits(w, chat, text));
         if let Some(index) = found {
             self.waiting_sends.remove(index);
         }
+    }
+
+    // A folder that cannot be read is not a first start: the unlock names
+    // the reason.
+    fn first_start(&self) -> bool {
+        profile_exists(&self.path).is_ok_and(|exists| !exists)
+    }
+
+    // A row whose text is stored waits for a snapshot, not for the worker.
+    fn waits(&self, row: &WaitingSend, chat: &str, text: &str) -> bool {
+        row.chat == chat
+            && row.text.as_str() == text
+            && !self.stored_sends.contains(&row.id)
+    }
+
+    fn drop_stored_sends(&mut self) {
+        let stored = std::mem::take(&mut self.stored_sends);
+        self.waiting_sends.retain(|row| !stored.contains(&row.id));
+        self.send_previews.retain(|_, sends| {
+            sends.retain(|send| !stored.contains(&send.message.id));
+            !sends.is_empty()
+        });
     }
 
     fn send(
@@ -1952,8 +2027,8 @@ impl AppState {
         let setup = chat.setup;
         let refused = chat.kind == GroupKind::Group
             && !chat.rights.has(Rights::SEND);
-        if preview
-            && (text.trim().is_empty() || self.draft(&id) != text.as_str())
+        if text.trim().is_empty()
+            || preview && self.draft(&id) != text.as_str()
         {
             return Vec::new();
         }
@@ -1974,13 +2049,16 @@ impl AppState {
             self.fail(NOT_ALLOWED);
             return Vec::new();
         }
-        if text.len() > MAX_TEXT {
+        if text.trim().len() > MAX_TEXT {
             self.fail(format!("Message is above {MAX_TEXT} bytes"));
             return Vec::new();
         }
         if self.waits_for_confirm(&text) {
             return Vec::new();
         }
+        // The checks above keep the typed text as the draft; the message
+        // goes with no spaces and empty lines at its ends.
+        let text = Zeroizing::new(text.trim().to_owned());
         let command = if preview {
             let timestamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -2543,7 +2621,7 @@ impl AppState {
                     }
                     [] => self.fail("No other own device has this name"),
                     _ => self.fail(
-                        "Two devices have this name; remove it in Devices",
+                        "Two devices have this name; remove it in Settings",
                     ),
                 }
             }

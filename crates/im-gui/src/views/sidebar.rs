@@ -683,6 +683,7 @@ impl Sidebar {
         if row.unread > 0 {
             top = top.child(
                 div()
+                    .debug_selector(|| format!("chat-unread-{index}"))
                     .px_2()
                     .rounded_full()
                     .text_xs()

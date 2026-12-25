@@ -1991,6 +1991,12 @@ mod tests {
         });
     }
 
+    /// A profile for the first screen: an empty directory is none.
+    fn profile_files(path: &std::path::Path) {
+        std::fs::create_dir(path).unwrap();
+        std::fs::write(path.join("key.bin"), b"").unwrap();
+    }
+
     #[gpui::test]
     fn biometric_opt_in_is_saved_only_after_keychain_succeeds(
         cx: &mut TestAppContext,
@@ -2001,7 +2007,8 @@ mod tests {
         cx.update(gpui_component::init);
         for keychain_works in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().to_owned();
+            let path = dir.path().join("p");
+            profile_files(&path);
             let bridge = Bridge::new(path.clone(), false).unwrap();
             let bridge = cx.new(|_| bridge);
             let platform = Arc::new(FakePlatform::new());
@@ -2121,7 +2128,7 @@ mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p");
-        std::fs::create_dir(&path).unwrap();
+        profile_files(&path);
         cx.update(gpui_component::init);
         let bridge = Bridge::new(path, false).unwrap();
         let bridge = cx.new(|_| bridge);
@@ -2158,7 +2165,7 @@ mod tests {
     fn the_password_field_has_the_focus(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p");
-        std::fs::create_dir(&path).unwrap();
+        profile_files(&path);
         cx.update(gpui_component::init);
         let bridge = Bridge::new(path, false).unwrap();
         let bridge = cx.new(|_| bridge);
@@ -2177,7 +2184,7 @@ mod tests {
     fn enter_in_the_password_field_unlocks(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p");
-        std::fs::create_dir(&path).unwrap();
+        profile_files(&path);
         cx.update(gpui_component::init);
         let bridge = Bridge::new(path, false).unwrap();
         let bridge = cx.new(|_| bridge);

@@ -1072,3 +1072,46 @@ mod operator {
         child.wait_with_output().unwrap();
     }
 }
+
+fn setup_in(profile: &std::path::Path, setup: bool) -> (bool, String) {
+    let password = profile.with_extension("password");
+    std::fs::write(&password, "synthetic server password").unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+    std::fs::set_permissions(&password, mode).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tnomd"));
+    command.arg("--profile").arg(profile);
+    command.arg("--password-file").arg(&password);
+    // no address to listen at: a profile that opens stops there
+    command.args(["--listen", "192.0.2.1:1"]);
+    if setup {
+        command.arg("--setup");
+    }
+    let output = command.stdin(Stdio::null()).output().unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    (output.status.success(), text)
+}
+
+#[test]
+fn setup_makes_a_profile_in_an_empty_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("server");
+    std::fs::create_dir(&profile).unwrap();
+    let (_, text) = setup_in(&profile, false);
+    assert!(text.contains("setup is required"), "{text}");
+    let (_, text) = setup_in(&profile, true);
+    assert!(text.contains("listen address"), "{text}");
+    assert!(profile.join("key.bin").exists());
+}
+
+#[test]
+fn setup_refuses_a_directory_with_other_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("server");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::write(profile.join("notes.txt"), "mine").unwrap();
+    let (ok, text) = setup_in(&profile, true);
+    assert!(!ok);
+    assert!(text.contains("holds other files"), "{text}");
+    assert!(!profile.join("key.bin").exists());
+    assert!(!profile.join("profile.lock").exists());
+}

@@ -170,5 +170,15 @@ extern NSUInteger sendCount;
     [self.composer suspend:YES];
     XCTAssertEqualObjects(self.composer.input.text, @"");
     XCTAssertFalse(self.composer.input.undoManager.canUndo);
+    // A repeated suspend does no work: a mark set after it stays.
+    self.composer.input.text = @"mark";
+    [self.composer suspend:YES];
+    XCTAssertEqualObjects(self.composer.input.text, @"mark");
+    // A shown composer is cleared again.
+    visible = YES;
+    [self.composer poll];
+    XCTAssertFalse(self.composer.input.hidden);
+    [self.composer suspend:YES];
+    XCTAssertEqualObjects(self.composer.input.text, @"");
 }
 @end

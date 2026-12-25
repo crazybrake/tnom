@@ -2,6 +2,7 @@ use crate::tor::{SleepWatch, Tor, TorFactory};
 use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
 use im_core::client::{Appearance, AppearanceField, WatchPlan};
+use im_core::vault::{profile_exists, NotAProfile};
 use im_core::{
     client::{check_bridges, vault_bridges, Bridges},
     client::{
@@ -270,6 +271,10 @@ pub enum Event {
     SendFailed(ChatId, Zeroizing<String>, &'static str),
     PreviewSent(ChatId, String, Snapshot),
     PreviewSendFailed(ChatId, String),
+    /// The text is in the outbox, but the snapshot after it failed. It
+    /// goes out later, so it is not a failed send.
+    SendStored(ChatId, Zeroizing<String>),
+    PreviewStored(ChatId, String),
     Verified(Snapshot),
     Renamed(Snapshot),
     Read(Snapshot),
@@ -324,6 +329,8 @@ pub enum UnlockFailure {
     Device(DeviceProblem),
     /// A newer version made the profile; it stays as it is.
     Newer,
+    /// The profile directory holds files that are not of a profile.
+    OtherFiles,
     Other,
 }
 
@@ -360,6 +367,10 @@ impl UnlockFailure {
                 "This profile was made by a newer version of tnom. \
                  Update the app."
             }
+            Self::OtherFiles => {
+                "The profile folder holds other files; choose an empty \
+                 or a new folder"
+            }
             Self::Busy | Self::Password | Self::Other => return None,
         })
     }
@@ -382,6 +393,8 @@ fn failure_of(error: &anyhow::Error) -> UnlockFailure {
         UnlockFailure::Password
     } else if error.is::<im_core::vault::NewerProfile>() {
         UnlockFailure::Newer
+    } else if error.is::<NotAProfile>() {
+        UnlockFailure::OtherFiles
     } else if let Some(problem) = error.downcast_ref::<JoinProblem>() {
         UnlockFailure::Code(problem.description())
     } else if let Some(problem) = error.downcast_ref::<RedeemProblem>() {
@@ -696,6 +709,7 @@ const TOR_STATUS_EVERY: Duration = Duration::from_millis(250);
 /// of the old one; a dial that waits then goes to the new Tor.
 enum TorControl {
     Choose(Bridges),
+    Pause,
     Resume,
 }
 
@@ -716,6 +730,11 @@ impl TorChoice {
             tor.automatic_fallback
                 .store(enabled, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// Stop Tor for the background, also while the worker is busy.
+    pub(crate) fn pause(&self) {
+        let _ = self.choices.send(TorControl::Pause);
     }
 
     /// Wake Tor independently of a worker blocked in an old dial.
@@ -768,8 +787,9 @@ pub(crate) fn spawn_tor(
                                 tor.choose(bridges)
                             }
                             TorControl::Resume => {
-                                tor.restart();
+                                tor.resume();
                             }
+                            TorControl::Pause => tor.pause(),
                         }
                         true
                     }
@@ -819,7 +839,7 @@ fn unlock(
     cancellation: &Cancellation,
     tor: &Arc<Tor>,
 ) -> Result<Unlocked> {
-    let vault = if path.try_exists()? {
+    let vault = if profile_exists(&path)? {
         Vault::open(&path, password.as_bytes())
     } else {
         Vault::create(&path, password.as_bytes())
@@ -989,6 +1009,41 @@ fn apply_settings(
     })
 }
 
+// The text is in the outbox already: a snapshot that fails after it must
+// not show the send as failed, or the person sends it twice.
+fn sent(
+    chat: ChatId,
+    text: Zeroizing<String>,
+    snapshot: Result<Snapshot>,
+) -> Event {
+    match snapshot {
+        Ok(snapshot) => Event::Sent(chat, text, snapshot),
+        Err(error) => {
+            log_lost_snapshot(&error);
+            Event::SendStored(chat, text)
+        }
+    }
+}
+
+fn preview_sent(
+    chat: ChatId,
+    preview: String,
+    snapshot: Result<Snapshot>,
+) -> Event {
+    match snapshot {
+        Ok(snapshot) => Event::PreviewSent(chat, preview, snapshot),
+        Err(error) => {
+            log_lost_snapshot(&error);
+            Event::PreviewStored(chat, preview)
+        }
+    }
+}
+
+fn log_lost_snapshot(error: &anyhow::Error) {
+    let problem = action_failure_message(error);
+    tracing::warn!(problem, "no snapshot after a stored send");
+}
+
 fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
     let event = match command {
         Command::RememberGroupServer(id) => Event::GroupServerSaved(
@@ -1082,11 +1137,11 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             // The text goes now, not at the next sync; a failure leaves
             // it in the outbox for the sync.
             let _ = client.push();
-            Event::Sent(chat, text, client.snapshot()?)
+            sent(chat, text, client.snapshot())
         }
         Command::PreviewSend(chat, preview, text) => {
             client.send(chat.clone(), text.as_str())?;
-            Event::PreviewSent(chat, preview, client.snapshot()?)
+            preview_sent(chat, preview, client.snapshot())
         }
         Command::Verify(chat, code) => {
             client.verify(chat, &code)?;
@@ -1751,8 +1806,11 @@ fn run(
                     };
                     match apply(client, command) {
                         Ok(Some(event)) => {
-                            let phone_send =
-                                matches!(event, Event::PreviewSent(..));
+                            let phone_send = matches!(
+                                event,
+                                Event::PreviewSent(..)
+                                    | Event::PreviewStored(..)
+                            );
                             if events.send(event).is_err() {
                                 return;
                             }
@@ -3162,6 +3220,71 @@ mod tests {
     }
 
     #[test]
+    fn a_network_pause_stops_tor_until_the_resume() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let cancellation = Cancellation::default();
+        let (commands, events, choice) = spawn_tor(
+            cancellation.clone(),
+            made.factory(served.address, true),
+        )
+        .unwrap();
+        let path = served.root.path().join("a");
+        commands
+            .send(Command::Unlock {
+                path: path.clone(),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let mut session = crate::session::Session::test_with_worker(
+            path,
+            commands,
+            events,
+            choice,
+            cancellation,
+        );
+        let run =
+            |session: &mut crate::session::Session,
+             most: u64,
+             done: &dyn Fn(&crate::session::Session) -> bool| {
+                let until = Instant::now() + Duration::from_millis(most);
+                while Instant::now() < until && !done(session) {
+                    session.tick();
+                    thread::sleep(Duration::from_millis(20));
+                }
+                done(session)
+            };
+        assert!(run(&mut session, 6000, &|s| s.state.online == Some(true)));
+        assert_eq!(made.count(), 1);
+        session.set_network_active(false);
+        let stopped = made.tor(0);
+        assert!(
+            run(&mut session, 3000, &|_| stopped.stopped.load(SeqCst)),
+            "Tor runs in the background"
+        );
+        // nothing makes a new Tor while the network is paused
+        run(&mut session, 2500, &|_| false);
+        assert_eq!(made.count(), 1, "a pause started a new Tor");
+        session.set_network_active(true);
+        assert!(run(&mut session, 6000, &|_| made.count() == 2));
+        // a lock right after a pause must not leave Tor paused
+        session.set_network_active(false);
+        session.lock();
+        assert!(run(&mut session, 6000, &|s| !s.is_locking()));
+        session.perform(crate::action::Action::Unlock {
+            password: String::from_utf8(PASSWORD.to_vec()).unwrap().into(),
+            setup: None,
+        });
+        assert!(
+            run(&mut session, 8000, &|_| made.count() == 3),
+            "Tor stayed paused after the unlock"
+        );
+    }
+
+    #[test]
     fn a_tor_choice_restarts_a_stuck_tor_during_a_pass() {
         let served = Served::onion();
         let made = Arc::new(Made::default());
@@ -3646,6 +3769,21 @@ mod tests {
             }),
         );
         (mailbox, calls, batches)
+    }
+
+    #[test]
+    fn a_failed_snapshot_after_a_send_is_not_a_failed_send() {
+        let text = || Zeroizing::new("hello".to_owned());
+        let event = sent("a".into(), text(), Err(anyhow!("no snapshot")));
+        assert!(matches!(event, Event::SendStored(chat, kept)
+            if chat == "a" && kept.as_str() == "hello"));
+        let event = preview_sent(
+            "a".into(),
+            "id".into(),
+            Err(anyhow!("no snapshot")),
+        );
+        assert!(matches!(event, Event::PreviewStored(chat, id)
+            if chat == "a" && id == "id"));
     }
 
     #[test]
@@ -4170,6 +4308,88 @@ mod tests {
             event,
             Event::UnlockFailed(UnlockFailure::Newer)
         ));
+    }
+
+    #[test]
+    fn unlock_makes_a_profile_in_an_empty_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        let tor = Tor::new(Arc::new(|_, _| Err(anyhow!("no Tor"))));
+        let open = |path: PathBuf| {
+            let password = String::from_utf8(PASSWORD.to_vec()).unwrap();
+            let cancellation = Cancellation::default();
+            unlock(path, password.into(), None, &cancellation, &tor)
+        };
+        let opened = open(path.clone()).unwrap();
+        assert!(matches!(opened, Unlocked::NeedsSetup(_)));
+        let other = root.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("notes.txt"), "mine").unwrap();
+        let error = open(other).err().unwrap();
+        assert_eq!(failure_of(&error), UnlockFailure::OtherFiles);
+    }
+
+    /// The most passes that begin in one second, over the next four.
+    fn most_passes(events: &Receiver<Event>) -> usize {
+        while events.try_recv().is_ok() {}
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut passes = Vec::new();
+        while Instant::now() < until {
+            if let Ok(Event::Connecting(true)) =
+                events.recv_timeout(Duration::from_millis(50))
+            {
+                passes.push(Instant::now());
+            }
+        }
+        assert!(!passes.is_empty(), "the worker did not try again");
+        passes
+            .iter()
+            .map(|start| {
+                let second = *start..*start + Duration::from_secs(1);
+                passes.iter().filter(|at| second.contains(*at)).count()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_tor_that_fails_at_once_makes_no_burst_of_passes() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        thread::sleep(Duration::from_millis(1500));
+        let tor = made.tor(0);
+        tor.ready.store(false, SeqCst);
+        for stream in tor.streams.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        let most = most_passes(&events);
+        commands.send(Command::Quit).unwrap();
+        assert!(most <= 3, "{most} passes in one second");
+    }
+
+    #[test]
+    fn a_switch_to_a_tor_that_fails_at_once_makes_no_burst() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let works = made.factory(served.address, true);
+        let fails = made.factory(served.address, false);
+        let (commands, events) =
+            served.alice_with(Arc::new(move |dirs, bridges| {
+                if bridges == Bridges::Off {
+                    works(dirs, bridges)
+                } else {
+                    fails(dirs, bridges)
+                }
+            }));
+        thread::sleep(Duration::from_millis(1500));
+        commands.send(Command::SetBridges(Bridges::Snowflake)).unwrap();
+        let most = most_passes(&events);
+        commands.send(Command::Quit).unwrap();
+        assert_eq!(made.count(), 2, "Tor did not restart");
+        assert!(most <= 3, "{most} passes in one second");
     }
 
     #[test]

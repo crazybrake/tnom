@@ -1168,7 +1168,15 @@ impl Render for Shell {
         if crate::mobile::is_phone(cx) && !self.has_chat(cx) {
             self.narrow = Narrow::List;
         }
-        let shown = self.layout(window, cx);
+        let mut shown = self.layout(window, cx);
+        // An Info column with no space left closes: as a layer it would
+        // hide the chat that the person reads.
+        let was_column =
+            self.last_layout.is_some_and(|l| l.info == Info::Column);
+        if was_column && shown.info == Info::Over {
+            self.info.update(cx, |info, cx| info.toggle(window, cx));
+            shown = self.layout(window, cx);
+        }
         self.last_layout = Some(shown);
         let offset = self.phone_back_offset;
         let opening = shown.back
@@ -4123,6 +4131,97 @@ mod tests {
         let active = bridge
             .read_with(cx, |b, _| b.session.state.view().active.clone());
         assert_eq!(active.as_deref(), Some("a"));
+    }
+
+    #[gpui::test]
+    fn an_info_column_does_not_cover_the_chat_of_a_narrower_window(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::layout::Info;
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (screen, cx) = main_shell(bridge, cx);
+        let resize = |width, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_resize(gpui::size(px(width), px(700.)));
+            cx.run_until_parked();
+            screen.read_with(cx, |s, _| s.last_layout.unwrap())
+        };
+        resize(1200., cx);
+        keys(cx, "cmd-i");
+        assert_eq!(resize(1200., cx).info, Info::Column);
+        let shown = resize(800., cx);
+        assert!(shown.chat);
+        assert_eq!(shown.info, Info::Closed);
+        assert!(cx.debug_bounds("info-over").is_none());
+        // the person opens it here: now it is a layer
+        keys(cx, "cmd-i");
+        assert_eq!(resize(800., cx).info, Info::Over);
+        assert_eq!(resize(700., cx).info, Info::Over);
+    }
+
+    #[gpui::test]
+    fn a_message_in_the_chat_on_screen_shows_no_unread_count(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (_, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(900.), px(700.)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let arrive = |index: usize, cx: &mut gpui::VisualTestContext| {
+            bridge.update(cx, |bridge, cx| {
+                let mut snapshot = bridge.session.state.snapshot.clone();
+                let chat = &mut snapshot.chats[index];
+                chat.unread = 1;
+                chat.first_unread = Some(chat.messages.len());
+                chat.messages.push(crate::model::fixtures::message(
+                    "new", "hello", false,
+                ));
+                bridge.session.state.apply(Event::Update(snapshot, true));
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let badge = |cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds("chat-unread-0").is_some()
+                || cx.debug_bounds("chat-unread-1").is_some()
+        };
+        // the worker has not answered the read mark yet
+        arrive(0, cx);
+        assert!(!badge(cx), "the chat on screen");
+        arrive(1, cx);
+        assert!(badge(cx), "another chat");
+    }
+
+    #[gpui::test]
+    fn a_message_for_an_inactive_window_shows_its_unread_count(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = bridge(cx, &dir, true);
+        let (_, cx) = main_shell(bridge.clone(), cx);
+        cx.simulate_resize(gpui::size(px(900.), px(700.)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.deactivate_window();
+        cx.run_until_parked();
+        bridge.update(cx, |bridge, cx| {
+            let mut snapshot = bridge.session.state.snapshot.clone();
+            let chat = &mut snapshot.chats[0];
+            chat.unread = 1;
+            chat.first_unread = Some(chat.messages.len());
+            chat.messages.push(crate::model::fixtures::message(
+                "new", "hello", false,
+            ));
+            bridge.session.state.apply(Event::Update(snapshot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("chat-unread-0").is_some()
+                || cx.debug_bounds("chat-unread-1").is_some()
+        );
     }
 
     #[gpui::test]

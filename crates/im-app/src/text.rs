@@ -1,6 +1,6 @@
 use im_core::client::{
-    unsafe_display_char, ChatView, GatewayView, Problem, RequestView,
-    Snapshot,
+    unsafe_display_char, AccessProblem, ChatView, GatewayView, Problem,
+    RequestView, Snapshot,
 };
 use im_core::identity::SYMBOLS;
 
@@ -121,6 +121,39 @@ pub fn chat_gateway_line(
     chat_gateway(snapshot, chat)
         .filter(|gateway| gateway.registered)
         .map(gateway_line)
+}
+
+/// Why this person cannot invite on a server with no invitation left,
+/// and when the next one comes. None while the balance is not known.
+pub fn budget_problem(gateway: &GatewayView) -> Option<String> {
+    let (0, next_at) = gateway.invite_balance? else { return None };
+    let none_left = AccessProblem::NoBudget.description();
+    Some(if next_at == 0 {
+        none_left.to_owned()
+    } else if gateway.invite_delayed {
+        format!(
+            "A new member can invite from {}",
+            crate::time::day(next_at)
+        )
+    } else {
+        format!(
+            "{none_left}; the next one comes on {}",
+            crate::time::day(next_at)
+        )
+    })
+}
+
+/// Why a yes to an ask in this chat cannot work now.
+pub fn accept_problem(
+    snapshot: &Snapshot,
+    chat: &ChatView,
+) -> Option<String> {
+    let gateway = chat_gateway(snapshot, chat)?;
+    if !gateway.registered {
+        let text = AccessProblem::NoRegistration.description();
+        return Some(text.to_owned());
+    }
+    budget_problem(gateway)
 }
 
 pub fn gateway_line(gateway: &GatewayView) -> (String, String) {

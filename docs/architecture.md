@@ -128,6 +128,12 @@ its task (`a_client_that_does_not_read_is_closed_at_the_idle_timeout`).
   (`SleepWatch`); a gap of 30 s or more (`SLEPT_AFTER`) stops a running Tor
   (`Tor::restart`), and the next dial makes a new one with the same
   bridges. a dial that waits goes to the new Tor.
+- a network pause (the iOS app in the background, or the end of its
+  background check) sends `TorControl::Pause` the same way: Tor stops, and
+  no dial makes a new one before the resume (`Tor::pause`). a bootstrap
+  runs with no dial, so the cancellation of the dials alone does not end
+  it. a lock during a pause sends the resume, because the next unlock
+  starts with an active network.
 - a retained open session returning to the foreground sends
   `TorControl::Resume` directly to `tor-status`, independently of the
   worker queue. the old dialer stops; the next dial uses the same bridge
@@ -390,14 +396,17 @@ rendering follows the active window scene; UIKit's application-wide state
 can still be Inactive inside sceneDidBecomeActive. with the option off, it
 closes the vault as before. with the option on, it pauses network work
 until BGAppRefreshTask grants runtime. a 20-second timer and OS expiry
-pause it again. foreground authentication releases the cover and resumes
-ordinary sync. the cold-launch task has no vault and completes without
-networking. earliestBeginDate is nil, so there is no app-imposed start
-delay. the 20-second cap and cancellation remain; iOS decides each grant.
-there is no persistent background service or fixed polling interval. the
-existing host poll exports the notice policy's distinct unread incoming
-count to UserNotifications. count changes update the icon badge, including
-zero after reading; generic alerts carry the same count. no extra timer or
+pause it again. in the background the host polls each second in place of
+each 50 ms, and at the full rate only while a profile closes or a
+background check runs. a hidden composer is cleared one time. foreground
+authentication releases the cover and resumes ordinary sync. the
+cold-launch task has no vault and completes without networking.
+earliestBeginDate is nil, so there is no app-imposed start delay. the
+20-second cap and cancellation remain; iOS decides each grant. there is no
+persistent background service or fixed polling interval. the existing host
+poll exports the notice policy's distinct unread incoming count to
+UserNotifications. count changes update the icon badge, including zero
+after reading; generic alerts carry the same count. no extra timer or
 network loop is added. a closed profile retains the last known badge until
 unlock; disabling notifications clears it.
 

@@ -4,6 +4,7 @@ use crate::view::ViewId;
 use crate::worker::{self, Command, Event, TorChoice};
 use anyhow::Result;
 use im_core::client::check_bridges;
+use im_core::vault::{profile_exists, NotAProfile};
 use im_net::Cancellation;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -28,7 +29,11 @@ pub struct Session {
 
 impl Session {
     pub fn new(path: PathBuf, debug: bool) -> Result<Self> {
-        let first = !path.try_exists()?;
+        // the unlock names the reason when the folder is of another use
+        let first = match profile_exists(&path) {
+            Err(error) if error.is::<NotAProfile>() => false,
+            exists => !exists?,
+        };
         let cancellation = Cancellation::default();
         let (commands, events, tor) =
             worker::spawn_cancellable(cancellation.clone())?;
@@ -237,6 +242,11 @@ impl Session {
         self.outbox.push_back(Command::Lock);
         self.locking = true;
         self.awaiting_resume = None;
+        // The next unlock starts with an active network, so a pause must
+        // not outlive the lock.
+        if !self.network_active {
+            self.tor.resume();
+        }
         self.network_active = true;
         self.cancellation.cancel();
         self.state.apply(Event::Locked);
@@ -257,8 +267,14 @@ impl Session {
         if active != self.network_active {
             self.network_generation =
                 self.network_generation.wrapping_add(1);
-            if active && matches!(self.state.phase, Phase::Open) {
+            // Tor follows the network in each phase: a pause with no
+            // resume after it would keep Tor off.
+            if active {
                 self.tor.resume();
+            } else {
+                self.tor.pause();
+            }
+            if active && matches!(self.state.phase, Phase::Open) {
                 self.state.connection_pending = true;
                 self.awaiting_resume = Some(self.network_generation);
             }

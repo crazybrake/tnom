@@ -923,7 +923,7 @@ covers a stolen unlocked screen less than a sealed item would. a user who
 does not accept this limit answers "No" to the Touch ID offer and types the
 password at each start.
 
-the Devices window of the GUI shows a device link code as text and as a QR
+the Settings window of the GUI shows a device link code as text and as a QR
 code. the toolkit needs a string that is not zeroized for the text, so the
 GUI copies the shown code into one. the copy can stay in freed memory. the
 terminal has the same limit, because the strings of ratatui are not

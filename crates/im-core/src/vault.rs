@@ -1,5 +1,5 @@
 use crate::mls::JsonCodec;
-use crate::profile_lock::ProfileLock;
+use crate::profile_lock::{ProfileLock, LOCK_FILE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -201,14 +201,51 @@ fn unwrap_key(path: &Path, password: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     ))
 }
 
+/// The directory holds files, and none of them is of a profile.
+#[derive(Debug)]
+pub struct NotAProfile;
+
+impl std::fmt::Display for NotAProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "The profile directory holds other files; \
+             choose an empty or a new directory",
+        )
+    }
+}
+
+impl std::error::Error for NotAProfile {}
+
+/// Whether `path` holds a profile. An empty directory, or one with only
+/// the lock file of a failed open, is a place for a new profile. A
+/// directory with one part of a profile is a (damaged) profile, so that
+/// nothing makes a new one over it.
+pub fn profile_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        // `open` refuses a file and a link and names the reason
+        Ok(meta) if !meta.is_dir() => return Ok(true),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let mut others = false;
+    for entry in fs::read_dir(path)? {
+        let name = entry?.file_name();
+        if name == "key.bin" || name == "vault.db" {
+            return Ok(true);
+        }
+        others |= name != LOCK_FILE;
+    }
+    ensure!(!others, NotAProfile);
+    Ok(false)
+}
+
 impl Vault {
     pub fn create(path: &Path, password: &[u8]) -> Result<Self> {
         ensure!((12..=1024).contains(&password.len()), "invalid password");
-        ensure!(!path.try_exists()?, "profile already exists");
-        ensure!(
-            fs::symlink_metadata(path).is_err(),
-            "unsafe profile path"
-        );
+        ensure!(!profile_exists(path)?, "profile already exists");
         let parent = path.parent().context("profile needs a parent")?;
         let parent = fs::canonicalize(parent)?;
         let name = path.file_name().context("profile needs a name")?;
@@ -216,11 +253,24 @@ impl Vault {
         let random: [u8; 16] = random_bytes()?;
         let staging =
             parent.join(format!(".im-stage-{}", hex::encode(random)));
+        // an empty directory: no other program may use it meanwhile
+        let lock = match fs::symlink_metadata(&destination) {
+            Ok(_) => Some(ProfileLock::acquire(&destination)?),
+            Err(_) => None,
+        };
         fs::DirBuilder::new().mode(0o700).create(&staging)?;
         let result = Self::create_staged(&staging, password);
         match result {
             Ok(()) => {
-                fs::rename(&staging, &destination)?;
+                if lock.is_some() {
+                    fs::remove_file(destination.join(LOCK_FILE))?;
+                }
+                // a directory that is not empty now stops the rename
+                if let Err(error) = fs::rename(&staging, &destination) {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err(error.into());
+                }
+                drop(lock);
                 File::open(&parent)?.sync_all()?;
                 Self::open(&destination, password)
             }
@@ -823,6 +873,42 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn an_empty_directory_is_a_place_for_a_new_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        assert!(!profile_exists(&path).unwrap());
+        fs::create_dir(&path).unwrap();
+        assert!(!profile_exists(&path).unwrap());
+        // the lock that a failed open of an older build left there
+        fs::write(path.join("profile.lock"), b"").unwrap();
+        assert!(!profile_exists(&path).unwrap());
+        drop(Vault::create(&path, PASSWORD).unwrap());
+        assert!(profile_exists(&path).unwrap());
+        drop(Vault::open(&path, PASSWORD).unwrap());
+        assert!(Vault::create(&path, PASSWORD).is_err());
+    }
+
+    #[test]
+    fn a_directory_with_other_files_is_no_profile_and_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("notes.txt"), b"mine").unwrap();
+        let error = profile_exists(&path).unwrap_err();
+        assert!(error.is::<NotAProfile>());
+        let error = Vault::create(&path, PASSWORD).err().unwrap();
+        assert!(error.is::<NotAProfile>());
+        let names: Vec<_> = fs::read_dir(&path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["notes.txt"]);
+        // a damaged profile is a profile: it is never made again
+        fs::write(path.join("vault.db"), b"").unwrap();
+        assert!(profile_exists(&path).unwrap());
     }
 
     #[test]

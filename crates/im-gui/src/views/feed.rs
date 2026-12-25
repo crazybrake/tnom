@@ -1016,12 +1016,15 @@ impl Feed {
         };
         let bottom = !place.scroller.read(cx).is_scrolled_up();
         let view = self.view;
+        let reading =
+            bottom && window.is_window_active() && !self.native_covered;
         self.bridge.update(cx, |bridge, _| {
             if let Some(state) = bridge.session.state.view_mut_of(view) {
                 state.at_bottom = bottom;
+                state.reading = reading;
             }
         });
-        if bottom && window.is_window_active() && !self.native_covered {
+        if reading {
             perform_quiet_in(
                 &self.bridge,
                 self.view,
@@ -1470,6 +1473,8 @@ fn ask_row(
     let mut row = div()
         .id(format!("ask-bar-{index}"))
         .flex()
+        // In a narrow window the reason and the buttons go under the text.
+        .flex_wrap()
         .items_center()
         .gap_2()
         .px_4()
@@ -1477,19 +1482,49 @@ fn ask_row(
         .text_sm()
         .bg(color.opacity(0.15))
         .text_color(color)
-        .child(div().flex_1().min_w_0().child(text));
+        .child(
+            div()
+                .debug_selector(|| "ask-text".into())
+                .flex_1()
+                .min_w(px(180.))
+                .child(text),
+        );
     match bar {
         AskBar::Asked | AskBar::Offered => {
             let no = if bar == AskBar::Asked { "Refuse" } else { "No" };
             let registered =
                 chat_registered(&state.snapshot.gateways, chat);
-            let off = ask_block(bar == AskBar::Asked, registered);
+            let asked = bar == AskBar::Asked;
+            let off = ask_block(asked, registered)
+                .map(str::to_owned)
+                .or_else(|| {
+                    asked.then(|| {
+                        im_app::text::accept_problem(&state.snapshot, chat)
+                    })?
+                });
             let accept =
                 button("ask-accept", "Accept", answer(id.clone(), true));
             row = row
-                .children(off.map(|reason| div().text_xs().child(reason)))
-                .child(accept.disabled(off.is_some()))
-                .child(button("ask-refuse", no, answer(id, false)));
+                .children(off.clone().map(|reason| {
+                    div()
+                        .debug_selector(|| "ask-reason".into())
+                        .max_w_full()
+                        .text_xs()
+                        .child(reason)
+                }))
+                .child(
+                    div()
+                        .debug_selector(|| "ask-buttons".into())
+                        .flex()
+                        .flex_none()
+                        .gap_2()
+                        .child(accept.disabled(off.is_some()))
+                        .child(button(
+                            "ask-refuse",
+                            no,
+                            answer(id, false),
+                        )),
+                );
         }
         AskBar::Waiting => {
             let cancel = Box::new(move || Action::CancelAskOf(id.clone()))
@@ -1641,12 +1676,89 @@ mod tests {
     use super::Feed;
     use crate::bridge::Bridge;
     use crate::model::feed::FeedRow;
-    use crate::model::fixtures::{chat, message};
+    use crate::model::fixtures::{chat, gateway, message};
     use crate::model::menu::MessageAction;
-    use gpui::{point, px, AppContext, TestAppContext};
+    use gpui::{point, px, size, AppContext, TestAppContext};
     use im_app::view::ViewId;
     use im_app::worker::Event;
     use im_core::client::Snapshot;
+
+    #[gpui::test]
+    fn an_ask_bar_keeps_its_text_readable_in_a_narrow_window(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut alpha = chat("a", "Alpha");
+        alpha.gateway = "box".into();
+        alpha.asks = vec![im_core::client::AskView {
+            id: im_wire::Fixed([1; 32]),
+            from: im_core::group::MemberId(im_wire::Fixed([2; 32])),
+            to: im_core::group::MemberId(im_wire::Fixed([3; 32])),
+            from_name: "bob".into(),
+            to_name: "me".into(),
+            pin: None,
+            end: None,
+            mine: false,
+            offer: false,
+            made_at: 0,
+        }];
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            has_self: true,
+            has_access: true,
+            chats: vec![alpha],
+            own_label: String::new(),
+            server: String::new(),
+            gateways: vec![im_core::client::GatewayView {
+                invite_balance: Some((0, 1_800_000_000)),
+                ..gateway(1, "box")
+            }],
+            last_chat: None,
+            code_warning: true,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
+            removed: false,
+            self_log_closed: false,
+            removal_lost: None,
+            returns: Vec::new(),
+            transfers: Vec::new(),
+            history: None,
+        }));
+        bridge
+            .session
+            .perform(im_app::action::Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            Feed::new(bridge, ViewId::MAIN, window, cx)
+        });
+        for width in [280., 360., 900., 1200.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+            let bounds = |name: &'static str, cx: &mut _| {
+                gpui::VisualTestContext::debug_bounds(cx, name)
+                    .unwrap_or_else(|| panic!("no {name} at {width}"))
+            };
+            let text = bounds("ask-text", cx);
+            let reason = bounds("ask-reason", cx);
+            let buttons = bounds("ask-buttons", cx);
+            assert!(text.size.width >= px(180.), "{width}: {text:?}");
+            assert!(text.size.height < px(60.), "{width}: {text:?}");
+            for part in [text, reason, buttons] {
+                assert!(part.right() <= px(width), "{width}: {part:?}");
+            }
+            assert!(!text.intersects(&reason), "{width}");
+            assert!(!text.intersects(&buttons), "{width}");
+            assert!(!reason.intersects(&buttons), "{width}");
+            if width == 1200. {
+                assert!(
+                    buttons.top() < text.bottom(),
+                    "{text:?} {reason:?} {buttons:?}"
+                );
+            }
+        }
+    }
 
     #[gpui::test]
     fn delete_for_all_waits_for_the_confirmation(cx: &mut TestAppContext) {

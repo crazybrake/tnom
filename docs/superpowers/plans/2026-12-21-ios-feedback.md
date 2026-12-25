@@ -67,11 +67,11 @@ activation stays bound to the document where it began.
 
 focused composer and Root checks, native contracts and UI checks on iOS
 17.5 and 26.4, and an actual-app local-peer send check pass. the peer
-received the exact multilingual text once; the keyboard stayed open. phone
-acceptance remains pending. own group-name removal passes a native form
-check and an existing core peer test; the live report remains open: the
-owner confirmed in the latest iPhone build that removal still fails.
-actual-app diagnosis follows the linked-device report below.
+received the exact multilingual text once; the keyboard stayed open. the
+owner accepted it on 2026-12-25 (#77). own group-name removal passes a
+native form check and an existing core peer test; the live report remains
+open: the owner confirmed in the latest iPhone build that removal still
+fails. actual-app diagnosis follows the linked-device report below.
 
 ## own group-name reset of 2026-12-24
 
@@ -120,8 +120,9 @@ bounds, clip viewport, active state and filter; inactive edit/submit is
 rejected. Back/Esc hides the inactive row, ordinary scrolling reveals or
 hides it, and the native pull recognizer dismisses active header search
 only. row sizes use matching rounded layout/virtual metrics. focused Rust,
-native and current-app checks pass; phone acceptance is pending. TLS
-version/provider migration remains deferred until after merge.
+native and current-app checks pass; the owner accepted the search on
+2026-12-25 (#78). TLS version/provider migration remains deferred until
+after merge.
 
 the owner later clarified an alternating pull toggle for the inactive row:
 second pull hides it, third reveals it. the owner explicitly deferred this

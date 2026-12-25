@@ -136,6 +136,53 @@ fn the_first_chat_opens_after_unlock() {
 }
 
 #[test]
+fn a_send_drops_spaces_and_empty_lines_at_both_ends() {
+    let typed = " \n\t\n  one  two\n\n  three \n \n";
+    let clean = "one  two\n\n  three";
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::Send(secret(typed)));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, draft), Command::Send(_, text)]
+            if draft.as_str() == clean && text.as_str() == clean
+    ));
+
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret(typed)));
+    let commands = state.dispatch(Action::PreviewSend(secret(typed)));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, draft), Command::PreviewSend(_, _, text)]
+            if draft.as_str() == clean && text.as_str() == clean
+    ));
+}
+
+#[test]
+fn a_send_of_only_spaces_and_empty_lines_does_nothing() {
+    let mut state = open(vec![chat("a", "ann")]);
+    assert!(state.dispatch(Action::Send(secret(" \n\t "))).is_empty());
+}
+
+#[test]
+fn the_size_limit_counts_the_text_without_its_outer_spaces() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let text = format!("  {}\n", "x".repeat(32768));
+    assert!(!state.dispatch(Action::Send(secret(&text))).is_empty());
+}
+
+#[test]
+fn a_code_with_outer_spaces_goes_after_one_confirm() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = real_code(false);
+    let typed = format!(" {code}\n");
+    assert!(state.dispatch(Action::Send(secret(&typed))).is_empty());
+    let commands = state.dispatch(Action::Send(secret(&typed)));
+    assert!(commands.iter().any(
+        |c| matches!(c, Command::Send(_, text) if text.as_str() == code)
+    ));
+}
+
+#[test]
 fn send_is_refused_for_a_changed_key_and_keeps_the_draft() {
     let mut changed = chat("a", "ann");
     changed.verification = Verification::KeyChanged;
@@ -293,6 +340,47 @@ fn a_failed_send_takes_the_text_back_to_the_composer() {
     assert_eq!(state.draft("a"), "hello");
     assert_eq!(state.take_composer_update().unwrap().as_str(), "hello");
     assert!(errored(&state));
+}
+
+#[test]
+fn a_stored_send_stays_queued_and_goes_with_the_next_snapshot() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::Send(secret("hello")));
+    state.take_composer_update();
+    state.apply(Event::SendStored("a".into(), secret("hello")));
+    assert_eq!(shown(&state), [("hello".into(), true, Delivery::Queued)]);
+    assert_eq!(state.draft("a"), "");
+    assert!(state.take_composer_update().is_none());
+    assert!(errored(&state));
+    // the same text again is a second message, not the stored one
+    state.dispatch(Action::Send(secret("hello")));
+    let mut sent = chat("a", "ann");
+    for id in ["one", "two"] {
+        let mut row = message("hello", true);
+        row.id = id.into();
+        row.delivery = Delivery::Queued;
+        sent.messages.push(row);
+    }
+    state.apply(Event::Sent(
+        "a".into(),
+        secret("hello"),
+        snapshot(vec![sent]),
+    ));
+    assert_eq!(shown(&state).len(), 2);
+}
+
+#[test]
+fn a_stored_phone_send_is_not_failed() {
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret("hello")));
+    state.dispatch(Action::PreviewSend(secret("hello")));
+    let id = state.send_previews("a")[0].message.id.clone();
+    state.apply(Event::PreviewStored("a".into(), id));
+    assert!(state.failed_sends("a").is_empty());
+    assert_eq!(state.send_previews("a").len(), 1);
+    state.apply(Event::Update(snapshot(vec![chat("a", "ann")]), false));
+    assert!(state.send_previews("a").is_empty());
+    assert!(state.failed_sends("a").is_empty());
 }
 
 #[test]
@@ -1629,12 +1717,27 @@ fn accept_with_no_invitation_left_fails_at_once() {
         invite_delayed: false,
         self_group: true,
     }];
-    state.apply(Event::Update(shot, true));
+    state.apply(Event::Update(shot.clone(), true));
     assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
     assert_eq!(
         notice(&state),
         "You have no invitations left on this server now"
     );
+    // a new ask does not offer an accept that cannot work
+    shot.gateways[0].invite_balance = Some((0, 1_800_000_000));
+    shot.chats[0].asks.push(ask_view("y", "eve", false, false));
+    state.apply(Event::Update(shot, true));
+    let shown = notice(&state).to_owned();
+    assert!(
+        shown.starts_with("eve asks for access to the server in "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("; the next one comes on 2027-01-15"),
+        "{shown}"
+    );
+    let hint = state.notice.as_ref().and_then(|notice| notice.hint);
+    assert_eq!(hint, Some("/access refuse"));
     // a refusal spends nothing
     let commands = state.dispatch(Action::AnswerAsk(None, false));
     assert!(matches!(&commands[..], [Command::AnswerAsk(_, _, false)]));

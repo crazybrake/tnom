@@ -40,6 +40,13 @@ a profile uses generic names `vault.db` and `key.bin`. its directory mode
 is 0700 and file modes are 0600. reject unsafe paths and symbolic links for
 private profile outputs instead of following them to another file.
 
+a missing path, an empty directory, and a directory that holds only
+`profile.lock` are places for a new profile (`profile_exists` in
+`im-core/src/vault.rs`). a directory with `key.bin` or `vault.db` is a
+profile, also when it is damaged: nothing makes a new one over it. a
+directory with only other files is refused (`NotAProfile`), and its files
+stay as they are.
+
 `profile.lock` is an empty file in the profile directory. `Vault::open`
 takes an exclusive advisory `flock` on it before the password check and
 keeps it while the vault is open, so that only one client (`tnom` or

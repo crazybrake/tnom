@@ -62,6 +62,7 @@ static void removeNotice(UNUserNotificationCenter *center) {
     [BGTaskScheduler.sharedScheduler submitTaskRequest:request
                                                error:nil];
 }
+- (BOOL)refreshing { return self.task != nil; }
 - (void)finish:(BOOL)success {
     [self.deadline invalidate];
     self.deadline = nil;

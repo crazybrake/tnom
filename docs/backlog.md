@@ -1956,8 +1956,11 @@ clearing"):
 request of 2026-12-03, again on 2026-12-10 (a full backup of the data of a
 person, and a restore on another device): a backup of all chats of a
 profile, and a restore from it later, for example when a person lost the
-phone and keeps the archive. out of release 0.1 ([release](release.md): 0.1
-has no backup of a profile).
+phone and keeps the archive. in the scope of release 0.1 since 2026-12-25
+([release](release.md)). the
+[draft design](superpowers/specs/2026-12-25-profile-backup-design.md) is
+the current text: the person comes back as the same person, with a new
+device, and it replaces the points below where they differ.
 
 what the archive holds and what a restore gives:
 

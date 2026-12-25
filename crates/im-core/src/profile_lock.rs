@@ -7,6 +7,9 @@ use std::{
     path::Path,
 };
 
+/// The name of the lock file in a profile.
+pub const LOCK_FILE: &str = "profile.lock";
+
 /// The profile is held by another client.
 #[derive(Debug)]
 pub struct ProfileBusy;
@@ -36,7 +39,7 @@ impl ProfileLock {
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(profile.join("profile.lock"))?;
+            .open(profile.join(LOCK_FILE))?;
         // SAFETY: the descriptor is valid while `file` lives.
         let rc = unsafe {
             libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)

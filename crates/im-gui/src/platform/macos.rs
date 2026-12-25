@@ -121,15 +121,15 @@ pub fn set_identity(name: &str) {
     NSProcessInfo::processInfo().setProcessName(&NSString::from_str(name));
 }
 
-/// The app menu: "About" shows the build, "Devices…" opens the
-/// Devices window of the active window, and Quit ends the app. The Edit
+/// The app menu: "About" shows the build, "Settings…" opens the
+/// Settings window of the active window, and Quit ends the app. The Edit
 /// menu gives the text keys and the emoji palette, as in each Mac app.
 pub fn set_menus(
     cx: &mut gpui::App,
     name: &str,
     about_title: &str,
     about: impl gpui::Action,
-    devices: impl gpui::Action,
+    settings: impl gpui::Action,
     emoji: impl gpui::Action,
     quit: impl gpui::Action,
 ) {
@@ -139,7 +139,7 @@ pub fn set_menus(
         gpui::Menu::new(name.to_owned()).items([
             MenuItem::action(about_title, about),
             MenuItem::separator(),
-            MenuItem::action("Devices…", devices),
+            MenuItem::action("Settings…", settings),
             MenuItem::separator(),
             MenuItem::action("Quit", quit),
         ]),

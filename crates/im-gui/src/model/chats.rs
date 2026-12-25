@@ -60,7 +60,7 @@ pub fn chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
             server_title: server_title(state, chat),
             title: clean_text(&chat.label),
             preview: preview(chat),
-            unread: chat.unread,
+            unread: state.shown_unread(chat),
             mark: mark(state, chat),
             group: chat.kind == GroupKind::Group,
         })
@@ -114,7 +114,7 @@ pub fn phone_chat_rows(state: &AppState, filter: &str) -> Vec<ChatRow> {
                 server_title: server_title(state, chat),
                 title,
                 preview: preview(chat),
-                unread: chat.unread,
+                unread: state.shown_unread(chat),
                 mark: mark(state, chat),
                 group: chat.kind == GroupKind::Group,
             })

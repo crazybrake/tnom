@@ -11,7 +11,15 @@ change. the state is of 2026-11-21. the file of each module is in the
 ## profiles and storage
 
 - one encrypted SQLCipher vault per profile: `im-core/src/vault.rs`.
-  `profile.lock` lets one client at a time open a profile.
+  `profile.lock` lets one client at a time open a profile. an empty
+  directory is a place for a new profile, and one with other files is
+  refused: `profile_exists` in `im-core/src/vault.rs`, used by `tnomd`, the
+  worker, and the session (tests:
+  `an_empty_directory_is_a_place_for_a_new_profile`,
+  `a_directory_with_other_files_is_no_profile_and_stays`,
+  `unlock_makes_a_profile_in_an_empty_directory`,
+  `setup_makes_a_profile_in_an_empty_directory`,
+  `setup_refuses_a_directory_with_other_files`).
 - SQLCipher keeps its memory locked (`cipher_memory_security`) and writes
   no log of its own: the build flag `SQLCIPHER_OMIT_DEFAULT_LOGGING` in
   `.cargo/config.toml` and `quiet_sqlcipher_log` in `vault.rs`. without
@@ -261,6 +269,14 @@ change. the state is of 2026-11-21. the file of each module is in the
 
 ## direct chats
 
+- an Info column closes when the window gets too narrow for it (`Shell`
+  render in `views/shell.rs`), so that it does not cover the chat. test:
+  `an_info_column_does_not_cover_the_chat_of_a_narrower_window`.
+- the GUI chat list shows no count for a chat that the person reads now:
+  its end is on screen in an active window (`ViewState.reading`,
+  `shown_unread` in `state.rs`). tests:
+  `a_message_in_the_chat_on_screen_shows_no_unread_count`,
+  `a_message_for_an_inactive_window_shows_its_unread_count`.
 - unread counts and first-unread positions exclude deleted texts in direct
   chats and groups. deletion does not advance the read marker. tests: state
   units `deleted_texts_do_not_count_as_unread` and
@@ -519,10 +535,19 @@ change. the state is of 2026-11-21. the file of each module is in the
 - `Problem::OldPeer`, `Problem::NoBudget` map `AccessProblem`; an empty
   invitation budget on `Issue` gives `NoBudget`. a grant that cannot be
   used ends the ask as `AskEnd::Unusable`.
+- the direct-chat Info shows an access action that is off as a disabled
+  button with its reason under it. test:
+  `an_access_action_that_is_off_is_a_button_with_its_reason`.
+- the bar of an ask (`ask_row` in `im-gui/src/views/feed.rs`) wraps in a
+  narrow window: the reason and the buttons go under the text. test:
+  `an_ask_bar_keeps_its_text_readable_in_a_narrow_window`.
 - the notice of a new ask or offer has a neutral text that names its chat
   ("NAME asks for access to the server in CHAT", "NAME offers you access in
   CHAT"); an answer in another chat names the chat of the ask, and an
-  accept with a balance of 0 fails before the worker
+  accept with a balance of 0 fails before the worker. with a balance of 0
+  the notice and the GUI bar say so, name the day of the next invitation,
+  and offer only the refusal (`accept_problem`, `budget_problem` in
+  `im-app/src/text.rs`, `REFUSE_HINT`)
   (`an_ask_in_another_chat_is_named_by_the_notice`,
   `accept_with_no_invitation_left_fails_at_once`). the command hint
   (`Notice.hint`, `ACCESS_HINT`) is shown only by the terminal view
@@ -1031,13 +1056,23 @@ change. the state is of 2026-11-21. the file of each module is in the
   the text to its chat as a queued own message (`WaitingSend`, ID
   `waiting-N`); each new snapshot keeps it until `Event::Sent` comes, and
   `Event::SendFailed` (the worker maps a failed `Command::Send` to it)
-  takes the text back to the composer. a send does not wait for another
-  action or a sync of the worker. tests: `im-app/tests/state.rs`
+  takes the text back to the composer. a snapshot that fails after the text
+  is in the outbox gives `Event::SendStored` (`Event::PreviewStored` on
+  iOS), not a failed send: the row stays queued until the next snapshot, so
+  that the person does not send the text twice. a send does not wait for
+  another action or a sync of the worker. tests: `im-app/tests/state.rs`
   (`a_sent_text_shows_at_once_and_clears_the_composer`,
   `a_sync_update_keeps_the_waiting_text`,
   `the_confirmed_text_takes_the_place_of_the_waiting_one`,
   `a_failed_send_takes_the_text_back_to_the_composer`,
-  `a_second_send_goes_at_once`).
+  `a_second_send_goes_at_once`,
+  `a_stored_send_stays_queued_and_goes_with_the_next_snapshot`,
+  `a_stored_phone_send_is_not_failed`) and `im-app/src/worker.rs`
+  (`a_failed_snapshot_after_a_send_is_not_a_failed_send`).
+- a message goes without the spaces and empty lines at its ends (`send` in
+  `state.rs`; the terminal, the GUI, and iOS use it). tests:
+  `a_send_drops_spaces_and_empty_lines_at_both_ends`,
+  `a_code_with_outer_spaces_goes_after_one_confirm`.
 - ordered profile lock: [session.rs](../crates/im-app/src/session.rs) hides
   state and cancels network waits. the worker saves pending writes before
   closing the vault. the session discards late events until
@@ -1082,7 +1117,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   (serde default true), `Client::set_code_warning`,
   `Snapshot.code_warning`. terminal: `/set` lists the settings,
   `/set code-warning on|off` changes it (example: `/set code-warning off`).
-  GUI: the switch "Warn before a code goes into a chat" in the Devices
+  GUI: the switch "Warn before a code goes into a chat" in the Settings
   window (`views/devices.rs`). with the setting off, a chat code and a
   right code go at once; a link code is still refused. tests:
   `im-app/tests/commands.rs` (`a_bare_code_of_any_*`,
@@ -1708,8 +1743,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   fifth (tests: `a_backoff_doubles_up_to_five_seconds_and_resets`,
   `a_lost_watcher_waits_at_most_six_seconds`,
   `a_server_back_after_eight_seconds_delivers_within_seven`,
-  `a_worker_that_starts_with_the_server_down_reaches_it_within_seven`).
-  nothing is sent on a watch connection while its `watch` waits.
+  `a_worker_that_starts_with_the_server_down_reaches_it_within_seven`). a
+  Tor that fails at once keeps these pauses too (tests:
+  `a_tor_that_fails_at_once_makes_no_burst_of_passes`,
+  `a_switch_to_a_tor_that_fails_at_once_makes_no_burst`). nothing is sent
+  on a watch connection while its `watch` waits.
 
 ## release data: schema versions and samples
 
@@ -2186,10 +2224,11 @@ protocol, stored state, or live acceptance marks.
   welcome by the self group; the new device starts its cursor and chain at
   the add and takes the tokens of the offer. access records go to each leaf
   of a person. tests: `im-evidence/tests/devices.rs`.
-- Devices window (stage 2, GUI): `im-gui/src/views/devices.rs`
-  (`DevicesSheet`: list, password, QR code and Copy, request with SAS, join
-  form), app menu "Devices…" in `platform/macos.rs`, the entry "Link to my
-  other device" in `views/feed.rs` for a new profile (`is_new_profile` in
+- Settings window (stage 2, GUI; "Devices" before 2026-12-25):
+  `im-gui/src/views/devices.rs` (`DevicesSheet`: list, password, QR code
+  and Copy, request with SAS, join form), app menu "Settings…" in
+  `platform/macos.rs`, the entry "Link to my other device" in
+  `views/feed.rs` for a new profile (`is_new_profile` in
   `views/onboarding.rs`). the code, QR code, and password go away when the
   window closes or the code expires. tests: `views/devices.rs`.
 - terminal panels (stage 2): `draw_devices` in `im-tui/src/view/panels.rs`
@@ -2245,7 +2284,7 @@ protocol, stored state, or live acceptance marks.
   screens: while the history comes, the moved line says "Older messages are
   coming from DEVICE" (`names::coming_line`, `Snapshot::history`,
   `HistoryView`); a failed move says "Older messages could not be moved",
-  and the Devices window of `tnom-gui` shows "Get older messages"
+  and the Settings window of `tnom-gui` shows "Get older messages"
   (`older-messages`), and `/device history` in the terminal does the same
   (`Action::AskHistory`, `Command::AskHistory`). tests: `names.rs`
   (`the_coming_line_names_the_device`, `the_failed_line_has_its_text`),
@@ -2344,9 +2383,12 @@ protocol, stored state, or live acceptance marks.
   `TorChoice`); the worker saves it and does not restart Tor again. rule: a
   retained foreground resume also restarts a running Tor directly through
   `tor-status`, preserving the bridge choice. repeated active notifications
-  leave it alone. rule: a sleep of the computer restarts a running Tor
-  (`SleepWatch`, `Tor::restart`, `SLEPT_AFTER` in `im-app/src/tor.rs`);
-  unit tests `a_wake_restarts_a_running_tor_with_its_bridges`,
+  leave it alone. rule: a network pause stops Tor until the resume
+  (`Tor::pause`, `Tor::resume`, `Session::set_network_active`; test
+  `a_network_pause_stops_tor_until_the_resume`). rule: a sleep of the
+  computer restarts a running Tor (`SleepWatch`, `Tor::restart`,
+  `SLEPT_AFTER` in `im-app/src/tor.rs`); unit tests
+  `a_wake_restarts_a_running_tor_with_its_bridges`,
   `a_gap_of_the_wall_clock_is_a_sleep`. tests: `im-app` worker tests
   (`an_onion_server_is_reached_through_the_dialer`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,
@@ -2383,7 +2425,7 @@ protocol, stored state, or live acceptance marks.
   `a_direct_tor_that_moves_or_is_ready_stays`. native iOS opts out through
   `Session::set_automatic_tor_bridges(false)`; test
   `disabled_bridge_fallback_keeps_direct_tor_after_a_stall`.
-- macOS: `im-gui/src/views/tor.rs`, the Tor section in Devices; the
+- macOS: `im-gui/src/views/tor.rs`, the Tor section in Settings; the
   progress of Tor on the screen "Opening the profile";
   `scripts/build-pt.sh` builds the bridge programs, `scripts/sign-gui.sh`
   puts them into the app. tests:

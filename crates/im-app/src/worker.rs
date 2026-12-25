@@ -3450,7 +3450,10 @@ mod tests {
             events.recv_timeout(Duration::from_secs(4)).unwrap(),
             Event::Update(..)
         ) {}
-        assert!(dialed.try_iter().count() > 0);
+        // the dial runs on a thread of its own, so the update can come
+        // before the listener sees it
+        dialed.recv_timeout(Duration::from_secs(4)).unwrap();
+        dialed.try_iter().for_each(drop);
         let started = Instant::now();
         commands
             .send(Command::PreviewSend(

@@ -391,7 +391,9 @@ fn measure_while_fetch_waits() -> Result<DuringFetch> {
     let mut session = Session::new(stalled.profile(), false)?;
     session.perform(Action::Unlock { password: password(), setup: None });
     ensure!(wait(&mut session, is_open), "profile did not open");
+    step("open");
     reached.recv_timeout(Duration::from_secs(5))?;
+    step("first fetch");
     let started = Instant::now();
     for (id, text) in
         [(&first, "first payload"), (&second, "second payload")]

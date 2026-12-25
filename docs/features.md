@@ -1077,6 +1077,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `the_match_of_the_line_stays_in_the_list`), `im-tui/tests/keys.rs`
   (`tab_and_shift_tab_complete`), and `im-tui/src/app.rs`
   (`tab_goes_through_the_matches_of_each_argument`).
+- the own name of a sender goes on in the next line of the bubble and is
+  never cut: its end can hold the mark "!" of a name that another member
+  uses (`views/feed.rs`, `a_long_own_name_stays_in_the_bubble`).
 - a sent text shows at once: `AppState::send` clears the composer and adds
   the text to its chat as a queued own message (`WaitingSend`, ID
   `waiting-N`); each new snapshot keeps it until `Event::Sent` comes, and

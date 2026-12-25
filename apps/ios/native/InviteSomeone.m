@@ -1,5 +1,6 @@
 #import <CoreImage/CoreImage.h>
 #import "InviteSomeone.h"
+#import "LimitedField.h"
 
 @interface ImInviteField : UITextField
 @property(nonatomic, weak) UIViewController *page;
@@ -500,6 +501,11 @@
     [self.table layoutIfNeeded];
     CGRect rect = [field convertRect:field.bounds toView:self.table];
     [self.table scrollRectToVisible:CGRectInset(rect, 0, -8) animated:YES];
+}
+- (BOOL)textField:(UITextField *)field
+    shouldChangeCharactersInRange:(NSRange)range
+                replacementString:(NSString *)string {
+    return ImLimitEdit(field, range, string, 64);
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [self primary];

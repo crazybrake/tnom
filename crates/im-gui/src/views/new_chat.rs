@@ -1,6 +1,8 @@
 //! The chat list's plus menu, its forms, and the generated invitation.
 //! Codes stay in zeroized memory here.
 mod servers;
+use super::limited::{limited, MAX_FIELD};
+use super::name_input;
 use super::onboarding::Fields;
 use super::{
     buttons, form_button, form_input, layer, nothing, perform_in,
@@ -32,7 +34,7 @@ use im_app::view::ViewId;
 use im_core::client::{
     preview_code, AccessProblem, CodePreview, NewDirect,
 };
-use im_core::group::extension::valid_note;
+use im_core::group::extension::{valid_note, MAX_TITLE};
 use im_core::group::valid_title;
 use std::rc::Rc;
 use zeroize::Zeroizing;
@@ -97,23 +99,23 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) -> Self {
         let field = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_FIELD, window, cx)
                 .masked(true)
                 .placeholder(format!("{}...", im_wire::envelope::PREFIX))
         });
         let title = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Group title")
+            limited(MAX_TITLE, window, cx).placeholder("Group title")
         });
         let note = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_TITLE, window, cx)
                 .placeholder("Note for the approver (optional)")
         });
         let chat_name = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_TITLE, window, cx)
                 .placeholder("Chat name, only on this device")
         });
         let chat_note = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_TITLE, window, cx)
                 .placeholder("Note for the receiver (optional)")
         });
         let subscriptions = vec![
@@ -1007,7 +1009,7 @@ impl NewChat {
             .children(group.then(|| {
                 div()
                     .debug_selector(|| "join-note".into())
-                    .child(form_input(&self.note, cx))
+                    .child(name_input(&self.note, MAX_TITLE, cx))
             }))
             .children(
                 note_problem.map(|text| {
@@ -1080,8 +1082,8 @@ impl NewChat {
             typed_problem("note", &self.chat_note.read(cx).value())
                 .map(|text| field_problem("chat-note-problem", text, cx));
         let card = sheet(title, cx).when(phone, |card| {
-            card.child(form_input(&self.chat_name, cx))
-                .child(form_input(&self.chat_note, cx))
+            card.child(name_input(&self.chat_name, MAX_TITLE, cx))
+                .child(name_input(&self.chat_note, MAX_TITLE, cx))
                 .child(self.invitation_choice(cx))
         });
         let card = card
@@ -1093,8 +1095,12 @@ impl NewChat {
                  note before the chat starts. The code is made{server}."
             ),
                 ))
-                .child(form_input(&self.chat_name, cx))
-                .child(form_input(&self.chat_note, cx))
+                .child(name_input(&self.chat_name, MAX_TITLE, cx))
+                .child(name_input(
+                    &self.chat_note,
+                    MAX_TITLE,
+                    cx,
+                ))
             })
             .children(name_problem)
             .children(note_problem)
@@ -1209,7 +1215,7 @@ impl NewChat {
         let title = if phone { "Create group" } else { "New group" };
         let field = div()
             .debug_selector(|| "group-title-input".into())
-            .child(form_input(&self.title, cx));
+            .child(name_input(&self.title, MAX_TITLE, cx));
         let create = |cx: &Context<Self>| {
             form_button("group-create", cx)
                 .debug_selector(|| "group-create".into())
@@ -1891,39 +1897,41 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_long_note_shows_why_the_button_is_off(cx: &mut TestAppContext) {
-        let (view, bridge, cx) = phone_view(cx, true);
+    fn a_field_takes_no_more_than_its_limit(cx: &mut TestAppContext) {
+        use gpui_component::input::Paste;
+        let (view, _, cx) = phone_view(cx, true);
         choose_new_item(&view, "actions-invite", cx);
-        let type_note = |note: String, cx: &mut VisualTestContext| {
+        let note = view.read_with(cx, |view, _| view.chat_note.clone());
+        let paste = |text: String, cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
-                view.update(cx, |view, cx| {
-                    view.chat_name.update(cx, |f, cx| {
-                        f.set_value("Ann", window, cx);
-                    });
-                    view.chat_note.update(cx, |f, cx| {
-                        f.set_value(note, window, cx);
-                    });
-                    cx.notify();
-                });
+                note.update(cx, |field, cx| field.focus(window, cx));
             });
             cx.run_until_parked();
+            cx.update(|window, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                    text,
+                ));
+                window.dispatch_action(Box::new(Paste), cx);
+            });
+            cx.run_until_parked();
+            note.read_with(cx, |field, _| field.value().to_string())
         };
-        let ready = |cx: &mut VisualTestContext| {
-            view.read_with(cx, |view, cx| {
-                view.new_chat_input(cx).is_some()
-            })
-        };
-        type_note("a".repeat(65), cx);
-        assert!(cx.debug_bounds("chat-note-problem").is_some());
-        assert!(!ready(cx));
-        type_note("a".repeat(64), cx);
+        // a paste of megabytes puts in the part that fits
+        assert_eq!(paste("я".repeat(2_000_000), cx), "я".repeat(32));
+        // a full field takes no more, from a paste or a key
+        assert_eq!(paste("abc".into(), cx), "я".repeat(32));
+        cx.simulate_input("x");
+        let now = note.read_with(cx, |field, _| field.value().to_string());
+        assert_eq!(now, "я".repeat(32));
+        cx.simulate_keystrokes("backspace");
+        cx.simulate_input("xyz");
+        let now = note.read_with(cx, |field, _| field.value().to_string());
+        assert_eq!(now, format!("{}xy", "я".repeat(31)));
         assert!(cx.debug_bounds("chat-note-problem").is_none());
-        assert!(ready(cx));
-        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
     }
 
     #[gpui::test]
-    fn a_long_join_note_keeps_the_sheet_and_the_text(
+    fn a_bad_join_note_keeps_the_sheet_and_the_text(
         cx: &mut TestAppContext,
     ) {
         let (view, bridge, cx) = phone_view(cx, false);
@@ -1935,11 +1943,11 @@ mod tests {
                     cx,
                 );
                 view.note.update(cx, |f, cx| {
-                    f.set_value("a".repeat(65), window, cx)
+                    f.set_value("a\u{202e}b", window, cx)
                 });
                 view.accept(window, cx);
                 assert!(view.joining);
-                assert_eq!(view.note.read(cx).value().len(), 65);
+                assert_eq!(view.note.read(cx).value(), "a\u{202e}b");
                 cx.notify();
             });
         });

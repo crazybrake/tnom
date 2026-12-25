@@ -362,12 +362,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_note_round_trips_in_a_direct_code`,
   `a_note_round_trips_in_a_personal_code`; `im-app/tests/commands.rs`
   `contact_takes_a_name_and_a_note`; `im-gui`
-  `new_chat_asks_for_a_name_first`. `typed_problem` (`im-app/src/text.rs`)
-  gives the reason of a bad name, title, or note; the sheets show it under
-  the fields, and the terminal in its notice:
-  `a_long_note_shows_why_the_button_is_off`,
-  `a_long_join_note_keeps_the_sheet_and_the_text`, and
-  `a_long_note_is_refused_with_its_length` (`im-app/tests/state.rs`).
+  `new_chat_asks_for_a_name_first`. a field takes no text above its limit:
+  `limited` stops keys and `cut_paste` cuts a paste at a whole character
+  (`im-gui/src/views/limited.rs`, used through `name_input`); a field with
+  no smaller limit has 64 KiB. native iOS fields use `ImLimitEdit`
+  (`apps/ios/native/LimitedField.h`). a paste that makes a message above
+  32768 bytes is refused with a reason (`Composer::too_long`, not in the
+  native iOS composer). `typed_problem` (`im-app/src/text.rs`) gives the
+  reason for a character that is not allowed, and in the terminal also for
+  the length. tests: `a_field_takes_no_more_than_its_limit`,
+  `a_bad_join_note_keeps_the_sheet_and_the_text`,
+  `a_paste_above_the_limit_of_a_message_is_refused`,
+  `a_long_note_is_refused_with_its_length` (`im-app/tests/state.rs`),
+  `testLimitedFieldCutsAPasteAtAWholeCharacter`, and
+  `testInvitationNoteStopsAtItsLimit`.
 - screens of a personal invitation: `/contact access`
   (`Action::ContactAccess`, `Command::CreateInvitation`,
   `Client::create_invitation_on` on the selected server,

@@ -1,4 +1,5 @@
 #import "GroupCreation.h"
+#import "LimitedField.h"
 #import <CoreImage/CoreImage.h>
 
 @interface ImCreationField : UITextField
@@ -229,6 +230,11 @@
             [self.tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, self.aliasPage ? 2 : 1)] withRowAnimation:UITableViewRowAnimationNone];
         } else [self.tableView reloadData];
     }
+}
+- (BOOL)textField:(UITextField *)field
+    shouldChangeCharactersInRange:(NSRange)range
+                replacementString:(NSString *)string {
+    return ImLimitEdit(field, range, string, 64);
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)textField { [self primary]; return NO; }
 - (void)primary {

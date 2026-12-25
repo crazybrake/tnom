@@ -50,4 +50,5 @@ void im_ios_settings_close(uint64_t token);
 - (NSArray<NSDictionary *> *)rows;
 - (void)select:(NSDictionary *)row;
 - (void)refresh;
+- (NSUInteger)limitOf:(UITextField *)field;
 @end

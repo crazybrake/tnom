@@ -278,7 +278,8 @@ without it is allowed only with one eligible server. examples:
    the local name of the chat and stays on this device. NOTE is optional;
    the other person sees it before they accept, and their chat starts with
    it as its name. a name and a note have at most 64 bytes (64 Latin or 32
-   Cyrillic letters); above it, the client says how long the text is.
+   Cyrillic letters); the fields of the macOS and iOS clients take no more,
+   and a longer paste is cut; the terminal says how long the text is.
    `/contact` with no name shows the usage.
 2. the other person runs `/join CODE`. the first Enter shows what the code
    names ("A direct chat, note: NOTE" or "Group: TITLE") and the own note;

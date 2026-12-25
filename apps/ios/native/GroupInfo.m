@@ -1,4 +1,5 @@
 #import "GroupInfo.h"
+#import "LimitedField.h"
 #import <CoreImage/CoreImage.h>
 
 NSString *ImInvitationSummary(NSString *code) {
@@ -232,6 +233,11 @@ NSString *ImInvitationSummary(NSString *code) {
         } else
             [self goBack];
     }
+}
+- (BOOL)textField:(UITextField *)field
+    shouldChangeCharactersInRange:(NSRange)range
+                replacementString:(NSString *)string {
+    return ImLimitEdit(field, range, string, self.formCode == 53 ? 8 : self.formCode == 51 ? 32 : 64);
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     if (self.fields.count == 2 && field == self.fields.firstObject) {

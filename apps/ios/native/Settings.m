@@ -1,4 +1,5 @@
 #import "Settings.h"
+#import "LimitedField.h"
 #import "SettingsDevices.h"
 #import "Background.h"
 
@@ -787,6 +788,14 @@ static id Value(NSDictionary *data, NSString *key) {
 - (void)warning:(UISwitch *)control {
     if (![self.owner run:@{@"op":@"code_warning", @"on":@(control.on)}])
         [self refresh];
+}
+- (BOOL)textField:(UITextField *)field
+    shouldChangeCharactersInRange:(NSRange)range
+                replacementString:(NSString *)string {
+    return ImLimitEdit(field, range, string, [self limitOf:field]);
+}
+- (NSUInteger)limitOf:(UITextField *)field {
+    return field == self.serverAlias ? 64 : 64 * 1024;
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     if (field == self.bridgeLine) [self addBridge];

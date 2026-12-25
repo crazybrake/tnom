@@ -30,6 +30,17 @@ impl Composer {
         self.walking
     }
 
+    /// Refuses a paste that makes a text of `length` bytes, above the
+    /// limit of a message. A part of a text is worse than none here.
+    pub fn too_long(&mut self, length: usize) -> bool {
+        let long = length > im_wire::MAX_TEXT;
+        if long {
+            self.refused =
+                Some("The text is too long for a message (32768 bytes)");
+        }
+        long
+    }
+
     /// Adds a pasted text at the end. A device link code never goes
     /// into `text`; another code stays there, and the send asks first.
     pub fn paste(&mut self, text: &str) -> PasteResult {
@@ -286,5 +297,15 @@ mod tests {
         let mut composer = with("a");
         composer.newline();
         assert_eq!(composer.text.as_str(), "a\n");
+    }
+
+    #[test]
+    fn a_paste_above_the_limit_of_a_message_is_refused() {
+        let mut composer = Composer::default();
+        assert!(!composer.too_long(im_wire::MAX_TEXT));
+        assert_eq!(composer.refused, None);
+        assert!(composer.too_long(im_wire::MAX_TEXT + 1));
+        assert!(composer.refused.is_some());
+        assert_eq!(composer.text.as_str(), "");
     }
 }

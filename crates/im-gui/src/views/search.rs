@@ -151,7 +151,8 @@ impl SearchBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search in the chat")
+            super::limited::limited(super::limited::MAX_FIELD, window, cx)
+                .placeholder("Search in the chat")
         });
         let subscriptions = vec![
             cx.observe(&bridge, |this, _, cx| {

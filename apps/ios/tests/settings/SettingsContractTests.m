@@ -1,5 +1,6 @@
 #import <XCTest/XCTest.h>
 #import "../../native/Settings.h"
+#import "../../native/LimitedField.h"
 extern ImSettings *fixtureSettings;
 extern UINavigationController *fixtureNavigation;
 extern NSMutableDictionary *fixtureData;
@@ -31,6 +32,23 @@ void FixtureReset(void);
     [self waitForExpectations:@[ready] timeout:5];
 }
 - (void)tearDown { [fixtureSettings close]; [self waitForRoot]; }
+- (void)testLimitedFieldCutsAPasteAtAWholeCharacter {
+    UITextField *field = [UITextField new];
+    field.text = @"ab";
+    XCTAssertTrue(ImLimitEdit(field, NSMakeRange(2, 0), @"cd", 4));
+    XCTAssertEqualObjects(field.text, @"ab");
+    // a Cyrillic letter has two bytes: one fits into three
+    XCTAssertFalse(ImLimitEdit(field, NSMakeRange(1, 0), @"яяя", 5));
+    XCTAssertEqualObjects(field.text, @"aяb");
+    XCTAssertFalse(ImLimitEdit(field, NSMakeRange(3, 0), @"👨‍👩‍👧", 5));
+    XCTAssertEqualObjects(field.text, @"aяb");
+    XCTAssertTrue(ImLimitEdit(field, NSMakeRange(0, 1), @"", 2));
+    NSString *large = [@"" stringByPaddingToLength:2000000
+                                        withString:@"x"
+                                   startingAtIndex:0];
+    XCTAssertFalse(ImLimitEdit(field, NSMakeRange(0, 3), large, 64));
+    XCTAssertEqual(field.text.length, 64u);
+}
 - (void)testSettingsUsesGroupedNavigationAndRetainsItsController {
     [fixtureSettings openSource:42];
     XCTAssertTrue(fixtureSettings.isShowing);

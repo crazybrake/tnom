@@ -246,17 +246,16 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     XCTAssertLessThanOrEqual(CGRectGetMaxY(note.frame),
         CGRectGetMinY(self.app.keyboards.firstMatch.frame) + 1);
 }
-- (void)testInvitationLongNoteExplainsDisabledCreate {
+- (void)testInvitationNoteStopsAtItsLimit {
     [self nameInvitation];
     [self chooseInvitationServer:1];
     XCUIElement *note = self.app.textFields[@"invite-note-input"];
+    NSString *full = @"0123456789012345678901234567890123456789"
+                     @"012345678901234567890123";
     [note tap];
-    [note typeText:@"0123456789012345678901234567890123456789"
-                   @"0123456789012345678901234"];
-    XCTAssertFalse(self.app.buttons[@"invite-primary"].enabled);
-    [self.app.tables.firstMatch swipeUp];
-    XCTAssertTrue(
-        self.app.staticTexts[@"The note is too long: at most 64 bytes."].exists);
+    [note typeText:[full stringByAppendingString:@"45"]];
+    XCTAssertEqualObjects(note.value, full);
+    XCTAssertTrue(self.app.buttons[@"invite-primary"].enabled);
 }
 - (void)testInvitationOneServerIsSelected {
     XCTAssertEqualObjects(

@@ -2,6 +2,7 @@
 //! sections that the own rights allow. The rules are in
 //! `model::members`; this file draws them and performs the actions.
 use super::info::InfoPanel;
+use super::name_input;
 use super::theme;
 use super::{
     buttons, deferred_window_layer, field_row, form_button, form_input,
@@ -31,6 +32,7 @@ use im_app::commands::{
 use im_app::text::clean_text;
 use im_app::time::day;
 use im_core::client::{AccessProblem, ChatView, GroupProblem};
+use im_core::group::extension::{MAX_OWN_NAME, MAX_TITLE};
 use im_core::group::{GroupKind, InviteKind};
 use im_core::group::{MemberId, Rights, Role};
 
@@ -499,7 +501,7 @@ impl InfoPanel {
             .when(!found.own, |card| {
                 card.child(small("Alias, only on this device".into()))
                     .child(field_row(
-                        form_input(&self.alias, cx),
+                        name_input(&self.alias, MAX_OWN_NAME, cx),
                         form_button("sheet-alias", cx)
                             .debug_selector(|| "sheet-alias".into())
                             .label("Set")
@@ -1449,7 +1451,7 @@ impl InfoPanel {
             let card = sheet("Rename", cx)
                 .debug_selector(|| "group-title-sheet".into())
                 .child("For all members")
-                .child(form_input(&self.title, cx))
+                .child(name_input(&self.title, MAX_TITLE, cx))
                 .child(
                     buttons(cx)
                         .when(!crate::mobile::is_phone(cx), |row| {
@@ -1635,7 +1637,7 @@ impl InfoPanel {
                         .child("Only on this device. Empty removes it."),
                 )
                 .child(field_row(
-                    form_input(&self.alias, cx),
+                    name_input(&self.alias, MAX_OWN_NAME, cx),
                     form_button("alias-set", cx)
                         .primary()
                         .label("Set")

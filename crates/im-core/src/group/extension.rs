@@ -16,7 +16,8 @@ pub const MAX_TITLE: usize = 64;
 pub const MEMBER_EXTENSION_TYPE: u16 = 0xF0A3;
 // Version two remains reserved for the experimental revisioned writer.
 const MEMBER_VERSION: u16 = 1;
-const MAX_OWN_NAME: usize = 32;
+/// The limit of an own name, an alias, and a device name.
+pub const MAX_OWN_NAME: usize = 32;
 
 /// A name readable by deployed clients, with optional device ordering.
 /// Another person cannot rewrite this leaf and drop its revision.

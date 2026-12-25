@@ -4,6 +4,8 @@
 @interface ImBackground : NSObject
 @property(nonatomic, readonly) BOOL enabled;
 @property(nonatomic, assign) BOOL retained;
+// A background check runs now and needs the full poll rate.
+@property(nonatomic, readonly) BOOL refreshing;
 @property(nonatomic, strong) NSURL *profileRoot;
 @property(nonatomic, weak) UIViewController *presenter;
 - (void)registerTasks;

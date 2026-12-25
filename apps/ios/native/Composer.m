@@ -19,6 +19,7 @@
 @property(nonatomic, assign) BOOL measureDirty;
 @property(nonatomic, assign) BOOL restoreFocus;
 @property(nonatomic, assign) BOOL keyboardInput;
+@property(nonatomic, assign) BOOL cleared;
 - (BOOL)allowPaste:(NSString *)text;
 - (void)history:(BOOL)older;
 - (void)tab:(BOOL)backward;
@@ -173,6 +174,7 @@ static UIColor *composerColor(const float rgba[4]) {
         self.updating = YES;
         [self.input unmarkText];
         self.input.text = text;
+        self.cleared = NO;
         self.measureDirty = YES;
         self.input.selectedRange = NSMakeRange(text.length, 0);
         [self.input.undoManager removeAllActions];
@@ -202,6 +204,7 @@ static UIColor *composerColor(const float rgba[4]) {
     self.input.layer.cornerRadius = MIN(22, next.height / 2);
     [self updateBorder];
     self.input.hidden = NO;
+    self.cleared = NO;
     self.sendButton.frame = CGRectMake(next.sendX, next.sendY,
         next.sendWidth, next.sendHeight);
     self.sendButton.hidden = next.sendWidth <= 0 || next.sendHeight <= 0;
@@ -249,7 +252,9 @@ static UIColor *composerColor(const float rgba[4]) {
             [self event:2 text:self.input.text];
         }
     }
-    if (clear) {
+    // The host polls while it is inactive: clear one time, not each poll.
+    if (clear && !self.cleared) {
+        self.cleared = YES;
         self.updating = YES;
         [self.input unmarkText];
         self.input.text = @"";

@@ -242,6 +242,11 @@ impl Session {
         self.outbox.push_back(Command::Lock);
         self.locking = true;
         self.awaiting_resume = None;
+        // The next unlock starts with an active network, so a pause must
+        // not outlive the lock.
+        if !self.network_active {
+            self.tor.resume();
+        }
         self.network_active = true;
         self.cancellation.cancel();
         self.state.apply(Event::Locked);
@@ -262,8 +267,14 @@ impl Session {
         if active != self.network_active {
             self.network_generation =
                 self.network_generation.wrapping_add(1);
-            if active && matches!(self.state.phase, Phase::Open) {
+            // Tor follows the network in each phase: a pause with no
+            // resume after it would keep Tor off.
+            if active {
                 self.tor.resume();
+            } else {
+                self.tor.pause();
+            }
+            if active && matches!(self.state.phase, Phase::Open) {
                 self.state.connection_pending = true;
                 self.awaiting_resume = Some(self.network_generation);
             }

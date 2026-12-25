@@ -70,6 +70,8 @@ struct State {
     dialer: Option<Arc<dyn OnionDialer>>,
     /// Why the last Tor could not be made.
     failure: Option<String>,
+    /// The network is paused: no dial makes a Tor.
+    paused: bool,
     /// The best progress of the Tor with no bridge, and since when.
     progress: Option<(u8, Instant)>,
 }
@@ -158,6 +160,22 @@ impl Tor {
         true
     }
 
+    /// The app went to the background: a running Tor stops, and none
+    /// starts before `resume`. A bootstrap goes on without a dial, so a
+    /// canceled dial alone does not end it.
+    pub(crate) fn pause(&self) {
+        let mut state = self.state();
+        state.paused = true;
+        state.stop();
+    }
+
+    /// The app is back: a Tor from before stops, and the next dial makes
+    /// a new one with the same bridges.
+    pub(crate) fn resume(&self) {
+        self.state().paused = false;
+        self.restart();
+    }
+
     /// The profile closed: Tor stops and forgets it.
     pub(crate) fn close(&self) {
         let mut state = self.state();
@@ -207,18 +225,24 @@ impl Tor {
         None
     }
 
-    /// The Tor of the dial is still the current one.
+    /// The Tor of the dial is still the current one, or no other one may
+    /// take its place now.
     fn current(&self, dialer: &Arc<dyn OnionDialer>) -> bool {
-        self.state()
-            .dialer
-            .as_ref()
-            .is_some_and(|now| Arc::ptr_eq(now, dialer))
+        let state = self.state();
+        state.paused
+            || state
+                .dialer
+                .as_ref()
+                .is_some_and(|now| Arc::ptr_eq(now, dialer))
     }
 
     fn dialer(&self) -> Result<Arc<dyn OnionDialer>> {
         let mut state = self.state();
         if let Some(dialer) = &state.dialer {
             return Ok(dialer.clone());
+        }
+        if state.paused {
+            return Err(anyhow::Error::new(TorNotReady));
         }
         let dirs = state
             .dirs

@@ -709,6 +709,7 @@ const TOR_STATUS_EVERY: Duration = Duration::from_millis(250);
 /// of the old one; a dial that waits then goes to the new Tor.
 enum TorControl {
     Choose(Bridges),
+    Pause,
     Resume,
 }
 
@@ -729,6 +730,11 @@ impl TorChoice {
             tor.automatic_fallback
                 .store(enabled, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// Stop Tor for the background, also while the worker is busy.
+    pub(crate) fn pause(&self) {
+        let _ = self.choices.send(TorControl::Pause);
     }
 
     /// Wake Tor independently of a worker blocked in an old dial.
@@ -781,8 +787,9 @@ pub(crate) fn spawn_tor(
                                 tor.choose(bridges)
                             }
                             TorControl::Resume => {
-                                tor.restart();
+                                tor.resume();
                             }
+                            TorControl::Pause => tor.pause(),
                         }
                         true
                     }
@@ -3209,6 +3216,71 @@ mod tests {
             made.bridges(1),
             Bridges::Off,
             "resume changed the user's bridge mode"
+        );
+    }
+
+    #[test]
+    fn a_network_pause_stops_tor_until_the_resume() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let cancellation = Cancellation::default();
+        let (commands, events, choice) = spawn_tor(
+            cancellation.clone(),
+            made.factory(served.address, true),
+        )
+        .unwrap();
+        let path = served.root.path().join("a");
+        commands
+            .send(Command::Unlock {
+                path: path.clone(),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        let mut session = crate::session::Session::test_with_worker(
+            path,
+            commands,
+            events,
+            choice,
+            cancellation,
+        );
+        let run =
+            |session: &mut crate::session::Session,
+             most: u64,
+             done: &dyn Fn(&crate::session::Session) -> bool| {
+                let until = Instant::now() + Duration::from_millis(most);
+                while Instant::now() < until && !done(session) {
+                    session.tick();
+                    thread::sleep(Duration::from_millis(20));
+                }
+                done(session)
+            };
+        assert!(run(&mut session, 6000, &|s| s.state.online == Some(true)));
+        assert_eq!(made.count(), 1);
+        session.set_network_active(false);
+        let stopped = made.tor(0);
+        assert!(
+            run(&mut session, 3000, &|_| stopped.stopped.load(SeqCst)),
+            "Tor runs in the background"
+        );
+        // nothing makes a new Tor while the network is paused
+        run(&mut session, 2500, &|_| false);
+        assert_eq!(made.count(), 1, "a pause started a new Tor");
+        session.set_network_active(true);
+        assert!(run(&mut session, 6000, &|_| made.count() == 2));
+        // a lock right after a pause must not leave Tor paused
+        session.set_network_active(false);
+        session.lock();
+        assert!(run(&mut session, 6000, &|s| !s.is_locking()));
+        session.perform(crate::action::Action::Unlock {
+            password: String::from_utf8(PASSWORD.to_vec()).unwrap().into(),
+            setup: None,
+        });
+        assert!(
+            run(&mut session, 8000, &|_| made.count() == 3),
+            "Tor stayed paused after the unlock"
         );
     }
 

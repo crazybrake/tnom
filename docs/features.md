@@ -2364,9 +2364,12 @@ protocol, stored state, or live acceptance marks.
   `TorChoice`); the worker saves it and does not restart Tor again. rule: a
   retained foreground resume also restarts a running Tor directly through
   `tor-status`, preserving the bridge choice. repeated active notifications
-  leave it alone. rule: a sleep of the computer restarts a running Tor
-  (`SleepWatch`, `Tor::restart`, `SLEPT_AFTER` in `im-app/src/tor.rs`);
-  unit tests `a_wake_restarts_a_running_tor_with_its_bridges`,
+  leave it alone. rule: a network pause stops Tor until the resume
+  (`Tor::pause`, `Tor::resume`, `Session::set_network_active`; test
+  `a_network_pause_stops_tor_until_the_resume`). rule: a sleep of the
+  computer restarts a running Tor (`SleepWatch`, `Tor::restart`,
+  `SLEPT_AFTER` in `im-app/src/tor.rs`); unit tests
+  `a_wake_restarts_a_running_tor_with_its_bridges`,
   `a_gap_of_the_wall_clock_is_a_sleep`. tests: `im-app` worker tests
   (`an_onion_server_is_reached_through_the_dialer`,
   `an_onion_server_with_tor_not_ready_waits_for_tor`,

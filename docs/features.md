@@ -1725,8 +1725,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   fifth (tests: `a_backoff_doubles_up_to_five_seconds_and_resets`,
   `a_lost_watcher_waits_at_most_six_seconds`,
   `a_server_back_after_eight_seconds_delivers_within_seven`,
-  `a_worker_that_starts_with_the_server_down_reaches_it_within_seven`).
-  nothing is sent on a watch connection while its `watch` waits.
+  `a_worker_that_starts_with_the_server_down_reaches_it_within_seven`). a
+  Tor that fails at once keeps these pauses too (tests:
+  `a_tor_that_fails_at_once_makes_no_burst_of_passes`,
+  `a_switch_to_a_tor_that_fails_at_once_makes_no_burst`). nothing is sent
+  on a watch connection while its `watch` waits.
 
 ## release data: schema versions and samples
 

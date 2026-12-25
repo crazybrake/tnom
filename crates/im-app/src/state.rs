@@ -1972,17 +1972,17 @@ impl AppState {
         }
     }
 
-    // A row whose text is stored waits for a snapshot, not for the worker.
-    fn waits(&self, row: &WaitingSend, chat: &str, text: &str) -> bool {
-        row.chat == chat
-            && row.text.as_str() == text
-            && !self.stored_sends.contains(&row.id)
     // A folder that cannot be read is not a first start: the unlock names
     // the reason.
     fn first_start(&self) -> bool {
         profile_exists(&self.path).is_ok_and(|exists| !exists)
     }
 
+    // A row whose text is stored waits for a snapshot, not for the worker.
+    fn waits(&self, row: &WaitingSend, chat: &str, text: &str) -> bool {
+        row.chat == chat
+            && row.text.as_str() == text
+            && !self.stored_sends.contains(&row.id)
     }
 
     fn drop_stored_sends(&mut self) {

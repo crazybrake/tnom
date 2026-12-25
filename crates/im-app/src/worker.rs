@@ -4258,6 +4258,68 @@ mod tests {
         assert_eq!(failure_of(&error), UnlockFailure::OtherFiles);
     }
 
+    /// The most passes that begin in one second, over the next four.
+    fn most_passes(events: &Receiver<Event>) -> usize {
+        while events.try_recv().is_ok() {}
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut passes = Vec::new();
+        while Instant::now() < until {
+            if let Ok(Event::Connecting(true)) =
+                events.recv_timeout(Duration::from_millis(50))
+            {
+                passes.push(Instant::now());
+            }
+        }
+        assert!(!passes.is_empty(), "the worker did not try again");
+        passes
+            .iter()
+            .map(|start| {
+                let second = *start..*start + Duration::from_secs(1);
+                passes.iter().filter(|at| second.contains(*at)).count()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_tor_that_fails_at_once_makes_no_burst_of_passes() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let (commands, events) =
+            served.alice_with(made.factory(served.address, true));
+        thread::sleep(Duration::from_millis(1500));
+        let tor = made.tor(0);
+        tor.ready.store(false, SeqCst);
+        for stream in tor.streams.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        let most = most_passes(&events);
+        commands.send(Command::Quit).unwrap();
+        assert!(most <= 3, "{most} passes in one second");
+    }
+
+    #[test]
+    fn a_switch_to_a_tor_that_fails_at_once_makes_no_burst() {
+        let served = Served::onion();
+        let made = Arc::new(Made::default());
+        let works = made.factory(served.address, true);
+        let fails = made.factory(served.address, false);
+        let (commands, events) =
+            served.alice_with(Arc::new(move |dirs, bridges| {
+                if bridges == Bridges::Off {
+                    works(dirs, bridges)
+                } else {
+                    fails(dirs, bridges)
+                }
+            }));
+        thread::sleep(Duration::from_millis(1500));
+        commands.send(Command::SetBridges(Bridges::Snowflake)).unwrap();
+        let most = most_passes(&events);
+        commands.send(Command::Quit).unwrap();
+        assert_eq!(made.count(), 2, "Tor did not restart");
+        assert!(most <= 3, "{most} passes in one second");
+    }
+
     #[test]
     fn unlock_with_a_wrong_password_reports_password() {
         let root = tempfile::tempdir().unwrap();

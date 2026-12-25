@@ -229,7 +229,7 @@ fn suggestion_lines(
         None => completion(text, state),
     };
     let found = cycle.map(|cycle| &cycle.completion).or(fresh.as_ref());
-    let current = cycle.and_then(|cycle| cycle.index);
+    let current = cycle.map(|cycle| cycle.index);
     let room = MAX_SUGGESTIONS - lines.len();
     // The match in the line stays in view.
     let first = current.map_or(0, |at| (at + 1).saturating_sub(room));

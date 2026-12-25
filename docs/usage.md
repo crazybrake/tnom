@@ -737,15 +737,15 @@ command still runs. press Esc to close the search before you send text.
 | Ctrl-C | clear the composer; quit if it is empty |
 | Ctrl-Q | quit and keep the draft |
 
-Tab completes the name of a command, its fixed words, and the names that
-the client knows: chats, members, devices, servers, the numbers of
-invitations and requests, roles, and rights. for example, `/set c`, Tab
-gives `/set code-warning `. with several matches, the first Tab adds their
-common start, and the next one goes through them; type a space to go on.
-the usage of the command stays under the input field while you type its
-parts. codes and bridge lines are never offered. a command that takes a
-member as one word offers the first word of a name with spaces, when no
-other member fits it.
+Tab goes through what can stand at the place of the cursor: the commands,
+their fixed words, and the names that the client knows (chats, members,
+devices, servers, roles, rights, and the numbers of invitations and
+requests). type the first letters to see only what starts with them. a
+space ends the argument, and Tab then goes through the next one. for
+example, `/role `, Tab, Tab, a space, Tab gives the second member and the
+role `owner`. the usage of the command stays under the input field. codes
+and bridge lines are never offered. where a command takes a member as one
+word, a space in the name is a `-`: `/remove bob-two` finds "bob two".
 
 many terminals cannot send Shift-Enter as a separate key.
 `tnom --check-terminal` shows what your terminal supports. Ctrl-J always

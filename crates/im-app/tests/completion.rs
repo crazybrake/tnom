@@ -176,13 +176,13 @@ fn fixed_words_complete_at_their_place() {
 #[test]
 fn members_complete_by_the_names_that_a_command_finds() {
     let state = in_group();
-    // One word for a name with spaces; none when it names two members.
-    let names = ["fox-owl", "Boss", "Ann"];
+    // A space starts the next argument, so a name has none.
+    let names = ["fox-owl", "Boss", "Ann-Lee", "bob-one", "bob-two"];
     assert_eq!(found("/role ", &state), names);
-    assert_eq!(found("/verify b", &state), ["Boss"]);
+    assert_eq!(found("/verify b", &state), ["Boss", "bob-one", "bob-two"]);
     assert_eq!(found("/remove FOX", &state), ["fox-owl"]);
     assert_eq!(
-        found("/role Ann ", &state),
+        found("/role Ann-Lee ", &state),
         ["owner", "admin", "member", "reader"]
     );
     // This name is the rest of the line, so it stays whole.
@@ -256,13 +256,18 @@ fn a_name_with_a_control_character_is_not_offered() {
 }
 
 #[test]
-fn the_shared_start_grows_the_line_and_keeps_the_letters() {
-    let state = in_group();
-    let shared = |input: &str| {
-        completion(input, &state).and_then(|c| c.shared(input))
-    };
-    assert_eq!(shared("/access ask bo"), None);
-    assert_eq!(shared("/access ask bob"), Some("/access ask bob ".into()));
-    assert_eq!(shared("/inv"), Some("/invite".into()));
-    assert_eq!(shared("/access a"), None);
+fn a_command_finds_a_member_by_the_offered_word() {
+    use im_app::action::Action;
+    use im_app::worker::Command;
+    let mut state = in_group();
+    let commands = state.dispatch(Action::Remove("bob-two".into()));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Remove(_, id)] if *id == MemberId(Fixed([5; 32]))
+    ));
+    // "bob-one" and "bob one" at one time: the word names neither.
+    let mut view = group(Rights::ALL);
+    view.members[1].name = "bob-one".into();
+    let state = open(vec![view], Vec::new());
+    assert_eq!(found("/remove bob-", &state), ["bob-two"]);
 }

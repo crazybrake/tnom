@@ -265,7 +265,13 @@ fn is_command_text(text: &str) -> bool {
             && !text.contains('\n'))
 }
 
-/// A member by local name: an exact name, or a unique prefix.
+/// A name as one word of a command: a space becomes a "-".
+pub(crate) fn one_word(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// A member by local name: an exact name, or a unique prefix. A "-" can
+/// stand for a space.
 pub(crate) fn find_member(
     chat: &ChatView,
     name: &str,
@@ -276,6 +282,8 @@ pub(crate) fn find_member(
     let names = |m: &&im_core::client::MemberView| {
         let mut names = vec![m.name.to_lowercase()];
         names.extend(m.alias.as_ref().map(|a| a.to_lowercase()));
+        let words: Vec<_> = names.iter().map(|n| one_word(n)).collect();
+        names.extend(words);
         names
     };
     let exact: Vec<_> = chat

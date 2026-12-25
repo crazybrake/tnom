@@ -522,7 +522,7 @@ fn the_match_of_the_line_stays_in_the_list() {
     let line = "/device history";
     let found = im_app::completion::completion("/device ", &state);
     let completion = found.unwrap();
-    let index = Some(completion.choices.len() - 1);
+    let index = completion.choices.len() - 1;
     ui.composer.set(line);
     ui.cycle =
         Some(im_tui::view::Cycle { completion, index, line: line.into() });

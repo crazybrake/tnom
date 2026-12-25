@@ -131,8 +131,8 @@ pub struct UiState {
 /// A completion with several matches. It holds until the line changes.
 pub struct Cycle {
     pub completion: Completion,
-    /// The match in the line; none while the line has the common start.
-    pub index: Option<usize>,
+    /// The match in the line.
+    pub index: usize,
     /// The line that Tab made.
     pub line: String,
 }

@@ -303,13 +303,13 @@ impl App {
         }
     }
 
-    // Tab adds the common start of the matches, then goes through them;
-    // Shift-Tab goes back.
+    // Tab goes through what fits the typed letters, Shift-Tab goes back.
+    // A single match gets a space when another argument can follow.
     fn complete(&mut self, back: bool) {
         let text = Zeroizing::new(self.ui.composer.text().to_owned());
         let cycle = self.ui.cycle.take().filter(|c| c.line == *text);
         let (completion, last) = match cycle {
-            Some(cycle) => (cycle.completion, cycle.index),
+            Some(cycle) => (cycle.completion, Some(cycle.index)),
             None => {
                 let state = &self.session.state;
                 let Some(found) = completion(&text, state) else {
@@ -319,13 +319,6 @@ impl App {
                     let tail = if only.more { " " } else { "" };
                     let line = format!("{}{tail}", found.line(&text, 0));
                     self.set_line(&line);
-                    return;
-                }
-                if let Some(line) = found.shared(&text) {
-                    self.set_line(&line);
-                    let index = None;
-                    self.ui.cycle =
-                        Some(Cycle { completion: found, index, line });
                     return;
                 }
                 let typed = found.typed(&text);
@@ -341,8 +334,7 @@ impl App {
         };
         let line = completion.line(&text, index);
         self.set_line(&line);
-        self.ui.cycle =
-            Some(Cycle { completion, index: Some(index), line });
+        self.ui.cycle = Some(Cycle { completion, index, line });
     }
 
     fn set_line(&mut self, line: &str) {
@@ -983,7 +975,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_adds_the_common_start_and_then_goes_through_the_matches() {
+    fn tab_goes_through_the_matches_of_each_argument() {
         let root = tempfile::tempdir().unwrap();
         let mut app = app(&root);
         let mut press = |line: Option<&str>, back: bool| {
@@ -1000,14 +992,16 @@ mod tests {
         // one match: the next argument can follow at once
         assert_eq!(press(Some("/ren"), false), "/rename ");
         assert_eq!(press(Some("/set c"), false), "/set code-warning ");
-        assert_eq!(press(None, false), "/set code-warning o");
         assert_eq!(press(None, false), "/set code-warning on");
         assert_eq!(press(None, false), "/set code-warning off");
         assert_eq!(press(None, false), "/set code-warning on");
         assert_eq!(press(None, true), "/set code-warning off");
+        // a space ends this argument: Tab goes through the next one
+        assert_eq!(press(Some("/access "), false), "/access ask");
+        assert_eq!(press(None, false), "/access offer");
         // a full word that other words start with is not the end
         assert_eq!(press(Some("/device"), false), "/devices");
-        // no common start to add: the first or the last match
+        // Tab starts with the first match, Shift-Tab with the last
         assert_eq!(press(Some("/access a"), false), "/access ask");
         assert_eq!(press(Some("/access a"), true), "/access accept");
         // an edited line starts again

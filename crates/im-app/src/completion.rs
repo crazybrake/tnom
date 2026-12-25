@@ -3,7 +3,7 @@
 //! bridge line, or another secret.
 
 use crate::commands::{self, usage};
-use crate::state::{find_member, AppState};
+use crate::state::{find_member, one_word, AppState};
 use crate::text::clean_text;
 use im_core::client::{ChatView, MemberView};
 use im_core::group::{GroupKind, InviteKind, Rights};
@@ -40,24 +40,6 @@ impl Completion {
     pub fn line(&self, input: &str, index: usize) -> String {
         let text = self.choices.get(index).map_or("", |c| &c.text);
         format!("{}{text}", &input[..self.start])
-    }
-
-    /// The line with the common start of the choices, when it is longer
-    /// than the typed text.
-    pub fn shared(&self, input: &str) -> Option<String> {
-        let mut texts = self.choices.iter().map(|c| c.text.as_str());
-        let mut common = texts.next()?;
-        for text in texts {
-            let end = common
-                .char_indices()
-                .zip(text.chars())
-                .find(|((_, a), b)| a != b)
-                .map_or(common.len().min(text.len()), |((at, _), _)| at);
-            common = &common[..end];
-        }
-        let typed = input[self.start..].chars().count();
-        (common.chars().count() > typed)
-            .then(|| format!("{}{common}", &input[..self.start]))
     }
 
     /// The place of the choice that the person typed in full.
@@ -176,12 +158,12 @@ fn arguments(
         ("contact", ["access"]) | ("group", []) => server_word(state),
         ("contact", ["--server"] | ["access", "--server"])
         | ("group", ["--server"]) => servers(state),
-        ("verify" | "remove", []) => {
-            group.map(|chat| first_names(chat, false)).unwrap_or_default()
-        }
-        ("role" | "alias", []) => {
-            group.map(|chat| first_names(chat, true)).unwrap_or_default()
-        }
+        ("verify" | "remove", []) => group
+            .map(|chat| one_word_names(chat, false))
+            .unwrap_or_default(),
+        ("role" | "alias", []) => group
+            .map(|chat| one_word_names(chat, true))
+            .unwrap_or_default(),
         ("role", [_]) => words(&[
             ("owner", false),
             ("admin", false),
@@ -225,14 +207,14 @@ fn member_name<'a>(
     (plain(name) && found).then_some(name)
 }
 
-// These commands take a member as one word. The first word of a name with
-// spaces stands for it when no other member fits.
-fn first_names(chat: &ChatView, more: bool) -> Vec<Choice> {
+// These commands take a member as one word: a space starts the next
+// argument. So a space in a name is a "-" here.
+fn one_word_names(chat: &ChatView, more: bool) -> Vec<Choice> {
     others(chat)
         .filter_map(|member| {
             let name = member_name(chat, member)?;
-            let word = name.split_whitespace().next()?;
-            let found = find_member(chat, word).ok()?;
+            let word = one_word(name);
+            let found = find_member(chat, &word).ok()?;
             (found == member.id).then(|| {
                 let note = if word == name { "" } else { name };
                 choice(word, note, more)

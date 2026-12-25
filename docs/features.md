@@ -1055,6 +1055,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_stored_send_stays_queued_and_goes_with_the_next_snapshot`,
   `a_stored_phone_send_is_not_failed`) and `im-app/src/worker.rs`
   (`a_failed_snapshot_after_a_send_is_not_a_failed_send`).
+- a message goes without the spaces and empty lines at its ends (`send` in
+  `state.rs`; the terminal, the GUI, and iOS use it). tests:
+  `a_send_drops_spaces_and_empty_lines_at_both_ends`,
+  `a_code_with_outer_spaces_goes_after_one_confirm`.
 - ordered profile lock: [session.rs](../crates/im-app/src/session.rs) hides
   state and cancels network waits. the worker saves pending writes before
   closing the vault. the session discards late events until

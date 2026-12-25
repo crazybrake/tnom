@@ -2011,8 +2011,8 @@ impl AppState {
         let setup = chat.setup;
         let refused = chat.kind == GroupKind::Group
             && !chat.rights.has(Rights::SEND);
-        if preview
-            && (text.trim().is_empty() || self.draft(&id) != text.as_str())
+        if text.trim().is_empty()
+            || preview && self.draft(&id) != text.as_str()
         {
             return Vec::new();
         }
@@ -2033,13 +2033,16 @@ impl AppState {
             self.fail(NOT_ALLOWED);
             return Vec::new();
         }
-        if text.len() > MAX_TEXT {
+        if text.trim().len() > MAX_TEXT {
             self.fail(format!("Message is above {MAX_TEXT} bytes"));
             return Vec::new();
         }
         if self.waits_for_confirm(&text) {
             return Vec::new();
         }
+        // The checks above keep the typed text as the draft; the message
+        // goes with no spaces and empty lines at its ends.
+        let text = Zeroizing::new(text.trim().to_owned());
         let command = if preview {
             let timestamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)

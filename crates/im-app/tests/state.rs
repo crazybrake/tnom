@@ -136,6 +136,53 @@ fn the_first_chat_opens_after_unlock() {
 }
 
 #[test]
+fn a_send_drops_spaces_and_empty_lines_at_both_ends() {
+    let typed = " \n\t\n  one  two\n\n  three \n \n";
+    let clean = "one  two\n\n  three";
+    let mut state = open(vec![chat("a", "ann")]);
+    let commands = state.dispatch(Action::Send(secret(typed)));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, draft), Command::Send(_, text)]
+            if draft.as_str() == clean && text.as_str() == clean
+    ));
+
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::EditDraft(secret(typed)));
+    let commands = state.dispatch(Action::PreviewSend(secret(typed)));
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Draft(_, draft), Command::PreviewSend(_, _, text)]
+            if draft.as_str() == clean && text.as_str() == clean
+    ));
+}
+
+#[test]
+fn a_send_of_only_spaces_and_empty_lines_does_nothing() {
+    let mut state = open(vec![chat("a", "ann")]);
+    assert!(state.dispatch(Action::Send(secret(" \n\t "))).is_empty());
+}
+
+#[test]
+fn the_size_limit_counts_the_text_without_its_outer_spaces() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let text = format!("  {}\n", "x".repeat(32768));
+    assert!(!state.dispatch(Action::Send(secret(&text))).is_empty());
+}
+
+#[test]
+fn a_code_with_outer_spaces_goes_after_one_confirm() {
+    let mut state = open(vec![chat("a", "ann")]);
+    let code = real_code(false);
+    let typed = format!(" {code}\n");
+    assert!(state.dispatch(Action::Send(secret(&typed))).is_empty());
+    let commands = state.dispatch(Action::Send(secret(&typed)));
+    assert!(commands.iter().any(
+        |c| matches!(c, Command::Send(_, text) if text.as_str() == code)
+    ));
+}
+
+#[test]
 fn send_is_refused_for_a_changed_key_and_keeps_the_draft() {
     let mut changed = chat("a", "ann");
     changed.verification = Verification::KeyChanged;

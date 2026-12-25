@@ -974,6 +974,10 @@ inserts a line; Cmd-Return or Send submits the message.
 opening and closing a message menu keeps an already open keyboard and the
 message draft available.
 
+in each client, a message goes without the spaces and empty lines at its
+start and at its end. those inside the text stay. a text of only spaces and
+empty lines is not sent.
+
 iOS chat focus indicators appear for keyboard navigation and disappear
 after a touch. the text caret and draft remain available.
 

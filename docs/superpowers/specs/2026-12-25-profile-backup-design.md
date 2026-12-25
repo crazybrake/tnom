@@ -53,10 +53,10 @@ each chat, as the same person. the peers do not invite the person again.
    and asks each chat to take it in. the request has a link signed by the
    root. the join also removes the lost leaves of the person.
 5. waiting time: the server gives the copy of the roots only after a delay
-   (for example 48 hours) from the request. each live own device shows the
-   request at once and can refuse it. this is the protection when the
-   archive and the key are stolen together while the person still has a
-   device.
+   of 48 hours from the request (the first value; a change stays possible).
+   each live own device shows the request at once and can refuse it. this
+   is the protection when the archive and the key are stolen together while
+   the person still has a device.
 6. notice: each chat shows that the person came back with a recovery key.
 7. a new recovery key makes a new copy of the roots and ends the old one.
 
@@ -83,7 +83,6 @@ each chat, as the same person. the peers do not invite the person again.
 - what happens when the server of the self group is gone.
 - the form and the version of the archive: each later client must read it.
 - where the archive goes on iOS and macOS, how often, and the reminder.
-- the length of the waiting time.
 - files and pictures, when they come.
 
 ## links and references

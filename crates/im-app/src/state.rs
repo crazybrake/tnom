@@ -265,6 +265,36 @@ fn is_command_text(text: &str) -> bool {
             && !text.contains('\n'))
 }
 
+/// A member by local name: an exact name, or a unique prefix.
+pub(crate) fn find_member(
+    chat: &ChatView,
+    name: &str,
+) -> Result<MemberId, &'static str> {
+    let lower = name.to_lowercase();
+    // An alias or a local name selects; an own name never does,
+    // because anyone can choose any own name.
+    let names = |m: &&im_core::client::MemberView| {
+        let mut names = vec![m.name.to_lowercase()];
+        names.extend(m.alias.as_ref().map(|a| a.to_lowercase()));
+        names
+    };
+    let exact: Vec<_> = chat
+        .members
+        .iter()
+        .filter(|m| names(m).contains(&lower))
+        .collect();
+    let prefix: Vec<_> = chat
+        .members
+        .iter()
+        .filter(|m| names(m).iter().any(|n| n.starts_with(&lower)))
+        .collect();
+    match (exact.as_slice(), prefix.as_slice()) {
+        ([one], _) | ([], [one]) => Ok(one.id.clone()),
+        ([], []) => Err("No member has this name"),
+        _ => Err("More than one member has this name"),
+    }
+}
+
 impl AppState {
     pub fn new(first: bool, path: PathBuf, debug: bool) -> Self {
         Self {
@@ -620,37 +650,8 @@ impl AppState {
         }
     }
 
-    // A member by local name: an exact name, or a unique prefix.
     fn member(&mut self, chat: &ChatView, name: &str) -> Option<MemberId> {
-        let lower = name.to_lowercase();
-        // An alias or a local name selects; an own name never does,
-        // because anyone can choose any own name.
-        let names = |m: &&im_core::client::MemberView| {
-            let mut names = vec![m.name.to_lowercase()];
-            names.extend(m.alias.as_ref().map(|a| a.to_lowercase()));
-            names
-        };
-        let exact: Vec<_> = chat
-            .members
-            .iter()
-            .filter(|m| names(m).contains(&lower))
-            .collect();
-        let prefix: Vec<_> = chat
-            .members
-            .iter()
-            .filter(|m| names(m).iter().any(|n| n.starts_with(&lower)))
-            .collect();
-        match (exact.as_slice(), prefix.as_slice()) {
-            ([one], _) | ([], [one]) => Some(one.id.clone()),
-            ([], []) => {
-                self.fail("No member has this name");
-                None
-            }
-            _ => {
-                self.fail("More than one member has this name");
-                None
-            }
-        }
+        find_member(chat, name).map_err(|text| self.fail(text)).ok()
     }
 
     // The ID of a member of this group; a name needs a unique match.

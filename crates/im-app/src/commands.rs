@@ -919,8 +919,22 @@ fn needs(name: &str) -> u8 {
     }
 }
 
-/// Commands to show while the user types the command name. A group
-/// command shows only in a group and only with its right.
+// A group command is usable only in a group and only with its right.
+fn usable(spec: &CommandSpec, place: Place) -> bool {
+    match spec.availability {
+        Availability::Always => true,
+        Availability::InChat => place.chat,
+        Availability::InGroup => {
+            let decides = matches!(spec.name, "approve" | "reject");
+            place.group
+                && place.rights.has(needs(spec.name))
+                && (!decides || place.approver)
+        }
+        Availability::WithDebug => place.debug,
+    }
+}
+
+/// Commands to show while the user types the command name.
 pub fn suggestions(
     input: &str,
     place: Place,
@@ -934,18 +948,23 @@ pub fn suggestions(
     REGISTRY
         .iter()
         .filter(|spec| spec.name.starts_with(prefix))
-        .filter(|spec| match spec.availability {
-            Availability::Always => true,
-            Availability::InChat => place.chat,
-            Availability::InGroup => {
-                let decides = matches!(spec.name, "approve" | "reject");
-                place.group
-                    && place.rights.has(needs(spec.name))
-                    && (!decides || place.approver)
-            }
-            Availability::WithDebug => place.debug,
-        })
+        .filter(|spec| usable(spec, place))
         .collect()
+}
+
+/// The command whose arguments the user types now, and the text after
+/// its name. A text with line breaks is a message.
+pub fn typed(
+    input: &str,
+    place: Place,
+) -> Option<(&'static CommandSpec, &str)> {
+    if input.contains('\n') {
+        return None;
+    }
+    let (name, rest) =
+        input.strip_prefix('/')?.split_once(char::is_whitespace)?;
+    let spec = find(name).filter(|spec| usable(spec, place))?;
+    Some((spec, rest))
 }
 
 pub fn usage(spec: &CommandSpec) -> String {

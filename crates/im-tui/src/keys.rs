@@ -36,6 +36,7 @@ pub enum LocalEdit {
     SubmitForm,
     SubmitComposer,
     Complete,
+    CompleteBack,
     StartSearch,
     /// Selects the newest message of the active chat.
     StartSelection,
@@ -210,6 +211,11 @@ pub fn map_key(key: KeyEvent, context: &KeyContext) -> UiEvent {
         }
         KeyCode::Enter if shift_or_alt => composer(ComposerEdit::Newline),
         KeyCode::Enter => local(LocalEdit::SubmitComposer),
+        // Some terminals send Shift-Tab as a Tab with a modifier.
+        KeyCode::BackTab => local(LocalEdit::CompleteBack),
+        KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
+            local(LocalEdit::CompleteBack)
+        }
         KeyCode::Tab => local(LocalEdit::Complete),
         KeyCode::Backspace => composer(ComposerEdit::Backspace),
         KeyCode::Left => composer(ComposerEdit::Left),

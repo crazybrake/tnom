@@ -1,6 +1,7 @@
 use super::{feed, Feed, Style, UiState};
 use crate::cell_width;
-use im_app::commands::{suggestions, usage};
+use im_app::commands::{typed, usage};
+use im_app::completion::completion;
 use im_app::state::{AppState, Panel, Unread};
 use im_app::text::clean_text;
 use im_core::brand;
@@ -206,19 +207,40 @@ fn suggestion_lines(
     if !matches!(state.view().panel, Panel::None) {
         return Vec::new();
     }
-    let found = suggestions(ui.composer.text(), state.place());
-    found
-        .iter()
-        .take(MAX_SUGGESTIONS)
-        .map(|spec| {
-            let name = format!("   {:<15} ", usage(spec));
-            let room = (width as usize).saturating_sub(cell_width(&name));
-            Line::from(vec![
-                Span::styled(name, ui.style.accent()),
-                Span::styled(fit(spec.summary, room), ui.style.dim()),
-            ])
-        })
-        .collect()
+    let text = ui.composer.text();
+    let row = |mark: &str, name: &str, note: &str| {
+        let name = format!(" {mark} {name:<15} ");
+        let name = fit(&name, width as usize);
+        let room = (width as usize).saturating_sub(cell_width(&name));
+        Line::from(vec![
+            Span::styled(name, ui.style.accent()),
+            Span::styled(fit(note, room), ui.style.dim()),
+        ])
+    };
+    // The usage stays while the person types the arguments. It comes from
+    // the registry, so it never repeats a typed code.
+    let mut lines: Vec<Line> = typed(text, state.place())
+        .map(|(spec, _)| row(" ", &usage(spec), spec.summary))
+        .into_iter()
+        .collect();
+    let cycle = ui.cycle.as_ref().filter(|cycle| cycle.line == text);
+    let fresh = match cycle {
+        Some(_) => None,
+        None => completion(text, state),
+    };
+    let found = cycle.map(|cycle| &cycle.completion).or(fresh.as_ref());
+    let current = cycle.and_then(|cycle| cycle.index);
+    let room = MAX_SUGGESTIONS - lines.len();
+    // The match in the line stays in view.
+    let first = current.map_or(0, |at| (at + 1).saturating_sub(room));
+    let choices = found.map_or(&[][..], |found| &found.choices);
+    lines.extend(choices.iter().enumerate().skip(first).take(room).map(
+        |(at, choice)| {
+            let mark = if current == Some(at) { "›" } else { " " };
+            row(mark, &choice.label, &choice.note)
+        },
+    ));
+    lines
 }
 
 fn draw_composer(

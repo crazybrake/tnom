@@ -98,7 +98,7 @@ impl NativeParticipant {
         let note = input["note"].as_str()?.trim();
         if !im_core::group::valid_title(name)
             || (!note.is_empty()
-                && !im_core::group::extension::valid_own_name(note))
+                && !im_core::group::extension::valid_note(note))
         {
             return None;
         }

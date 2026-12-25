@@ -348,8 +348,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `create_invitation(_on)`; the name (`valid_title`, not empty) is the
   `label` of the chat of the creator, checked before anything is made on
   the server. `ContactCode.note` (`group/contact.rs`) ends the body of
-  `IMINV008` and `IMINV010` (u8 length, UTF-8; `valid_own_name`; an invalid
-  note reads as none). `preview_code` gives it in
+  `IMINV008` and `IMINV010` (u8 length, UTF-8; `valid_note`, at most 64
+  bytes; an invalid note reads as none). `preview_code` gives it in
   `CodePreview::Direct.note`; `Client::join` makes the label of the
   receiver chat from it, else no label. the "new chat" fallback is for old
   profiles only. terminal: `/contact [access] NAME [| NOTE]`
@@ -362,7 +362,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_note_round_trips_in_a_direct_code`,
   `a_note_round_trips_in_a_personal_code`; `im-app/tests/commands.rs`
   `contact_takes_a_name_and_a_note`; `im-gui`
-  `new_chat_asks_for_a_name_first`.
+  `new_chat_asks_for_a_name_first`. `typed_problem` (`im-app/src/text.rs`)
+  gives the reason of a bad name, title, or note; the sheets show it under
+  the fields, and the terminal in its notice:
+  `a_long_note_shows_why_the_button_is_off`,
+  `a_long_join_note_keeps_the_sheet_and_the_text`, and
+  `a_long_note_is_refused_with_its_length` (`im-app/tests/state.rs`).
 - screens of a personal invitation: `/contact access`
   (`Action::ContactAccess`, `Command::CreateInvitation`,
   `Client::create_invitation_on` on the selected server,

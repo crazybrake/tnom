@@ -277,7 +277,9 @@ without it is allowed only with one eligible server. examples:
    code, and gives it to the other person through another channel. NAME is
    the local name of the chat and stays on this device. NOTE is optional;
    the other person sees it before they accept, and their chat starts with
-   it as its name. `/contact` with no name shows the usage.
+   it as its name. a name and a note have at most 64 bytes (64 Latin or 32
+   Cyrillic letters); above it, the client says how long the text is.
+   `/contact` with no name shows the usage.
 2. the other person runs `/join CODE`. the first Enter shows what the code
    names ("A direct chat, note: NOTE" or "Group: TITLE") and the own note;
    a second Enter of the same line joins. an edit, Esc, or a chat change
@@ -314,14 +316,14 @@ server.
    people can use: `/link uses=10 days=3`. a link has 50 uses and lives 7
    days by default, and each request waits for approval.
 3. each person runs `/join CODE [NOTE]`; the rest of the line after the
-   code is an optional note for the approver of a group (default: none;
-   example: `/join tnom:... from the choir`). a one-time code admits at
-   once. for a link, the top line shows `N requests`; `/requests` lists
-   them as `N. NAME  note: TEXT  code: SYMBOLS` (the waiting person sees
-   the same symbols as "Your request code"), and an owner or an admin with
-   `invite` decides with `/approve N` or `/reject N`. a second `/join` of
-   any code of the same group opens the chat or the waiting attempt and
-   sends nothing.
+   code is an optional note for the approver of a group (at most 64 bytes;
+   default: none; example: `/join tnom:... from the choir`). a one-time
+   code admits at once. for a link, the top line shows `N requests`;
+   `/requests` lists them as `N. NAME  note: TEXT  code: SYMBOLS` (the
+   waiting person sees the same symbols as "Your request code"), and an
+   owner or an admin with `invite` decides with `/approve N` or
+   `/reject N`. a second `/join` of any code of the same group opens the
+   chat or the waiting attempt and sends nothing.
 4. `/members` lists members with their roles. each member has a random
    local name that only your client knows; other people see other names.
 5. `/role MEMBER admin` gives a role, and `/remove MEMBER` removes a
@@ -1055,7 +1057,7 @@ keeps Create above the keyboard. Invite someone opens a native page like
 chat Info. choose the server first; a sole eligible server is selected
 visibly, while several require a choice. Private chat is the default kind;
 Server access also gives access and uses one invitation. enter a name (up
-to 64 UTF-8 bytes) and an optional recipient note (up to 32 UTF-8 bytes).
+to 64 UTF-8 bytes) and an optional recipient note (up to 64 UTF-8 bytes).
 the fields stay on the page after a failed request; its error appears above
 the form and keyboard without scrolling. the ready code opens a plain page
 with a square QR sized to the available area, plus Copy and Share controls.

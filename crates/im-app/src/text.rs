@@ -12,6 +12,30 @@ pub fn clean_text(input: &str) -> String {
         .collect()
 }
 
+/// Why a typed name, title, or note cannot be used; None when it can, or
+/// when it is empty. `what` names the field, for example "note".
+pub fn typed_problem(what: &str, text: &str) -> Option<String> {
+    use im_core::group::{extension::MAX_TITLE, valid_title};
+    let text = text.trim();
+    if text.is_empty() || valid_title(text) {
+        return None;
+    }
+    let length = text.len();
+    Some(if length > MAX_TITLE {
+        format!("The {what} is too long: {length} of {MAX_TITLE} bytes")
+    } else {
+        format!("The {what} has a character that is not allowed")
+    })
+}
+
+/// The problem of the name or the note of a new direct chat.
+pub fn new_direct_problem(
+    new: &im_core::client::NewDirect,
+) -> Option<String> {
+    typed_problem("chat name", &new.name)
+        .or_else(|| typed_problem("note", new.note.as_deref()?))
+}
+
 /// The grey hint after a sender or member name: the note that the
 /// member set as the own name, and a mark "!" when another member
 /// uses the same one.

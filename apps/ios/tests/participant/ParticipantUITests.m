@@ -251,11 +251,12 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
     [self chooseInvitationServer:1];
     XCUIElement *note = self.app.textFields[@"invite-note-input"];
     [note tap];
-    [note typeText:@"012345678901234567890123456789012"];
+    [note typeText:@"0123456789012345678901234567890123456789"
+                   @"0123456789012345678901234"];
     XCTAssertFalse(self.app.buttons[@"invite-primary"].enabled);
     [self.app.tables.firstMatch swipeUp];
     XCTAssertTrue(
-        self.app.staticTexts[@"Use a shorter recipient note."].exists);
+        self.app.staticTexts[@"The note is too long: at most 64 bytes."].exists);
 }
 - (void)testInvitationOneServerIsSelected {
     XCTAssertEqualObjects(

@@ -52,7 +52,7 @@ use crate::{
             JoinRequest, NewerCode, UnsupportedCode, LIFETIME,
             REQUEST_VERSION,
         },
-        extension::{valid_own_name, valid_title},
+        extension::{valid_note, valid_title},
         new_identity, AnswerRef, GroupKind, GroupState, InviteKind,
         MemberId, Rights, Role,
     },
@@ -289,7 +289,7 @@ pub struct NewDirect {
     /// The local name. It has the rules of a local label, and it is not
     /// empty. It never leaves the device.
     pub name: String,
-    /// The note of the code, with the rules of `valid_own_name`.
+    /// The note of the code, with the rules of `valid_note`.
     pub note: Option<String>,
 }
 
@@ -301,7 +301,7 @@ impl NewDirect {
         ensure!(valid_title(name), "invalid chat name");
         let note = self.note.as_deref().map(str::trim);
         if let Some(note) = note {
-            ensure!(valid_own_name(note), "invalid note");
+            ensure!(valid_note(note), "invalid note");
         }
         Ok((name.to_owned(), note.map(str::to_owned)))
     }
@@ -1450,7 +1450,7 @@ impl Client {
     ) -> Result<ChatId> {
         if check {
             if let Some(note) = note {
-                ensure!(valid_own_name(note), "invalid note");
+                ensure!(valid_note(note), "invalid note");
             }
         }
         self.right_used = false;

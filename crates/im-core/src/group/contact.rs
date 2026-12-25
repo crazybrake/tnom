@@ -1,9 +1,7 @@
 //! The invitation code for a chat or a group, and the join request it
 //! allows.
 
-use super::{
-    extension::valid_own_name, valid_title, GroupKind, InviteKind,
-};
+use super::{extension::valid_note, valid_title, GroupKind, InviteKind};
 use crate::codes::{
     check_magic, code_family, plain_family, CodeAge, CodeFamily,
     CHAT_MAGICS, LINK_MAGICS,
@@ -56,7 +54,7 @@ pub struct ContactCode {
     /// secret: the holder of the code can use it.
     pub right: Option<AccessRight>,
     /// The note of the creator of a direct code, with the rules of
-    /// `valid_own_name`. A group code has none. The body ends with its
+    /// `valid_note`. A group code has none. The body ends with its
     /// length (u8) and its UTF-8 text; length 0 is no note. An invalid
     /// note reads as `None`.
     pub note: Option<String>,
@@ -163,7 +161,7 @@ impl ContactCode {
         };
         if let Some(note) = &self.note {
             ensure!(
-                group.is_none() && valid_own_name(note),
+                group.is_none() && valid_note(note),
                 "invalid code note"
             );
         }
@@ -297,8 +295,8 @@ impl ContactCode {
                 let text = std::str::from_utf8(take(length)?)
                     .map_err(|_| invalid())?;
                 ensure!(input.is_empty(), "invalid code");
-                note = Some(text.to_owned())
-                    .filter(|text| valid_own_name(text));
+                note =
+                    Some(text.to_owned()).filter(|text| valid_note(text));
                 (None, None)
             }
             GroupKind::Group => {

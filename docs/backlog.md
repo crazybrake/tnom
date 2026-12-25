@@ -1269,6 +1269,51 @@ direct chats), a custom selection made by the user, and All for all chats.
 whether these are tabs, folders, or another presentation remains open. this
 is a backlog idea; no implementation is requested yet.
 
+## chat map: a second view of the chats on iOS
+
+owner request, 2026-12-25: show the chats as circles of different sizes and
+colors on a map that a person moves and zooms. the owner tried a throwaway
+UIKit prototype with invented chats on an iPhone and liked the idea. the
+map is a second view; the chat list stays the main one.
+
+behavior that the prototype settled:
+
+- the size shows where something happens now: each message has a weight
+  that halves in a fixed time (6 hours in the prototype), on a logarithmic
+  scale with a smallest and a largest size. unread messages have their own
+  badge and do not change the size.
+- each circle has a home point that only the person changes. a circle that
+  grows pushes its neighbors; they come back when it shrinks. the layout
+  always starts from the homes, not from the last frame, so the circles do
+  not drift. new sizes wait while a finger is on the map.
+- the map has no edge: a person groups the circles by topic at any place,
+  and the places stay after a restart.
+- one finger moves the map, a pinch zooms, a tap opens the chat, and a drag
+  after a hold moves the circle.
+- the zoom changes the content: initials or a picture, then the name and
+  the last message, then the last messages as if under a magnifying glass.
+  the circle stays a circle at each zoom, and the messages under the glass
+  do not scroll.
+- a person can put a photo or an icon on the circle of a chat. the picture
+  is round at each zoom.
+- light and dark themes.
+
+open points:
+
+- the map needs a bridge that gives the chats and the messages to UIKit. it
+  comes after the native chat list of the
+  [native UI direction](#native-ui-for-the-ios-client), or together with
+  it.
+- a look through the glass must not mark messages as read; only an open
+  chat does. confirm this rule.
+- a hold with no move can open the chat menu (picture, mark as read, mute).
+- keep the pictures and the homes in the encrypted profile. decide if they
+  go to the other own devices. the pictures are for this person only,
+  unless decided otherwise.
+- accessibility: VoiceOver, large text, and Reduce Motion.
+- the place of a new chat, and the relation to
+  [tabs or folders](#chat-list-tabs-or-folders).
+
 ## the chat list in a narrow window
 
 wishes of the owner, 2026-11-19, for `tnom-gui`:

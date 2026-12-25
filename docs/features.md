@@ -527,6 +527,9 @@ change. the state is of 2026-11-21. the file of each module is in the
 - `Problem::OldPeer`, `Problem::NoBudget` map `AccessProblem`; an empty
   invitation budget on `Issue` gives `NoBudget`. a grant that cannot be
   used ends the ask as `AskEnd::Unusable`.
+- the direct-chat Info shows an access action that is off as a disabled
+  button with its reason under it. test:
+  `an_access_action_that_is_off_is_a_button_with_its_reason`.
 - the bar of an ask (`ask_row` in `im-gui/src/views/feed.rs`) wraps in a
   narrow window: the reason and the buttons go under the text. test:
   `an_ask_bar_keeps_its_text_readable_in_a_narrow_window`.

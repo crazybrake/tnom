@@ -588,28 +588,40 @@ impl Render for InfoPanel {
             if let Some((action, block, peer)) = direct_item {
                 let bridge = self.bridge.clone();
                 panel = panel.child(label("Access to the server"));
-                panel =
-                    match (block, peer) {
-                        (Some(reason), _) => panel.child(div().child(
-                            format!("{} ({reason})", action.label()),
-                        )),
-                        (None, Some(peer)) => panel.child(
+                panel = match (block, peer) {
+                    (Some(reason), _) => panel
+                        .child(
                             form_button("direct-access", cx)
                                 .debug_selector(|| "direct-access".into())
                                 .label(action.label())
-                                .on_click(move |_, _, cx| {
-                                    let act = if action
-                                        == MemberAction::OfferAccess
-                                    {
-                                        Action::OfferAccessOf(peer.clone())
-                                    } else {
-                                        Action::AskAccessOf(peer.clone())
-                                    };
-                                    perform_in(&bridge, view, act, cx)
-                                }),
+                                .disabled(true),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| {
+                                    "direct-access-reason".into()
+                                })
+                                .text_xs()
+                                .text_color(muted)
+                                .child(reason),
                         ),
-                        (None, None) => panel,
-                    };
+                    (None, Some(peer)) => panel.child(
+                        form_button("direct-access", cx)
+                            .debug_selector(|| "direct-access".into())
+                            .label(action.label())
+                            .on_click(move |_, _, cx| {
+                                let act = if action
+                                    == MemberAction::OfferAccess
+                                {
+                                    Action::OfferAccessOf(peer.clone())
+                                } else {
+                                    Action::AskAccessOf(peer.clone())
+                                };
+                                perform_in(&bridge, view, act, cx)
+                            }),
+                    ),
+                    (None, None) => panel,
+                };
             }
             if !phone {
                 panel = panel.child(self.leave_button(cx));
@@ -1214,6 +1226,68 @@ mod tests {
         });
         let performed = bridge.read_with(cx, |b, _| b.performed.clone());
         assert_eq!(performed, ["SetName Tony"]);
+    }
+
+    #[gpui::test]
+    fn an_access_action_that_is_off_is_a_button_with_its_reason(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::bridge::Bridge;
+        use crate::model::fixtures::chat;
+        use gpui::AppContext;
+        use im_app::action::Action;
+        use im_app::view::ViewId;
+        use im_app::worker::Event;
+        use im_core::client::{GatewayView, PeerAccess, Snapshot};
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = Bridge::new(dir.path().join("p"), false).unwrap();
+        let mut alpha = chat("a", "Alpha");
+        alpha.gateway = "box".into();
+        alpha.peer_access = Some(PeerAccess {
+            id: im_core::group::MemberId(im_wire::Fixed([1; 32])),
+            access: false,
+        });
+        bridge.session.state.apply(Event::Ready(Snapshot {
+            removed: false,
+            self_log_closed: false,
+            removal_lost: None,
+            returns: Vec::new(),
+            has_self: true,
+            has_access: true,
+            chats: vec![alpha],
+            own_label: String::new(),
+            server: String::new(),
+            gateways: vec![GatewayView {
+                registered: false,
+                ..crate::model::fixtures::gateway(1, "box")
+            }],
+            last_chat: None,
+            code_warning: true,
+            devices: Vec::new(),
+            link: None,
+            link_sas: None,
+            transfers: Vec::new(),
+            history: None,
+        }));
+        bridge.session.perform(Action::SelectChat("a".into()));
+        let bridge = cx.new(|_| bridge);
+        let shared = bridge.clone();
+        let (info, cx) = cx.add_window_view(move |window, cx| {
+            super::InfoPanel::new(shared, ViewId::MAIN, window, cx)
+        });
+        cx.update(|window, cx| {
+            info.update(cx, |info, cx| info.toggle(window, cx))
+        });
+        cx.run_until_parked();
+        let button = cx.debug_bounds("direct-access").expect("no button");
+        let reason =
+            cx.debug_bounds("direct-access-reason").expect("no reason");
+        assert!(reason.top() >= button.bottom());
+        cx.simulate_click(button.center(), Default::default());
+        cx.run_until_parked();
+        let performed = bridge.read_with(cx, |b, _| b.performed.clone());
+        assert!(performed.is_empty(), "{performed:?}");
     }
 
     #[gpui::test]

@@ -527,6 +527,9 @@ change. the state is of 2026-11-21. the file of each module is in the
 - `Problem::OldPeer`, `Problem::NoBudget` map `AccessProblem`; an empty
   invitation budget on `Issue` gives `NoBudget`. a grant that cannot be
   used ends the ask as `AskEnd::Unusable`.
+- the bar of an ask (`ask_row` in `im-gui/src/views/feed.rs`) wraps in a
+  narrow window: the reason and the buttons go under the text. test:
+  `an_ask_bar_keeps_its_text_readable_in_a_narrow_window`.
 - the notice of a new ask or offer has a neutral text that names its chat
   ("NAME asks for access to the server in CHAT", "NAME offers you access in
   CHAT"); an answer in another chat names the chat of the ask, and an

@@ -530,7 +530,10 @@ change. the state is of 2026-11-21. the file of each module is in the
 - the notice of a new ask or offer has a neutral text that names its chat
   ("NAME asks for access to the server in CHAT", "NAME offers you access in
   CHAT"); an answer in another chat names the chat of the ask, and an
-  accept with a balance of 0 fails before the worker
+  accept with a balance of 0 fails before the worker. with a balance of 0
+  the notice and the GUI bar say so, name the day of the next invitation,
+  and offer only the refusal (`accept_problem`, `budget_problem` in
+  `im-app/src/text.rs`, `REFUSE_HINT`)
   (`an_ask_in_another_chat_is_named_by_the_notice`,
   `accept_with_no_invitation_left_fails_at_once`). the command hint
   (`Notice.hint`, `ACCESS_HINT`) is shown only by the terminal view

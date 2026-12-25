@@ -1670,12 +1670,27 @@ fn accept_with_no_invitation_left_fails_at_once() {
         invite_delayed: false,
         self_group: true,
     }];
-    state.apply(Event::Update(shot, true));
+    state.apply(Event::Update(shot.clone(), true));
     assert!(state.dispatch(Action::AnswerAsk(None, true)).is_empty());
     assert_eq!(
         notice(&state),
         "You have no invitations left on this server now"
     );
+    // a new ask does not offer an accept that cannot work
+    shot.gateways[0].invite_balance = Some((0, 1_800_000_000));
+    shot.chats[0].asks.push(ask_view("y", "eve", false, false));
+    state.apply(Event::Update(shot, true));
+    let shown = notice(&state).to_owned();
+    assert!(
+        shown.starts_with("eve asks for access to the server in "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("; the next one comes on 2027-01-15"),
+        "{shown}"
+    );
+    let hint = state.notice.as_ref().and_then(|notice| notice.hint);
+    assert_eq!(hint, Some("/access refuse"));
     // a refusal spends nothing
     let commands = state.dispatch(Action::AnswerAsk(None, false));
     assert!(matches!(&commands[..], [Command::AnswerAsk(_, _, false)]));

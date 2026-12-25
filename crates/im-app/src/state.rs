@@ -116,6 +116,7 @@ pub const ENROLL_HINT: &str = "/enroll";
 pub const STATUS_HINT: &str = "/status";
 /// The terminal commands that answer an ask or an offer.
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
+pub const REFUSE_HINT: &str = "/access refuse";
 const NOT_GROUP: &str = "Open a group first";
 
 pub struct Notice {
@@ -1045,14 +1046,26 @@ impl AppState {
         let Some((chat, ask)) = new else { return };
         let who = clean_text(&ask.from_name);
         let place = clean_text(&chat.label);
-        let text = if ask.offer {
-            format!("{who} offers you access in {place}")
-        } else {
-            format!("{who} asks for access to the server in {place}")
+        let problem = (!ask.offer)
+            .then(|| crate::text::accept_problem(snapshot, chat))
+            .flatten();
+        let text = match (&problem, ask.offer) {
+            (_, true) => format!("{who} offers you access in {place}"),
+            (None, _) => {
+                format!("{who} asks for access to the server in {place}")
+            }
+            (Some(problem), _) => format!(
+                "{who} asks for access to the server in {place}. {problem}"
+            ),
         };
         self.say(text);
         if let Some(notice) = &mut self.notice {
-            notice.hint = Some(ACCESS_HINT);
+            // an accept that cannot work is not offered
+            notice.hint = Some(if problem.is_some() {
+                REFUSE_HINT
+            } else {
+                ACCESS_HINT
+            });
         }
     }
 
@@ -1182,16 +1195,8 @@ impl AppState {
         else {
             return false;
         };
-        let Some((0, next_at)) = gateway.invite_balance else {
+        let Some(text) = crate::text::budget_problem(gateway) else {
             return false;
-        };
-        let text = if gateway.invite_delayed && next_at > 0 {
-            format!(
-                "A new member can invite from {}",
-                crate::time::day(next_at)
-            )
-        } else {
-            AccessProblem::NoBudget.description().to_owned()
         };
         self.fail(text);
         true

@@ -1483,11 +1483,21 @@ fn ask_row(
             let no = if bar == AskBar::Asked { "Refuse" } else { "No" };
             let registered =
                 chat_registered(&state.snapshot.gateways, chat);
-            let off = ask_block(bar == AskBar::Asked, registered);
+            let asked = bar == AskBar::Asked;
+            let off = ask_block(asked, registered)
+                .map(str::to_owned)
+                .or_else(|| {
+                    asked.then(|| {
+                        im_app::text::accept_problem(&state.snapshot, chat)
+                    })?
+                });
             let accept =
                 button("ask-accept", "Accept", answer(id.clone(), true));
             row = row
-                .children(off.map(|reason| div().text_xs().child(reason)))
+                .children(
+                    off.clone()
+                        .map(|reason| div().text_xs().child(reason)),
+                )
                 .child(accept.disabled(off.is_some()))
                 .child(button("ask-refuse", no, answer(id, false)));
         }

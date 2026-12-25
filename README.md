@@ -47,7 +47,7 @@ remaining live checks are tracked in GitHub Issues. see
 iOS message Send uses a system button with standard press feedback and
 keeps the message keyboard open. chat-list scrolling reveals a hidden first
 search row; the row scrolls with the chats. tapping it activates header
-search and opens the keyboard. phone acceptance of these updates remains.
+search and opens the keyboard. the owner accepted both on 2026-12-25.
 vertical scrolling in a chat row closes its revealed swipe action.
 
 group name changes and removals now use the latest change across your

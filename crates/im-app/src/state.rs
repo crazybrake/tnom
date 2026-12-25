@@ -2602,7 +2602,7 @@ impl AppState {
                     }
                     [] => self.fail("No other own device has this name"),
                     _ => self.fail(
-                        "Two devices have this name; remove it in Devices",
+                        "Two devices have this name; remove it in Settings",
                     ),
                 }
             }

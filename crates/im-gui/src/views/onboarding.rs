@@ -134,7 +134,7 @@ fn hint(flow: &UnlockFlow) -> &'static str {
         }
         Screen::ServerCode => "The profile has no server yet.",
         Screen::LinkCode => {
-            "On your other device open Devices and make a link code."
+            "On your other device open Settings and make a link code."
         }
         Screen::LinkSas => onboard::COMPARE,
         // the first start says that there is no backup (NO_BACKUP)

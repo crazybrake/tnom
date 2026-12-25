@@ -304,29 +304,30 @@ the composer shows no focus ring.
 - result:
 - screenshot:
 
-## 35. the Devices window
+## 35. the Settings window
 
-open the app menu "Trust No One" and choose "Devices…". the window lists
-this device with "this device" and "primary". click "Link a device", the
-password field has the focus (a typed key does not go to the chat); type
-the password: the QR code, the text code, Copy, and "expires in N min"
-show. Copy puts the code on the clipboard only when you click it. close the
-window and open it again: the code is gone until you link again. on a
-second profile, start a link to the code; the first window shows "NAME
-wants to link. Compare the code on both screens" with the same number as
-the new device. "They match" links, "Cancel" does not. a new profile with
-no chat shows "Link to my other device": paste the code, name the device,
-and compare the number. the lists of chats that wait show "joins soon",
-"waits until PERSON opens the new version once", or "read only on this
-device". on a device that is not the primary, the window has no "Link a
-device" and says "Link a new device on NAME."
+open the app menu "Trust No One" and choose "Settings…" ("Devices…" in
+builds before 2026-12-25). the window lists this device with "this device"
+and "primary". click "Link a device", the password field has the focus (a
+typed key does not go to the chat); type the password: the QR code, the
+text code, Copy, and "expires in N min" show. Copy puts the code on the
+clipboard only when you click it. close the window and open it again: the
+code is gone until you link again. on a second profile, start a link to the
+code; the first window shows "NAME wants to link. Compare the code on both
+screens" with the same number as the new device. "They match" links,
+"Cancel" does not. a new profile with no chat shows "Link to my other
+device": paste the code, name the device, and compare the number. the lists
+of chats that wait show "joins soon", "waits until PERSON opens the new
+version once", or "read only on this device". on a device that is not the
+primary, the window has no "Link a device" and says "Link a new device on
+NAME."
 
 - result: pass (owner, 2026-11-12, two profiles)
 - screenshot:
 
 ## 36. the About window
 
-open the app menu and choose "About NAME" (first item, above "Devices…").
+open the app menu and choose "About NAME" (first item, above "Settings…").
 the window shows the name, and "Version X.Y.Z (build HASH)"; the hash is
 the short git hash of the build, with "-dirty" for a build from a changed
 tree. Copy puts that line on the clipboard. Close and Escape close the

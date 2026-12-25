@@ -1,4 +1,4 @@
-//! The Devices window: devices, "Link a device", the join form, and
+//! The Settings window: devices, "Link a device", the join form, and
 //! the switch of the code warning (a setting of the profile).
 //! The link code, password, and pasted code are secrets: zeroized
 //! memory, masked fields; they go away when the window closes.
@@ -710,12 +710,10 @@ impl DevicesSheet {
                 None,
                 cx,
             ));
-            card = card.child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Devices"),
-            );
         }
+        card = card.child(
+            div().font_weight(gpui::FontWeight::SEMIBOLD).child("Devices"),
+        );
         let removable = removable(&snapshot.devices);
         for (index, device) in snapshot.devices.iter().enumerate() {
             let remove = removable[index].then(|| {
@@ -966,7 +964,7 @@ impl DevicesSheet {
             )
             .into_any_element()
         } else {
-            layer(sheet("Devices", cx).child(content), cx)
+            layer(sheet("Settings", cx).child(content), cx)
                 .into_any_element()
         }
     }

@@ -1099,7 +1099,7 @@ change. the state is of 2026-11-21. the file of each module is in the
   (serde default true), `Client::set_code_warning`,
   `Snapshot.code_warning`. terminal: `/set` lists the settings,
   `/set code-warning on|off` changes it (example: `/set code-warning off`).
-  GUI: the switch "Warn before a code goes into a chat" in the Devices
+  GUI: the switch "Warn before a code goes into a chat" in the Settings
   window (`views/devices.rs`). with the setting off, a chat code and a
   right code go at once; a link code is still refused. tests:
   `im-app/tests/commands.rs` (`a_bare_code_of_any_*`,
@@ -2206,10 +2206,11 @@ protocol, stored state, or live acceptance marks.
   welcome by the self group; the new device starts its cursor and chain at
   the add and takes the tokens of the offer. access records go to each leaf
   of a person. tests: `im-evidence/tests/devices.rs`.
-- Devices window (stage 2, GUI): `im-gui/src/views/devices.rs`
-  (`DevicesSheet`: list, password, QR code and Copy, request with SAS, join
-  form), app menu "Devices…" in `platform/macos.rs`, the entry "Link to my
-  other device" in `views/feed.rs` for a new profile (`is_new_profile` in
+- Settings window (stage 2, GUI; "Devices" before 2026-12-25):
+  `im-gui/src/views/devices.rs` (`DevicesSheet`: list, password, QR code
+  and Copy, request with SAS, join form), app menu "Settings…" in
+  `platform/macos.rs`, the entry "Link to my other device" in
+  `views/feed.rs` for a new profile (`is_new_profile` in
   `views/onboarding.rs`). the code, QR code, and password go away when the
   window closes or the code expires. tests: `views/devices.rs`.
 - terminal panels (stage 2): `draw_devices` in `im-tui/src/view/panels.rs`
@@ -2265,7 +2266,7 @@ protocol, stored state, or live acceptance marks.
   screens: while the history comes, the moved line says "Older messages are
   coming from DEVICE" (`names::coming_line`, `Snapshot::history`,
   `HistoryView`); a failed move says "Older messages could not be moved",
-  and the Devices window of `tnom-gui` shows "Get older messages"
+  and the Settings window of `tnom-gui` shows "Get older messages"
   (`older-messages`), and `/device history` in the terminal does the same
   (`Action::AskHistory`, `Command::AskHistory`). tests: `names.rs`
   (`the_coming_line_names_the_device`, `the_failed_line_has_its_text`),
@@ -2406,7 +2407,7 @@ protocol, stored state, or live acceptance marks.
   `a_direct_tor_that_moves_or_is_ready_stays`. native iOS opts out through
   `Session::set_automatic_tor_bridges(false)`; test
   `disabled_bridge_fallback_keeps_direct_tor_after_a_stall`.
-- macOS: `im-gui/src/views/tor.rs`, the Tor section in Devices; the
+- macOS: `im-gui/src/views/tor.rs`, the Tor section in Settings; the
   progress of Tor on the screen "Opening the profile";
   `scripts/build-pt.sh` builds the bridge programs, `scripts/sign-gui.sh`
   puts them into the app. tests:

@@ -400,7 +400,7 @@ a code in a message is allowed: a contact code, a group code, a personal
 invitation, a voucher, or a server code goes into a chat after a warning
 and a second send, also when it is inside a sentence. a device link code is
 still refused. the setting `code-warning` (default on,
-`/set code-warning off`, or the switch in the Devices window of the GUI)
+`/set code-warning off`, or the switch in the Settings window of the GUI)
 turns the warning off.
 
 ## own devices
@@ -410,29 +410,30 @@ password/biometric policy. native Appearance, Connection, and Devices are
 connected; final integration checks remain. it adds no command or option.
 
 a leaf binds to a person with `im.device.v1`, and `/device link` (or
-"Devices..." in the GUI) links a new device with a link code and a 6-digit
-compare. a new profile can start from the link code alone, with no server
-code. the link gives the gateways of the profile with their registration
-and enrollment secrets (no chat token: each device issues its own), and a
-voucher that one device redeems later reaches the others. the new device
-then joins each direct chat and group, on any gateway, one by one after a
-random pause. a chat that a device makes after the link reaches the other
-devices; the device that made it gives the person key to the primary and
-then changes its leaf key. a leave or a delete of a chat goes to all own
-devices, and the confirmation says so. the client keeps the own data the
-same on each own device: the names that the person gives to members and to
-chats, the verified marks, and the read markers (a chat read on one device
-is read on the others). the open chat stays the choice of each device. the
-history of each chat is in records of its own, out of the state record of
-the profile, so a long history does not fill the profile. the client moves
-the whole older history of each chat to a new own device through a transfer
-log of the server; the old device can go offline after the upload. saved
-messages ("New" menu of `tnom-gui`, or `/saved`) keep notes to self on each
-own device and move with the history. the removal of a device is in (see
-above); recovery of a profile with no device left is not.
+"Settings…" in the app menu of the GUI) links a new device with a link code
+and a 6-digit compare. a new profile can start from the link code alone,
+with no server code. the link gives the gateways of the profile with their
+registration and enrollment secrets (no chat token: each device issues its
+own), and a voucher that one device redeems later reaches the others. the
+new device then joins each direct chat and group, on any gateway, one by
+one after a random pause. a chat that a device makes after the link reaches
+the other devices; the device that made it gives the person key to the
+primary and then changes its leaf key. a leave or a delete of a chat goes
+to all own devices, and the confirmation says so. the client keeps the own
+data the same on each own device: the names that the person gives to
+members and to chats, the verified marks, and the read markers (a chat read
+on one device is read on the others). the open chat stays the choice of
+each device. the history of each chat is in records of its own, out of the
+state record of the profile, so a long history does not fill the profile.
+the client moves the whole older history of each chat to a new own device
+through a transfer log of the server; the old device can go offline after
+the upload. saved messages ("New" menu of `tnom-gui`, or `/saved`) keep
+notes to self on each own device and move with the history. the removal of
+a device is in (see above); recovery of a profile with no device left is
+not.
 
 each own device can remove another own device of the profile, after the
-password: Remove in Devices of `tnom-gui`, or `/device remove NAME` in
+password: Remove in Settings of `tnom-gui`, or `/device remove NAME` in
 `tnom`. the removed device leaves the profile and each chat, and the groups
 rotate their tokens, and so does the own log, so a removed device cannot
 lock the others out of it. a direct chat rotates its tokens too, when a
@@ -553,7 +554,7 @@ tnom --bridges bridges.txt    # own obfs4 or webtunnel lines, one each
 ```
 
 the profile keeps the choice, so the flag is needed once; `/tor` changes it
-later, and `tnom-gui` has a Tor section in Devices. a bridges file has one
+later, and `tnom-gui` has a Tor section in Settings. a bridges file has one
 line each, `#` starts a comment, at most 32 lines of at most 1024 bytes:
 
 ```text
@@ -711,7 +712,7 @@ off; the default is `on`, for example `/set code-warning off`. the profile
 keeps the setting, so the terminal and the GUI of one profile share it.
 with the warning off, a code goes out at the first Enter; a device link
 code is still refused. in the GUI, the switch "Warn before a code goes into
-a chat" is in the Devices window (app menu, Devices…).
+a chat" is in the Settings window (app menu, Settings…).
 
 while a search is open, Enter, Down, and Up move between matches, and a
 command still runs. press Esc to close the search before you send text.

@@ -673,6 +673,9 @@ impl Client {
         if let Err(error) = self.download_history() {
             first.get_or_insert(error);
         }
+        if let Err(error) = self.join_restored() {
+            first.get_or_insert(error);
+        }
         // The own data goes once after the update to stage 3b.
         if let Err(error) = self.first_data_sync() {
             first.get_or_insert(error);

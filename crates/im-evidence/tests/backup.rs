@@ -3,8 +3,11 @@ mod common;
 use anyhow::Result;
 use common::devices::{contact, group_of, link, settle, sync_all};
 use common::{Fixture, PASSWORD};
-use im_core::backup::{BackupKeys, Reader, RecoveryKey};
-use im_core::client::{Client, DeviceProblem};
+use im_core::backup::{
+    BackupKeys, FileError, Reader, RecoveryKey, Writer,
+};
+use im_core::client::{restore, restored_views, ChatView};
+use im_core::client::{Client, DeviceProblem, MessageView};
 use im_core::vault::{record_get, record_keys, record_put, Vault};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -451,5 +454,280 @@ fn later_reminds_one_time_after_a_week() -> Result<()> {
     assert_eq!(seen(&alice, at + WEEK)?, (false, true));
     alice.backup_later_at(at + WEEK)?;
     assert_eq!(seen(&alice, at + 9 * WEEK)?, (false, false));
+    Ok(())
+}
+
+fn new_vault(fixture: &Fixture, name: &str) -> Result<Vault> {
+    Vault::create(&fixture.root.path().join(name), PASSWORD)
+}
+
+/// All record keys of a vault.
+fn record_names(vault: &mut Vault) -> Result<Vec<String>> {
+    vault.transaction(|conn| record_keys(conn, ""))
+}
+
+/// What a person reads of a message.
+fn read(message: &MessageView) -> impl PartialEq + std::fmt::Debug {
+    (
+        (message.id.clone(), message.text.clone(), message.outgoing),
+        (message.timestamp, message.sender.clone()),
+        (message.sender_own_name.clone(), message.event.clone()),
+    )
+}
+
+fn chat_named(chats: &[ChatView], label: &str) -> ChatView {
+    let found = chats.iter().find(|chat| chat.label == label);
+    found.unwrap_or_else(|| panic!("no chat {label}")).clone()
+}
+
+fn lines(chat: &ChatView) -> Vec<String> {
+    let texts = chat.messages.iter().filter(|m| m.event.is_none());
+    texts.map(|m| m.text.clone()).collect()
+}
+
+/// Alice with a direct chat, a group with names, and a note; and her
+/// archive.
+fn full_profile(fixture: &Fixture) -> Result<(Client, Client, Vec<u8>)> {
+    let mut alice = fixture.client("a")?;
+    let (mut bob, bob_direct) = contact(fixture, &mut alice, "b")?;
+    let direct = alice.snapshot()?.chats[0].id.clone();
+    alice.send(direct, "one")?;
+    alice.sync()?;
+    bob.sync()?;
+    bob.send(bob_direct, "two")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.set_own_name(ids[1].clone(), Some("Bob himself"))?;
+    bob.send(ids[1].clone(), "to all")?;
+    let saved = alice.saved_chat()?;
+    alice.send(saved, "buy milk")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let group = chat_named(&alice.snapshot()?.chats, "Team");
+    let member = group.members.iter().find(|m| !m.own).unwrap();
+    alice.set_alias(ids[0].clone(), &member.id, Some("Bobby"))?;
+    let file = archive(&alice)?;
+    Ok((alice, bob, file))
+}
+
+#[test]
+fn a_restore_gives_the_history_with_no_server() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (alice, _bob, file) = full_profile(&fixture)?;
+    let mut vault = new_vault(&fixture, "new")?;
+    assert_eq!(restore(&mut vault, &file[..], &key(7))?, 3);
+    drop(vault);
+    let vault = self::vault(&fixture, "new")?;
+    let restored = restored_views(&vault)?;
+    let before = alice.snapshot()?.chats;
+    assert_eq!(restored.len(), 3);
+    for label in ["Chat", "Team", "Saved messages"] {
+        let (old, new) =
+            (chat_named(&before, label), chat_named(&restored, label));
+        assert!(new.restored && !old.restored);
+        assert_eq!((old.kind, &old.title), (new.kind, &new.title));
+        let all = |chat: &ChatView| {
+            chat.messages.iter().map(read).collect::<Vec<_>>()
+        };
+        assert_eq!(all(&old), all(&new), "{label}");
+        assert!(!lines(&new).is_empty());
+    }
+    let team = chat_named(&restored, "Team");
+    let said = team.messages.iter().find(|m| m.text == "to all").unwrap();
+    assert_eq!(said.sender.as_deref(), Some("Bobby"));
+    Ok(())
+}
+
+#[test]
+fn a_cut_file_changes_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_alice, _bob, file) = full_profile(&fixture)?;
+    let mut vault = new_vault(&fixture, "new")?;
+    let before = record_names(&mut vault)?;
+    for size in [4, 30, 60, file.len() / 2, file.len() - 1] {
+        assert!(restore(&mut vault, &file[..size], &key(7)).is_err());
+        assert_eq!(record_names(&mut vault)?, before, "{size}");
+    }
+    Ok(())
+}
+
+#[test]
+fn each_failure_has_its_text() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut vault = new_vault(&fixture, "new")?;
+    let file = archive(&fixture.client("a")?)?;
+    let mut failure = |file: &[u8], words: u8| {
+        let error = restore(&mut vault, file, &key(words)).unwrap_err();
+        let problem = *error.downcast_ref::<FileError>().unwrap();
+        (problem, error.to_string())
+    };
+    assert_eq!(
+        failure(b"a holiday picture", 7),
+        (FileError::NotABackup, "Not a tnom backup file".into())
+    );
+    let mut newer = file.clone();
+    newer[9] = 2;
+    let update = "This backup is from a newer tnom. Update tnom first";
+    assert_eq!(failure(&newer, 7), (FileError::Newer, update.into()));
+    let other = "These words are of another backup";
+    assert_eq!(failure(&file, 8), (FileError::OtherKey, other.into()));
+    let damaged = "The backup file is damaged or not complete";
+    let cut = &file[..file.len() - 1];
+    assert_eq!(failure(cut, 7), (FileError::Damaged, damaged.into()));
+    Ok(())
+}
+
+/// An archive of these parts.
+fn made_of(parts: &[Value]) -> Result<Vec<u8>> {
+    let mut writer = Writer::new(Vec::new(), &keys())?;
+    for part in parts {
+        writer.part(&serde_json::to_vec(part)?)?;
+    }
+    writer.finish()
+}
+
+#[test]
+fn a_part_of_a_later_version_is_skipped_or_asks_for_an_update(
+) -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_alice, _bob, file) = full_profile(&fixture)?;
+    let mut parts = parts(&file)?;
+    parts[0]["manifest"]["later"] = json!(1);
+    parts.insert(1, json!({"later": {"a": 1}}));
+    let mut vault = new_vault(&fixture, "new")?;
+    assert_eq!(restore(&mut vault, &made_of(&parts)?[..], &key(7))?, 3);
+    let history = parts.iter_mut().find(|p| p.get("history").is_some());
+    history.unwrap()["history"]["entries"][0]["event"] =
+        json!({"Later": 1});
+    let error =
+        restore(&mut vault, &made_of(&parts)?[..], &key(7)).unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&FileError::Newer));
+    assert_eq!(restored_views(&vault)?.len(), 3, "the first one stays");
+    Ok(())
+}
+
+#[test]
+fn the_setup_goes_on_after_a_restore() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, _bob, file) = full_profile(&fixture)?;
+    let restored = |name: &str| -> Result<Vault> {
+        let mut vault = new_vault(&fixture, name)?;
+        restore(&mut vault, &file[..], &key(7))?;
+        Ok(vault)
+    };
+    let client = Client::initialize_with_voucher(
+        restored("n1")?,
+        fixture.connector(),
+        &fixture.voucher(),
+    )?;
+    let chats = client.snapshot()?.chats;
+    assert_eq!(chats.iter().filter(|chat| chat.restored).count(), 3);
+    let code = alice.create_contact(&common::named("New"))?;
+    let (client, joined) = Client::start_from_code(
+        restored("n2")?,
+        fixture.connector(),
+        &code,
+    )?;
+    joined?;
+    let chats = client.snapshot()?.chats;
+    assert_eq!(chats.iter().filter(|chat| chat.restored).count(), 3);
+    assert_eq!(chats.len(), 4);
+    assert!(!client.backup_view()?.key, "the old key does not come");
+    Ok(())
+}
+
+/// A new profile of a voucher with the restored chats of `file`.
+fn restored_client(fixture: &Fixture, file: &[u8]) -> Result<Client> {
+    let mut vault = new_vault(fixture, "new")?;
+    restore(&mut vault, file, &key(7))?;
+    let voucher = fixture.voucher();
+    Client::initialize_with_voucher(vault, fixture.connector(), &voucher)
+}
+
+#[test]
+fn a_restored_chat_sends_nothing() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_alice, _bob, file) = full_profile(&fixture)?;
+    let mut client = restored_client(&fixture, &file)?;
+    client.sync()?;
+    let shape = |chats: &[ChatView]| -> Vec<_> {
+        let one = |c: &ChatView| (c.id.clone(), c.label.clone(), lines(c));
+        chats.iter().map(one).collect()
+    };
+    let before = client.snapshot()?.chats;
+    let team = chat_named(&before, "Team");
+    let id = team.id.clone();
+    let message = team.messages.last().unwrap().id.clone();
+    assert!(client.send(id.clone(), "hello?").is_err());
+    assert!(client.delete_message(id.clone(), &message).is_err());
+    assert!(client.rename(id.clone(), "Other").is_err());
+    let once = common::devices::once();
+    assert!(client.create_invite(id.clone(), once).is_err());
+    assert_eq!(shape(&client.snapshot()?.chats), shape(&before));
+    // the person can remove it here
+    client.delete_here(id.clone())?;
+    let left = client.snapshot()?.chats;
+    assert!(left.iter().all(|chat| chat.id != id));
+    assert_eq!(left.len(), before.len() - 1);
+    drop(client);
+    let names = record_names(&mut vault(&fixture, "new")?)?;
+    assert!(names.iter().all(|name| !name.contains(&id)));
+    Ok(())
+}
+
+#[test]
+fn a_linked_chat_takes_its_restored_history() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, file) = full_profile(&fixture)?;
+    alice.set_link_pause(Duration::ZERO);
+    let direct = chat_named(&alice.snapshot()?.chats, "Chat");
+    // only the archive still has this one
+    let first = direct.messages.iter().position(|m| m.text == "one");
+    alice.delete_here_entry(&direct.id, first.unwrap())?;
+    alice.send(direct.id, "after the archive")?;
+    let mut vault = new_vault(&fixture, "new")?;
+    restore(&mut vault, &file[..], &key(7))?;
+    let code = alice.link_device(PASSWORD)?;
+    let (mut phone, _) = Client::initialize_from_link(
+        vault,
+        fixture.connector(),
+        &code,
+        "Phone",
+    )?;
+    assert_eq!(phone.snapshot()?.chats.len(), 3);
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    for _ in 0..3 {
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    }
+    let chats = phone.snapshot()?.chats;
+    let labels: Vec<_> = chats.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(chats.len(), 3, "{labels:?}");
+    assert!(chats.iter().all(|chat| !chat.restored));
+    let direct = chat_named(&chats, "Chat");
+    assert_eq!(lines(&direct), ["one", "two", "after the archive"]);
+    assert_eq!(lines(&chat_named(&chats, "Team")), ["to all"]);
+    let notes = chat_named(&chats, "Saved messages");
+    assert_eq!(lines(&notes), ["buy milk"]);
+    drop(phone);
+    let names = record_names(&mut self::vault(&fixture, "new")?)?;
+    assert!(names.iter().all(|name| !name.starts_with("restored/")));
+    Ok(())
+}
+
+#[test]
+fn restored_notes_move_into_the_saved_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (_alice, _bob, file) = full_profile(&fixture)?;
+    let mut client = restored_client(&fixture, &file)?;
+    let saved = client.saved_chat()?;
+    client.send(saved, "a new note")?;
+    client.sync()?;
+    let chats = client.snapshot()?.chats;
+    let notes: Vec<_> =
+        chats.iter().filter(|c| c.label == "Saved messages").collect();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].saved && !notes[0].restored);
+    assert_eq!(lines(notes[0]), ["buy milk", "a new note"]);
+    // the other two chats stay as they are
+    assert_eq!(chats.iter().filter(|chat| chat.restored).count(), 2);
     Ok(())
 }

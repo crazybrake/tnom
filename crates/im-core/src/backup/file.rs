@@ -38,6 +38,28 @@ pub enum FileError {
     Io,
 }
 
+impl FileError {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::NotABackup => "Not a tnom backup file",
+            Self::Newer => {
+                "This backup is from a newer tnom. Update tnom first"
+            }
+            Self::OtherKey => "These words are of another backup",
+            Self::Damaged => "The backup file is damaged or not complete",
+            Self::Io => "The backup file could not be read",
+        }
+    }
+}
+
+impl std::fmt::Display for FileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.description())
+    }
+}
+
+impl std::error::Error for FileError {}
+
 /// Writes an archive. A file with no `finish` reads as damaged.
 pub struct Writer<W> {
     out: W,

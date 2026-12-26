@@ -17,6 +17,7 @@ mod join;
 mod keycheck;
 mod names;
 mod own_data;
+mod restore;
 mod saved;
 mod state;
 mod sync;
@@ -40,6 +41,7 @@ pub use gateway::{
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::{HistoryPhase, HistoryView};
+pub use restore::{restore, restored_views};
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use tor::{
     bridges as vault_bridges, check_bridges,
@@ -443,6 +445,8 @@ pub struct InviteView {
 #[derive(Clone)]
 pub struct ChatView {
     pub id: ChatId,
+    /// From a backup: only to read, on this device only.
+    pub restored: bool,
     /// Saved messages: the notes of the person to self.
     pub saved: bool,
     pub label: String,
@@ -736,6 +740,8 @@ pub struct Client {
     /// The last join found the right of its code already used: the
     /// chat opened, the access did not.
     right_used: bool,
+    /// The chats of an earlier backup, read once.
+    restored: std::cell::OnceCell<restore::Restored>,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
@@ -819,6 +825,38 @@ fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
             ClientProblem(Problem::EnrollmentRejected).into()
         }
         _ => error,
+    }
+}
+
+/// A message as the screens show it. `coming` is the device that the
+/// older messages come from.
+fn message_view(
+    chat: &Chat,
+    message: &state::History,
+    coming: Option<&str>,
+) -> MessageView {
+    let sender = message.sender.as_ref();
+    MessageView {
+        id: message.id.clone(),
+        outgoing: message.outgoing,
+        text: message.text.clone(),
+        timestamp: message.timestamp,
+        delivery: message.delivery,
+        sender: sender.map(|member| names::shown(chat, member)),
+        sender_id: message.sender.clone(),
+        sender_own_name: sender
+            .and_then(|member| names::own_name(chat, member))
+            .map(str::to_owned),
+        sender_clash: sender
+            .is_some_and(|member| names::clash(chat, member)),
+        deleted: message.deleted,
+        can_delete: delete::allowed(chat, message, delete::Actor::Own),
+        event: message.event.as_ref().map(|event| match (event, coming) {
+            (GroupEvent::MovedHere, Some(device)) => {
+                names::coming_line(device)
+            }
+            _ => names::event_line(chat, event),
+        }),
     }
 }
 
@@ -906,6 +944,7 @@ impl Client {
             keyed: BTreeSet::new(),
             balances: BTreeMap::new(),
             right_used: false,
+            restored: std::cell::OnceCell::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
             #[cfg(feature = "test-hooks")]
@@ -2362,6 +2401,7 @@ impl Client {
                 .transpose()?
                 .unwrap_or_default();
             chats.push(ChatView {
+                restored: false,
                 saved: chat.saved,
                 id: chat.id.clone(),
                 title: names::title(chat).unwrap_or_default(),
@@ -2395,41 +2435,8 @@ impl Client {
                 messages: chat
                     .messages
                     .iter()
-                    .map(|message| MessageView {
-                        id: message.id.clone(),
-                        outgoing: message.outgoing,
-                        text: message.text.clone(),
-                        timestamp: message.timestamp,
-                        delivery: message.delivery,
-                        sender: message
-                            .sender
-                            .as_ref()
-                            .map(|member| names::shown(chat, member)),
-                        sender_id: message.sender.clone(),
-                        sender_own_name: message
-                            .sender
-                            .as_ref()
-                            .and_then(|member| {
-                                names::own_name(chat, member)
-                            })
-                            .map(str::to_owned),
-                        sender_clash: message.sender.as_ref().is_some_and(
-                            |member| names::clash(chat, member),
-                        ),
-                        deleted: message.deleted,
-                        can_delete: delete::allowed(
-                            chat,
-                            message,
-                            delete::Actor::Own,
-                        ),
-                        event: message.event.as_ref().map(|event| match (
-                            event, &coming,
-                        ) {
-                            (GroupEvent::MovedHere, Some(device)) => {
-                                names::coming_line(device)
-                            }
-                            _ => names::event_line(chat, event),
-                        }),
+                    .map(|message| {
+                        message_view(chat, message, coming.as_deref())
                     })
                     .collect(),
                 draft: chat.draft.clone(),
@@ -2476,6 +2483,7 @@ impl Client {
                     .unwrap_or_default(),
             });
         }
+        chats.extend(self.restored()?.views.iter().cloned());
         // Saved messages are first in each list.
         chats.sort_by_key(|chat| !chat.saved);
         let (devices, link, link_sas) = devices::views(&state)?;

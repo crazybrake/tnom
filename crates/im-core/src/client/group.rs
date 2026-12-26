@@ -1801,6 +1801,9 @@ impl Client {
     /// for the own devices waits in the outbox for the next sync; there
     /// is no refund. The owner rule of `leave` holds.
     pub fn delete_here(&mut self, id: ChatId) -> Result<()> {
+        if self.is_restored(&id)? {
+            return self.remove_restored(&id);
+        }
         let state = self.state()?;
         let index = state.chat_index(&id)?;
         let chat = state.chats[index].clone();

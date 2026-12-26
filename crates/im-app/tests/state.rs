@@ -33,6 +33,7 @@ fn message(text: &str, outgoing: bool) -> MessageView {
 
 fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
+        restored: false,
         saved: false,
         id: id.into(),
         label: label.into(),
@@ -126,6 +127,48 @@ fn chosen_chat_colors_preview_immediately_and_keep_later_taps() {
     state.apply(Event::AppearanceSaved(Err("Could not save colors")));
     assert_eq!(state.appearance.effective(Some("a"), Background), red);
     assert!(errored(&state));
+}
+
+#[test]
+fn the_restored_history_shows_before_the_setup() {
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::NeedsSetup);
+    let old = ChatView { restored: true, ..chat("r1", "Old friend") };
+    state.apply(Event::Restored(vec![old.clone()]));
+    assert!(matches!(state.phase, Phase::NeedsSetup));
+    assert_eq!(state.offline_chats.len(), 1);
+    assert_eq!(notice(&state), "1 chat is back. You can read it");
+    state.apply(Event::RestoreFailed("Not a tnom backup file"));
+    assert!(errored(&state));
+    assert_eq!(state.offline_chats.len(), 1);
+    // after the setup they come with the other chats
+    state.apply(Event::Ready(snapshot(vec![old])));
+    assert!(state.offline_chats.is_empty());
+    assert_eq!(state.snapshot.chats.len(), 1);
+}
+
+#[test]
+fn a_restored_chat_is_only_to_read() {
+    let old = ChatView { restored: true, ..chat("r1", "Old friend") };
+    let mut state = open(vec![old]);
+    let only = "This chat is from a backup. You can only read it";
+    for action in [
+        Action::Send(secret("hello?")),
+        Action::Rename("Other".into()),
+        Action::DeleteMessage("m1".into()),
+        Action::Invite,
+    ] {
+        assert!(state.dispatch(action).is_empty());
+        assert_eq!(notice(&state), only);
+    }
+    assert!(state.dispatch(Action::EditDraft(secret("x"))).is_empty());
+    assert!(state.take_draft_command().is_none());
+    // a leave asks once, and tells no server
+    let leave = || Action::Leave { confirmed: false };
+    assert!(state.dispatch(leave()).is_empty());
+    let commands = state.dispatch(leave());
+    assert!(matches!(&commands[..],
+        [Command::DeleteHere(id)] if id == "r1"));
 }
 
 #[test]

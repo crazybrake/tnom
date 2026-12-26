@@ -164,8 +164,8 @@ no step. the server tables of `tnomd` have a version of their own (see
 
 ## archive of a profile
 
-status: the core and the worker write archives; no screen makes a recovery
-key or picks a folder yet, and no client restores one.
+status: the core and the worker write and restore archives; no screen makes
+a recovery key, picks a folder, or restores yet.
 
 the vault record `backup` (`client/backup_state.rs`) holds the archive key,
 the key ID, on the primary also the key of the roots, the folder, the times
@@ -221,10 +221,23 @@ access to ..."), no draft, and no deleted message. it also holds the chats
 of an earlier backup. a reader skips a field or a kind that it does not
 know.
 
-the chats of an earlier backup are in the vault under `restored/`:
-`restored/list` has the chats, each with an `id`, and `restored/ID/NUMBER`
-has the entries. they are not a part of the client state, and the setup of
-a new profile accepts them.
+the chats of an earlier backup are in the vault under `restored/`
+(`client/restore.rs`): `restored/list` has the chats, each with an `id`,
+and `restored/ID/NUMBER` has the entries, 256 in one record. they are not a
+part of the client state, and the setup of a new profile accepts them. a
+restore first reads and checks the whole file in memory, and then writes in
+one transaction, so a bad file changes nothing. it works only before the
+setup of a server; a second restore replaces the first one. a text that
+waited in the outbox shows as failed.
+
+a part with a good seal that this version cannot decode is from a later
+version: the client asks for an update and restores nothing.
+
+a sync moves the entries of a restored chat into the live chat with the
+same group ID when that chat is ready, and restored notes into the saved
+chat of the new self group. an entry with a known ID or log seq is skipped,
+and the restored records go. this waits while a history move from an own
+device runs.
 
 a reader refuses a file with no last part, with data after it, or with a
 part that does not open. a file of a version above 1 is not read.

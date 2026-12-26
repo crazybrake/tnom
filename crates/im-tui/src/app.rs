@@ -842,6 +842,7 @@ mod tests {
 
     fn chat(id: &str, draft: &str) -> ChatView {
         ChatView {
+            restored: false,
             saved: false,
             id: id.into(),
             label: id.into(),

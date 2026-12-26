@@ -2,8 +2,10 @@ use crate::backup::Backups;
 use crate::tor::{SleepWatch, Tor, TorFactory};
 use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
+use im_core::backup::FileError;
 use im_core::client::{
-    Appearance, AppearanceField, BackupView, WatchPlan,
+    restore, restored_views, Appearance, AppearanceField, BackupView,
+    ChatView, WatchPlan,
 };
 use im_core::vault::{profile_exists, NotAProfile};
 use im_core::{
@@ -231,6 +233,11 @@ pub enum Command {
     /// A recovery key that the person wrote down.
     RecoveryKey(im_core::backup::RecoveryKey),
     BackupFolder(PathBuf),
+    /// Reads the chats of an archive into a profile with no server yet.
+    Restore {
+        file: PathBuf,
+        key: im_core::backup::RecoveryKey,
+    },
     BackupNow,
     /// The person does not want a recovery key or an archive now.
     BackupLater,
@@ -311,6 +318,9 @@ pub enum Event {
     Bridges(Bridges),
     /// The state of the backups, after an unlock and when it changed.
     Backup(BackupView),
+    /// The chats of a backup in a profile that has no server yet.
+    Restored(Vec<ChatView>),
+    RestoreFailed(&'static str),
     Stopped,
 }
 
@@ -876,6 +886,25 @@ fn unlock(
     }
 }
 
+fn restore_file(
+    vault: &mut Vault,
+    file: &std::path::Path,
+    key: &im_core::backup::RecoveryKey,
+) -> Result<Vec<ChatView>, &'static str> {
+    let input = std::fs::File::open(file)
+        .map_err(|_| FileError::Io.description())?;
+    restore(vault, std::io::BufReader::new(input), key)
+        .and_then(|_| restored_views(vault))
+        .map_err(|error| {
+            tracing::info!(%error, "restore failed");
+            error
+                .downcast_ref::<FileError>()
+                .map_or("The history could not be saved", |problem| {
+                    problem.description()
+                })
+        })
+}
+
 /// The profile keeps the bridges that the person chose before it
 /// opened.
 fn keep_bridges(client: &mut Client, tor: &Tor) {
@@ -1366,6 +1395,7 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
         Command::NativeSettings { .. }
         | Command::Unlock { .. }
         | Command::Setup(_)
+        | Command::Restore { .. }
         | Command::Lock
         | Command::NetworkActive(..) => {
             return Err(anyhow!("already open"));
@@ -1601,8 +1631,15 @@ fn run(
                         }
                     }
                     Ok(Unlocked::NeedsSetup(vault)) => {
+                        let old =
+                            restored_views(&vault).unwrap_or_default();
                         pending_vault = Some(vault);
                         if events.send(Event::NeedsSetup).is_err() {
+                            return;
+                        }
+                        if !old.is_empty()
+                            && events.send(Event::Restored(old)).is_err()
+                        {
                             return;
                         }
                     }
@@ -1660,6 +1697,19 @@ fn run(
                             let _ = events.send(event);
                         }
                     }
+                }
+            }
+            Ok(Command::Restore { file, key }) => {
+                let result = match pending_vault.as_mut() {
+                    Some(vault) => restore_file(vault, &file, &key),
+                    None => Err("Restore works in a new profile only"),
+                };
+                let event = match result {
+                    Ok(chats) => Event::Restored(chats),
+                    Err(problem) => Event::RestoreFailed(problem),
+                };
+                if events.send(event).is_err() {
+                    return;
                 }
             }
             Ok(Command::NetworkActive(active, generation)) => {
@@ -2054,6 +2104,48 @@ pub(crate) mod tests {
     use std::sync::{atomic::Ordering::SeqCst, Arc, Mutex};
 
     const PASSWORD: &[u8] = b"synthetic worker password";
+
+    #[test]
+    fn a_restore_before_the_setup_stays_after_a_lock() {
+        let (root, alice, _bob, _) = pair();
+        let key = im_core::backup::RecoveryKey::generate().unwrap();
+        let words = key.words();
+        let job = alice.archive_job(key.keys()).unwrap();
+        let file = root.path().join("old.tnombackup");
+        std::fs::write(&file, job.write(Vec::new()).unwrap()).unwrap();
+        let (commands, events) = spawn().unwrap();
+        let next = || events.recv_timeout(Duration::from_secs(15));
+        let open = || Command::Unlock {
+            path: root.path().join("new"),
+            password: String::from_utf8(PASSWORD.to_vec()).unwrap().into(),
+            setup: None,
+        };
+        commands.send(open()).unwrap();
+        while !matches!(next().unwrap(), Event::NeedsSetup) {}
+        let parse =
+            || im_core::backup::RecoveryKey::parse(&words).unwrap();
+        let away = root.path().join("no-such-file");
+        commands
+            .send(Command::Restore { file: away, key: parse() })
+            .unwrap();
+        assert!(matches!(
+            next().unwrap(),
+            Event::RestoreFailed("The backup file could not be read")
+        ));
+        commands.send(Command::Restore { file, key: parse() }).unwrap();
+        let Event::Restored(chats) = next().unwrap() else {
+            panic!("no chats")
+        };
+        assert!(chats.len() == 1 && chats[0].restored);
+        commands.send(Command::Lock).unwrap();
+        while !matches!(next().unwrap(), Event::Locked) {}
+        commands.send(open()).unwrap();
+        while !matches!(next().unwrap(), Event::NeedsSetup) {}
+        assert!(
+            matches!(next().unwrap(), Event::Restored(c) if c.len() == 1)
+        );
+        commands.send(Command::Quit).unwrap();
+    }
 
     #[test]
     fn a_new_key_and_a_folder_give_an_archive() {

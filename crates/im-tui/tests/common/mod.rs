@@ -37,6 +37,7 @@ pub fn message(
 
 pub fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
+        restored: false,
         saved: false,
         id: id.into(),
         label: label.into(),

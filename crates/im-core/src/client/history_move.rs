@@ -227,7 +227,7 @@ fn is_moved_line(entry: &History) -> bool {
 }
 
 // The group ID of the self group, which names saved messages in a move.
-fn self_gid(state: &State) -> Option<Blob> {
+pub(super) fn self_gid(state: &State) -> Option<Blob> {
     let gid = state.own.as_ref()?.gid.clone()?;
     Blob::new(gid).ok()
 }
@@ -250,7 +250,7 @@ pub(super) fn chat_for(state: &State, gid: &[u8]) -> Option<usize> {
 /// their order, after the moved line; an entry that the chat has (the
 /// same ID or log seq) is skipped. A part of a chat that is not here is
 /// dropped.
-fn merge(
+pub(super) fn merge(
     state: &mut State,
     inserted: &mut Vec<(Blob, usize)>,
     part: &Part,

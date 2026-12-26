@@ -1,26 +1,19 @@
-//! The archive of a profile: what goes into it from the client state,
-//! and the chats of an earlier backup that this profile keeps
-//! (docs/storage.md, "archive of a profile").
+//! The archive of a profile: what goes into it from the client state
+//! and from the chats of an earlier backup (docs/storage.md, "archive
+//! of a profile").
 
 use super::history_move::{chat_for, chat_list, fit, moves, PART_BYTES};
 use super::names;
 use super::state::{now, Chat, GroupEvent, History, State};
-use super::Client;
+use super::{restore, Client};
 use crate::backup::{BackupKeys, Writer};
 use crate::group::{GroupKind, MemberId};
-use crate::vault::{record_get, record_keys};
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use im_wire::Blob;
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::sync::Arc;
 use zeroize::Zeroizing;
-
-/// The records of the restored chats: `restored/list`, and the history
-/// of each chat in `restored/ID/NUMBER`.
-pub(super) const RESTORED: &str = "restored/";
-const RESTORED_LIST: &str = "restored/list";
 
 /// The plain form of one part. A later version may add fields and
 /// kinds: a reader skips what it does not know.
@@ -86,30 +79,6 @@ impl ArchivedChat {
             checked: chat.checked.clone(),
         }
     }
-}
-
-/// A chat of an earlier backup, as `restored/list` holds it.
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct RestoredChat {
-    pub id: String,
-    #[serde(flatten)]
-    pub chat: ArchivedChat,
-}
-
-fn restored_list(conn: &Connection) -> Result<Vec<RestoredChat>> {
-    Ok(record_get(conn, RESTORED_LIST)?.unwrap_or_default())
-}
-
-fn restored_history(conn: &Connection, id: &str) -> Result<Vec<History>> {
-    let prefix = format!("{RESTORED}{id}/");
-    let mut entries = Vec::new();
-    for number in 0..record_keys(conn, &prefix)?.len() {
-        let chunk: Vec<History> =
-            record_get(conn, &format!("{prefix}{number}"))?
-                .ok_or_else(|| anyhow!("restored history missing"))?;
-        entries.extend(chunk);
-    }
-    Ok(entries)
 }
 
 /// All that one archive needs. It holds no lock and no vault, so
@@ -226,10 +195,10 @@ impl Client {
     /// The content of an archive of this moment.
     pub fn archive_job(&self, keys: BackupKeys) -> Result<ArchiveJob> {
         let restored = self.vault.read(|conn| {
-            restored_list(conn)?
+            restore::list(conn)?
                 .into_iter()
                 .map(|one| {
-                    Ok((one.chat, restored_history(conn, &one.id)?))
+                    Ok((one.chat, restore::history(conn, &one.id)?))
                 })
                 .collect::<Result<Vec<_>>>()
         })?;
@@ -244,7 +213,7 @@ impl Client {
     /// How often the list of the restored chats was decoded.
     #[cfg(feature = "test-hooks")]
     pub fn restored_io(&self) -> usize {
-        self.vault.record_io(RESTORED_LIST).decodes
+        self.vault.record_io(restore::LIST).decodes
     }
 }
 

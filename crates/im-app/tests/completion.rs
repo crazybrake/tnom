@@ -23,6 +23,7 @@ fn member(byte: u8, name: &str, alias: Option<&str>) -> MemberView {
 
 fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
+        restored: false,
         saved: false,
         id: id.into(),
         label: label.into(),

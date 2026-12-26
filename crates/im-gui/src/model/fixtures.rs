@@ -39,6 +39,7 @@ pub fn gateway(id: u32, name: &str) -> im_core::client::GatewayView {
 
 pub fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
+        restored: false,
         saved: false,
         id: id.into(),
         label: label.into(),

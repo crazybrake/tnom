@@ -117,6 +117,12 @@ pub const STATUS_HINT: &str = "/status";
 /// The terminal commands that answer an ask or an offer.
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
 pub const REFUSE_HINT: &str = "/access refuse";
+/// The answer in a chat that came from a backup.
+pub const ONLY_TO_READ: &str =
+    "This chat is from a backup. You can only read it";
+const LEAVE_RESTORED: &str =
+    "/leave again deletes these old messages from this device. The \
+     backup file stays.";
 const NOT_GROUP: &str = "Open a group first";
 
 pub struct Notice {
@@ -192,6 +198,8 @@ pub struct AppState {
     pub bridges: Bridges,
     /// The backups of the profile, as the worker last told.
     pub backup: im_core::client::BackupView,
+    /// The restored chats while the profile has no server.
+    pub offline_chats: Vec<ChatView>,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
     /// The self log notice showed while `self_log_closed` is on.
@@ -341,6 +349,7 @@ impl AppState {
             tor: TorStatus::Off,
             bridges: Bridges::Off,
             backup: Default::default(),
+            offline_chats: Vec::new(),
             path,
             notice: None,
             notice_chat: None,
@@ -1496,6 +1505,7 @@ impl AppState {
             Event::Ready(snapshot) => {
                 self.connection_pending = true;
                 self.phase = Phase::Open;
+                self.offline_chats.clear();
                 // a return of before the open shows no notice
                 self.returns_seen = snapshot
                     .returns
@@ -1917,6 +1927,17 @@ impl AppState {
             Event::Tor(status) => self.tor = status,
             Event::Bridges(bridges) => self.bridges = bridges,
             Event::Backup(view) => self.backup = view,
+            Event::Restored(chats) => {
+                let back = match chats.len() {
+                    1 => "1 chat is back. You can read it".to_owned(),
+                    count => format!(
+                        "{count} chats are back. You can read them"
+                    ),
+                };
+                self.offline_chats = chats;
+                self.say(back);
+            }
+            Event::RestoreFailed(problem) => self.fail(problem),
         }
     }
 
@@ -2252,7 +2273,49 @@ impl AppState {
         self.dispatch_in(ViewId::MAIN, action)
     }
 
+    /// A chat of a backup is only to read: the answer to an action that
+    /// would change it, or none for each other action.
+    fn restored_answer(
+        &mut self,
+        action: &Action,
+    ) -> Option<Vec<Command>> {
+        let chat = self.active_chat().filter(|chat| chat.restored)?;
+        let id = chat.id.clone();
+        match action {
+            Action::Leave { confirmed } => {
+                let asked = self.leave_asked.take().as_ref() == Some(&id);
+                if *confirmed || asked {
+                    self.action_pending = true;
+                    return Some(vec![Command::DeleteHere(id)]);
+                }
+                self.leave_asked = Some(id);
+                self.say(LEAVE_RESTORED);
+            }
+            Action::EditDraft(_) => {}
+            Action::Send(_)
+            | Action::PreviewSend(_)
+            | Action::Rename(_)
+            | Action::Title(_)
+            | Action::SetName(_)
+            | Action::Alias(..)
+            | Action::AliasOf(..)
+            | Action::DeleteMessage(_)
+            | Action::ShowVerify(None)
+            | Action::ShowMembers
+            | Action::ShowRequests
+            | Action::ShowInvites
+            | Action::Invite
+            | Action::AskAccess(_)
+            | Action::OfferAccess(_) => self.fail(ONLY_TO_READ),
+            _ => return None,
+        }
+        Some(Vec::new())
+    }
+
     fn dispatch_current(&mut self, action: Action) -> Vec<Command> {
+        if let Some(commands) = self.restored_answer(&action) {
+            return commands;
+        }
         match action {
             Action::DismissNotice => {
                 self.notice = None;

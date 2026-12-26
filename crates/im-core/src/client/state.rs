@@ -1129,7 +1129,7 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
     let count: i64 = conn.query_row(
         "SELECT count(*) FROM im_records
          WHERE k != ?1 AND substr(k, 1, length(?2)) != ?2",
-        [crate::vault::SCHEMA_KEY, super::backup::RESTORED],
+        [crate::vault::SCHEMA_KEY, super::restore::RESTORED],
         |row| row.get(0),
     )?;
     Ok(count > 0)

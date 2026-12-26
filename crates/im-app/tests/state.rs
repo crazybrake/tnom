@@ -1369,16 +1369,21 @@ fn an_unknown_member_id_fails() {
 }
 
 #[test]
+fn an_own_name_equal_to_the_shown_name_is_left_out() {
+    use im_app::text::own_name_beside;
+    assert_eq!(own_name_beside("Ann", Some("Ann"), false), None);
+    assert_eq!(own_name_beside("Ann", Some("Ann"), true), Some("Ann"));
+    assert_eq!(own_name_beside("Ann", Some("ann"), false), Some("ann"));
+    // a Cyrillic "А" looks the same and is another name
+    assert_eq!(own_name_beside("Ann", Some("Аnn"), false), Some("Аnn"));
+    assert_eq!(own_name_beside("Ann", None, false), None);
+}
+
+#[test]
 fn member_hint_marks_a_clash() {
     use im_app::text::member_hint;
-    assert_eq!(
-        member_hint(Some("Ann"), true).as_deref(),
-        Some("(note: Ann!)")
-    );
-    assert_eq!(
-        member_hint(Some("Ann"), false).as_deref(),
-        Some("(note: Ann)")
-    );
+    assert_eq!(member_hint(Some("Ann"), true).as_deref(), Some("~Ann!"));
+    assert_eq!(member_hint(Some("Ann"), false).as_deref(), Some("~Ann"));
     assert_eq!(member_hint(None, false), None);
 }
 

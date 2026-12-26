@@ -1039,12 +1039,9 @@ fn an_own_name_is_a_grey_hint_after_the_local_name() {
     let (state, mut ui) = open(vec![view]);
     let text = screen(80, 12, &state, &mut ui).join("\n");
     let line = text.lines().find(|l| l.contains("hello")).unwrap();
-    assert!(
-        line.contains("fox-owl") && line.contains("(note: anna)"),
-        "{text}"
-    );
+    assert!(line.contains("fox-owl") && line.contains("~anna"), "{text}");
     let line = text.lines().find(|l| l.contains("again")).unwrap();
-    assert!(line.contains("(note: anna!)"), "{text}");
+    assert!(line.contains("~anna!"), "{text}");
 }
 
 #[test]
@@ -1120,9 +1117,9 @@ fn members_panel_shows_aliases_and_own_names() {
     };
     let boss = line("Boss");
     assert!(boss.contains("fox-owl") && boss.contains("owner"), "{text}");
-    assert!(boss.contains("(note: anna!)"), "{text}");
-    assert!(line("bee-dog").contains("(note: anna!)"), "{text}");
-    assert!(line("cat-elk").contains("(note: me)"), "{text}");
+    assert!(boss.contains("~anna!"), "{text}");
+    assert!(line("bee-dog").contains("~anna!"), "{text}");
+    assert!(line("cat-elk").contains("~me"), "{text}");
 }
 
 #[test]
@@ -1273,7 +1270,24 @@ fn a_notice_with_a_hint_shows_the_command() {
 }
 
 #[test]
-fn an_own_name_hint_says_note() {
+fn an_own_name_equal_to_the_shown_name_shows_once() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    let mut first = message("hello", false, Delivery::PeerReceived);
+    first.sender = Some("anna".into());
+    first.sender_own_name = Some("anna".into());
+    view.messages = vec![first];
+    view.members[0].alias = Some("anna".into());
+    view.members[0].own_name = Some("anna".into());
+    let (mut state, mut ui) = open(vec![view]);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("anna") && !text.contains('~'), "{text}");
+    state.dispatch(im_app::action::Action::ShowMembers);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("anna = ") && !text.contains('~'), "{text}");
+}
+
+#[test]
+fn an_own_name_has_a_tilde_and_no_word() {
     let mut view = group_chat(Role::Member, Rights::SEND);
     let mut first = message("hello", false, Delivery::PeerReceived);
     first.sender = Some("fox-owl".into());
@@ -1281,7 +1295,8 @@ fn an_own_name_hint_says_note() {
     view.messages = vec![first];
     let (state, mut ui) = open(vec![view]);
     let text = screen(80, 12, &state, &mut ui).join("\n");
-    assert!(text.contains("note: anna"), "{text}");
+    assert!(text.contains("~anna hello"), "{text}");
+    assert!(!text.contains("note"), "{text}");
     assert!(!text.contains("says"), "{text}");
 }
 

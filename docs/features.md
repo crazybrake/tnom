@@ -83,14 +83,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`join_takes_a_note_after_the_code`), `/requests` rows with note and code
   (`requests_list_shows_note_and_code`), the request code and the refusal
   line of a waiting join (`a_waiting_join_shows_its_request_code`,
-  `a_refused_join_shows_its_line`), the note hint
-  (`an_own_name_hint_says_note`); `im_core::client::preview_code` names a
-  code with no network (`a_preview_names_a_direct_chat_or_a_group`); the
-  GUI "Enter a code" sheet shows the preview and a note field for a group.
-  a current device link code there gives `DeviceLinkCode`
-  (`group/contact.rs`) and `JoinProblem::LinkCode` ("This is a device link
-  code. Use it on your new device.", the text of `LINK_CODE_REFUSED`);
-  tests: `a_preview_line_names_the_code_or_its_problem`,
+  `a_refused_join_shows_its_line`), the own name after a name
+  (`an_own_name_has_a_tilde_and_no_word`); `im_core::client::preview_code`
+  names a code with no network
+  (`a_preview_names_a_direct_chat_or_a_group`); the GUI "Enter a code"
+  sheet shows the preview and a note field for a group. a current device
+  link code there gives `DeviceLinkCode` (`group/contact.rs`) and
+  `JoinProblem::LinkCode` ("This is a device link code. Use it on your new
+  device.", the text of `LINK_CODE_REFUSED`); tests:
+  `a_preview_line_names_the_code_or_its_problem`,
   `a_chat_code_is_read_by_its_magic_only` (contact.rs unit tests). the
   terminal `/join` sends `Action::JoinAsk`: the first Enter shows
   `preview_line` and the note (`ViewState.join_confirm`, "Enter joins; Esc
@@ -1077,9 +1078,17 @@ change. the state is of 2026-11-21. the file of each module is in the
   `the_match_of_the_line_stays_in_the_list`), `im-tui/tests/keys.rs`
   (`tab_and_shift_tab_complete`), and `im-tui/src/app.rs`
   (`tab_goes_through_the_matches_of_each_argument`).
-- the own name of a sender goes on in the next line of the bubble and is
-  never cut: its end can hold the mark "!" of a name that another member
-  uses (`views/feed.rs`, `a_long_own_name_stays_in_the_bubble`).
+- the look of an own name: `name_hint` in `im-gui/src/views/mod.rs` draws
+  `NameHint` (`model/members.rs`) smaller and grey, with `⚠` first when
+  another member uses the same name; "(you)" has the color of a link. a
+  long one goes on in the next line of the bubble. an own name that is the
+  same as the shown name is left out when no other member uses it
+  (`own_name_beside`, `an_own_name_equal_to_the_shown_name_is_left_out`).
+  the terminal writes `~Ann` or `~Ann!` (`member_hint` in
+  `im-app/src/text.rs`). tests: `a_long_own_name_stays_in_the_bubble`,
+  `an_own_name_is_smaller_than_the_shown_name`,
+  `member_hint_marks_a_clash`, and
+  `an_own_name_is_a_grey_hint_after_the_local_name`.
 - a sent text shows at once: `AppState::send` clears the composer and adds
   the text to its chat as a queued own message (`WaitingSend`, ID
   `waiting-N`); each new snapshot keeps it until `Event::Sent` comes, and

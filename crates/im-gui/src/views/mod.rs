@@ -36,6 +36,7 @@ pub use shell::bind_keys;
 pub use shell_keys::{ShowAbout, ShowDevices, ShowEmoji};
 
 use crate::bridge::Bridge;
+use crate::model::members::NameHint;
 use gpui::{
     anchored, deferred, div, prelude::FluentBuilder, px, AnyElement, App,
     Div, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
@@ -561,6 +562,49 @@ pub(crate) fn form_input(input: &Entity<InputState>, cx: &App) -> Input {
     Input::new(input).when(crate::mobile::is_phone(cx), |input| {
         phone_input_style(input, cx)
     })
+}
+
+/// The space from the baseline of a text to the bottom of its line. The
+/// toolkit gives no baseline of a text to the layout, so `items_baseline`
+/// puts the bottoms of two sizes on one line, and not the letters.
+fn under_baseline(size: gpui::Pixels, cx: &App) -> gpui::Pixels {
+    let system = cx.text_system();
+    let font =
+        system.resolve_font(&gpui::font(cx.theme().font_family.clone()));
+    // the toolkit rounds the height of a line in the same way
+    let line = gpui::phi().to_pixels(size.into(), size).round();
+    (line - system.ascent(font, size) + system.descent(font, size)) * 0.5
+}
+
+/// The text after a shown name. An own name is smaller and grey, so
+/// that a person does not take it for the shown name; "you" has the
+/// color of a link, so that no own name can look like it.
+/// `beside`: the text size of the shown name.
+pub(crate) fn name_hint(
+    hint: &NameHint,
+    beside: gpui::Pixels,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let t = theme::text_tokens(cx);
+    let (text, color) = match hint {
+        NameHint::You => ("(you)".to_owned(), theme.link),
+        // the sign is first: it stays when the name goes on
+        NameHint::Own { name, clash: true } => {
+            (format!("⚠ {name}"), theme.warning)
+        }
+        NameHint::Own { name, clash: false } => {
+            (name.clone(), theme.muted_foreground)
+        }
+    };
+    div()
+        .min_w_0()
+        .max_w_full()
+        .pb(under_baseline(beside, cx) - under_baseline(t.text_small, cx))
+        .text_size(t.text_small)
+        .font_weight(gpui::FontWeight::NORMAL)
+        .text_color(color)
+        .child(text)
 }
 
 /// The input of a name, a title, or a note: a paste is cut at `max`.

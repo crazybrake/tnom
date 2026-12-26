@@ -42,6 +42,15 @@ each chat, as the same person. the peers do not invite the person again.
   person of the chat must first send a new capability, as for `devices-v1`.
   this is a reason to have the rule in 0.1: later, each chat waits for the
   last old client.
+- the recovery key is offered after the first chat, and "later" is a valid
+  answer. the first start does not ask: an empty profile has nothing to
+  save, and a person who must pass a step takes a screenshot of the words.
+  - after "later", Settings shows that there is no backup, and one more
+    reminder comes after about a week. there are no other reminders.
+  - the words show one time. the person types two or three of them as a
+    check.
+  - nobody can see an old key again, only make a new one: else each person
+    with an unlocked phone in the hand can take it.
 
 ## what the current code gives
 
@@ -60,9 +69,9 @@ each chat, as the same person. the peers do not invite the person again.
 
 ## proposal
 
-1. recovery key: made at the setup of a profile or later, shown one time,
-   and checked by typing a part of it. two separate keys come from it, one
-   for the archive and one for the copy of the roots.
+1. recovery key: made after the first chat or later in Settings. two
+   separate keys come from it, one for the archive and one for the copy of
+   the roots.
 2. copy of the roots: encrypted, on the server of the self group, renewed
    when a root is added. it never goes into the archive.
 3. archive: a file that the person keeps. a new file does not need the
@@ -104,9 +113,6 @@ these are proposals; the decisions are open.
 - the server of the self group is gone: the restore gives the history only,
   and the person needs new invitations. the client says this at the setup
   of the backup.
-- the recovery key is offered after the first chat and stays in Settings.
-  the first start does not ask for it: a person with an empty profile has
-  nothing to save.
 - the archive is a file in a folder that the person chooses. macOS writes
   it on its own once a week; iOS reminds the person and opens the share
   sheet, because a cloud folder is the choice of the person.

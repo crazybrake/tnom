@@ -1083,7 +1083,7 @@ fn bubble(
         let mut name = div()
             .flex()
             .flex_wrap()
-            .items_baseline()
+            .items_end()
             .gap_x_1()
             .text_size(t.text_sender)
             .text_color(theme.link)
@@ -1148,10 +1148,11 @@ fn bubble(
                 );
         }
         if let Some(hint) = &bubble.hint {
-            name =
-                name.child(super::name_hint(hint, cx).debug_selector(
+            name = name.child(
+                super::name_hint(hint, t.text_sender, cx).debug_selector(
                     || format!("sender-hint-{}", bubble.id),
-                ));
+                ),
+            );
         }
         body = body.child(name);
     }

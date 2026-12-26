@@ -61,9 +61,11 @@ struct BackupState {
 
 impl BackupState {
     /// The state with new keys: nothing is written with them yet. The
-    /// words of these keys do not open a copy of other ones.
-    fn with_keys(self, keys: BackupKeys) -> Self {
+    /// words of these keys do not open a copy of other ones. The first
+    /// file has each chat of `state`, so none of them counts as new.
+    fn with_keys(self, keys: BackupKeys, state: &State) -> Self {
         Self {
+            chats: chat_ids(state),
             copy: self.copy.filter(|copy| copy.id == keys.id),
             keys: Some(keys),
             folder: self.folder,
@@ -80,7 +82,7 @@ impl BackupState {
             && now.saturating_sub(last) >= HOUR
     }
 
-    /// Whether each own device has the archive key, so that it takes
+    /// Whether each own device got the archive key, so that it takes
     /// the copy of this key.
     fn all_told(&self, own: &OwnDevices) -> bool {
         own.devices.as_ref().is_some_and(|list| {
@@ -219,15 +221,19 @@ fn new_print(backup: &BackupState, state: &State) -> Result<Option<Hash>> {
     if !roots || other_primary(state).is_some() {
         return Ok(None);
     }
-    // the other devices get the copy after the key, in a settled epoch
+    // a copy for other devices waits for a settled epoch
     if let Some(own) = &state.own {
         let ready = own.pending.is_none() && own.log.is_some();
-        if !ready || !backup.all_told(own) {
+        if !ready && has_others(own) && backup.all_told(own) {
             return Ok(None);
         }
     }
     let print = KeyCopy::print(state)?;
     Ok((backup.copy_of.as_ref() != Some(&print)).then_some(print))
+}
+
+fn has_others(own: &OwnDevices) -> bool {
+    own.devices.as_ref().is_some_and(|list| list.devices.len() > 1)
 }
 
 fn chat_ids(state: &State) -> BTreeSet<Vec<u8>> {
@@ -251,28 +257,48 @@ pub(super) fn refresh_copy(
     now: u64,
 ) -> Result<()> {
     let mut backup = load(conn)?;
-    let Some(keys) = backup.keys.clone() else { return Ok(()) };
+    if backup.keys.is_none() {
+        return Ok(());
+    }
     let chats = chat_ids(state);
     if !chats.is_subset(&backup.chats) {
         backup.chat_at = Some(now);
     }
     backup.chats = chats;
-    if let Some(print) = new_print(&backup, state)? {
-        // the devices keep the copy with the highest time, also when
-        // the clock of the primary went back
-        let last = backup.copy.as_ref().map(|copy| copy.at);
-        let at = last.map_or(now, |last| now.max(last.saturating_add(1)));
-        let copy = KeyCopy::of(conn, state)?.seal(&keys, at)?;
-        if let Some(own) = state.own.as_mut() {
-            if own.devices.as_ref().is_some_and(|l| l.devices.len() > 1) {
-                send_copy(own, &copy);
+    let made = make_copy(conn, state, &mut backup, now)?;
+    // a device with no key skips the copy: `follow_devices` sends the
+    // key, and then this copy
+    if let (true, Some(own)) = (made, state.own.as_mut()) {
+        if let Some(copy) = &backup.copy {
+            if has_others(own) && backup.all_told(own) {
+                send_copy(own, copy);
             }
         }
-        backup.copy = Some(copy);
-        backup.copy_at = Some(now);
-        backup.copy_of = Some(print);
     }
     save(conn, &backup)
+}
+
+/// Makes a new copy of the roots if the last one is old. False when
+/// this device has nothing to make.
+fn make_copy(
+    conn: &Connection,
+    state: &State,
+    backup: &mut BackupState,
+    now: u64,
+) -> Result<bool> {
+    let print = new_print(backup, state)?;
+    let (Some(print), Some(keys)) = (print, &backup.keys) else {
+        return Ok(false);
+    };
+    // the devices keep the copy with the highest time, also when the
+    // clock of the primary went back
+    let last = backup.copy.as_ref().map(|copy| copy.at);
+    let at = last.map_or(now, |last| now.max(last.saturating_add(1)));
+    let copy = KeyCopy::of(conn, state)?.seal(keys, at)?;
+    backup.copy = Some(copy);
+    backup.copy_at = Some(now);
+    backup.copy_of = Some(print);
+    Ok(true)
 }
 
 /// The sealed copy for an archive with the key `id`.
@@ -314,6 +340,7 @@ pub(super) fn key_asked(conn: &Connection, from: &MemberId) -> Result<()> {
 /// The primary gave the archive key of a new recovery key.
 pub(super) fn took_key(
     conn: &Connection,
+    state: &State,
     archive: &Secret,
     id: &[u8],
 ) -> Result<()> {
@@ -324,7 +351,7 @@ pub(super) fn took_key(
     let id = id.try_into().map_err(|_| invalid())?;
     let archive = Secret32::new(archive.key()?);
     let keys = BackupKeys { archive, roots: None, id };
-    save(conn, &backup.with_keys(keys))
+    save(conn, &backup.with_keys(keys, state))
 }
 
 /// The primary made a copy of the roots. A copy of another key or an
@@ -368,7 +395,8 @@ impl Client {
     }
 
     /// Starts to use a recovery key that the person wrote down. It
-    /// replaces the old one; the old archives need the old words.
+    /// replaces the old one; the old archives need the old words. The
+    /// copy of the roots comes at once, for the first archive.
     pub fn set_recovery_key(&mut self, key: &RecoveryKey) -> Result<()> {
         let keys = key.keys();
         self.vault.transaction(|conn| {
@@ -377,7 +405,11 @@ impl Client {
                 other_primary(&state).is_none(),
                 DeviceProblem::NotPrimary
             );
-            save(conn, &load(conn)?.with_keys(keys))
+            let mut backup = load(conn)?.with_keys(keys, &state);
+            make_copy(conn, &state, &mut backup, now()?)?;
+            // each file with this key has the copy: it makes none due
+            backup.copy_at = None;
+            save(conn, &backup)
         })
     }
 
@@ -503,7 +535,7 @@ impl Client {
             && waited
             && backup.last_any.is_none_or(|at| {
                 // a chat that no file has does not come back
-                old(at, now) || backup.chat_at.is_some_and(|new| new > at)
+                old(at, now) || backup.chat_at.is_some_and(|new| new >= at)
             });
         Ok(BackupView {
             key,

@@ -955,8 +955,6 @@ fn a_new_copy_comes_after_a_change() -> Result<()> {
     assert_eq!(opened(&alice, 7)?["chats"].as_array().unwrap().len(), 1);
 
     alice.set_recovery_key(&key(8))?;
-    assert!(copy_of(&alice)?.is_none(), "the old words open the old copy");
-    alice.sync()?;
     assert_eq!(opened(&alice, 8)?["chats"].as_array().unwrap().len(), 1);
     Ok(())
 }
@@ -1052,6 +1050,8 @@ fn a_copy_of_an_old_key_goes_into_no_file() -> Result<()> {
     let mut roots = Value::Null;
     edit_backup(&fixture, "a", |record| {
         roots = record["keys"]["roots"].take();
+        record["copy"].take();
+        record["copy_of"].take();
     })?;
     let mut alice = fixture.reopen("a")?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
@@ -1062,5 +1062,66 @@ fn a_copy_of_an_old_key_goes_into_no_file() -> Result<()> {
     let mut alice = fixture.reopen("a")?;
     settle(&mut [&mut alice, &mut phone, &mut bob])?;
     assert_eq!(opened(&phone, 8)?["chats"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_first_file_after_a_new_key_has_the_copy() -> Result<()> {
+    // one device
+    let fixture = Fixture::new()?;
+    let (mut alice, ..) = fixture.pair()?;
+    let count = |copy: Value| copy["chats"].as_array().unwrap().len();
+    for byte in [7, 8] {
+        alice.set_recovery_key(&key(byte))?;
+        assert_eq!(count(opened(&alice, byte)?), 1);
+    }
+    // two devices: the other one gets the key first, then the copy
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = two_devices(&fixture)?;
+    for byte in [7, 8] {
+        alice.set_recovery_key(&key(byte))?;
+        assert_eq!(count(opened(&alice, byte)?), 1);
+        settle(&mut [&mut alice, &mut phone, &mut bob])?;
+        assert_eq!(count(opened(&phone, byte)?), 1);
+        assert_eq!(copy_of(&phone)?, copy_of(&alice)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_of_the_second_of_a_new_chat_is_not_enough() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, ..) = fixture.pair()?;
+    let id = key(7).keys().id;
+    alice.set_recovery_key(&key(7))?;
+    // the chats of before the key are not new
+    let at = unix_now();
+    alice.archive_written(&id, at, None)?;
+    assert!(!alice.backup_view_at(at + 60)?.remind);
+    contact(&fixture, &mut alice, "c")?;
+    drop(alice);
+    let mut times = [0; 2];
+    edit_backup(&fixture, "a", |record| {
+        times =
+            ["chat_at", "copy_at"].map(|f| record[f].as_u64().unwrap());
+        record["last_any"].take();
+    })?;
+    let [chat, copy] = times;
+    let mut alice = fixture.reopen("a")?;
+    let remind = |alice: &Client| -> Result<bool> {
+        Ok(alice.backup_view_at(chat + 60)?.remind)
+    };
+    alice.archive_written(&id, chat, None)?;
+    assert!(remind(&alice)?);
+    alice.archive_written(&id, chat + 1, None)?;
+    assert!(!remind(&alice)?);
+    alice.set_backup_folder(Path::new("/backups"))?;
+    let due = |alice: &Client, at: u64| -> Result<bool> {
+        Ok(alice.backup_view_at(at + HOUR)?.due)
+    };
+    alice.archive_written(&id, copy, Some(vec!["one".into()]))?;
+    assert!(due(&alice, copy)?);
+    alice.archive_written(&id, copy + 1, Some(vec!["two".into()]))?;
+    assert!(!due(&alice, copy + 1)?);
     Ok(())
 }

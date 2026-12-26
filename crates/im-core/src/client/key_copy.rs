@@ -82,11 +82,13 @@ impl KeyCopy {
         Self::with_roots(state, |chat| root(conn, chat))
     }
 
-    /// A hash of the copy without the root keys. It tells of a change
-    /// and loads no signer.
+    /// A hash of the copy with the public root in place of each root
+    /// key. It tells of a change and loads no signer.
     pub fn print(state: &State) -> Result<Hash> {
-        let none = || Secret32::new(Zeroizing::new([0; 32]));
-        let copy = Self::with_roots(state, |_| Some(none()))?;
+        let public = |chat: &Chat| Zeroizing::new(chat.own.0 .0);
+        let copy = Self::with_roots(state, |chat| {
+            Some(Secret32::new(public(chat)))
+        })?;
         let bytes = Zeroizing::new(serde_json::to_vec(&copy)?);
         Ok(Fixed(Sha256::digest(&*bytes).into()))
     }
@@ -274,6 +276,25 @@ mod tests {
         let short = Blob::new(vec![1; NONCE - 1]).unwrap();
         let short = SealedCopy { sealed: short, ..sealed };
         assert_eq!(failure(&short, &keys(7)), damaged);
+    }
+
+    #[test]
+    fn another_root_changes_the_print() -> Result<()> {
+        use super::super::{state::Stage, transfer::tests::primary_state};
+        let [first, second] = [1, 2].map(|n| MemberId(Fixed([n; 32])));
+        let mut state = primary_state(&first);
+        let mut chat = Chat::new(first, Stage::Ready, 0)?;
+        chat.group = Some(vec![1; 16]);
+        chat.peer = Some(MemberId(Fixed([3; 32])));
+        let token = || Fixed([4; 32]);
+        chat.log =
+            Some(LogRef { log: token(), read: token(), write: token() });
+        state.chats = vec![chat];
+        let print = KeyCopy::print(&state)?;
+        assert!(KeyCopy::print(&state)? == print);
+        state.chats[0].own = second;
+        assert!(KeyCopy::print(&state)? != print);
+        Ok(())
     }
 
     #[test]

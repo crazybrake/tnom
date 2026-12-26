@@ -562,7 +562,8 @@ pub(super) fn receive(
             Ok(())
         }
         SelfApp::BackupKey { archive, id, .. } => {
-            super::backup_state::took_key(conn, &archive, id.data())
+            let id = id.data();
+            super::backup_state::took_key(conn, state, &archive, id)
         }
         SelfApp::KeyCopy { copy, .. } => {
             super::backup_state::took_copy(conn, copy)

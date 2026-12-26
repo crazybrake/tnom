@@ -254,9 +254,10 @@ data is `tnom-key-copy-v1`, the key ID, and `at` (8 bytes, big endian).
 the primary makes a new copy in a sync pass when the content changed: a new
 or an ended chat, new tokens, a new server, or a new recovery key. it sends
 the copy to the other own devices ([`key_copy`](protocol.md)). a device
-keeps the one with the highest `at` and cannot open it. after a new
-recovery key the old copy goes, and a file has no `keys` part until the new
-copy comes.
+keeps the one with the highest `at` and cannot open it. with a new recovery
+key the old copy goes and the primary makes a new one at once, so its first
+file has it. another own device gets the archive key first; its files have
+no `keys` part until the new copy comes.
 
 ### the restored chats
 

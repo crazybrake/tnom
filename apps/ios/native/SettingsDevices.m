@@ -16,6 +16,22 @@ static NSString *Registration(NSDictionary *device) {
             timeStyle:NSDateFormatterShortStyle]];
 }
 
+UIImage *ImQRImage(NSString *text) {
+    if (!text) return nil;
+    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [filter setValue:[text dataUsingEncoding:NSUTF8StringEncoding]
+        forKey:@"inputMessage"];
+    [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
+    CIImage *output = filter.outputImage;
+    if (!output) return nil;
+    CGImageRef image = [[CIContext contextWithOptions:nil]
+        createCGImage:output fromRect:output.extent];
+    if (!image) return nil;
+    UIImage *result = [UIImage imageWithCGImage:image];
+    CGImageRelease(image);
+    return result;
+}
+
 @interface ImSettingsDevicesPage ()
 @property(nonatomic, strong) UITextField *password;
 @property(nonatomic, strong) UITextField *code;
@@ -104,20 +120,7 @@ static NSString *Registration(NSDictionary *device) {
         self.qr.accessibilityLabel = @"Device link QR code";
         self.qr.layer.magnificationFilter = kCAFilterNearest;
     }
-    self.qr.image = nil;
-    if (!code) return;
-    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
-    [filter setValue:[code dataUsingEncoding:NSUTF8StringEncoding]
-        forKey:@"inputMessage"];
-    [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
-    CIImage *output = filter.outputImage;
-    if (!output) return;
-    CGImageRef image = [[CIContext contextWithOptions:nil]
-        createCGImage:output fromRect:output.extent];
-    if (image) {
-        self.qr.image = [UIImage imageWithCGImage:image];
-        CGImageRelease(image);
-    }
+    self.qr.image = ImQRImage(code);
 }
 - (NSArray<NSDictionary *> *)rows {
     NSDictionary *data = self.owner.data;

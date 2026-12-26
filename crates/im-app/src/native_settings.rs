@@ -2,8 +2,13 @@
 pub mod codec;
 
 use crate::{
-    onboard, session::Session, state::Phase, sync_status,
-    text::clean_text, view::ViewId,
+    action::Action,
+    onboard,
+    session::Session,
+    state::{Panel, Phase},
+    sync_status,
+    text::clean_text,
+    view::ViewId,
 };
 use im_core::{
     client::{Appearance, Bridges, DeviceView, ServerKey, Snapshot},
@@ -144,6 +149,18 @@ pub struct SettingsFlow {
     authorization: Option<(u64, AuthorizationKind)>,
     visible_result: Option<u64>,
     link_owner: Option<u64>,
+    /// The words of the new recovery key do not show again.
+    words_written: bool,
+}
+
+/// The steps of the page "Backup".
+pub enum BackupStep {
+    Start,
+    Written,
+    Check(Zeroizing<String>),
+    Cancel,
+    Share(std::path::PathBuf),
+    Sent(bool),
 }
 
 fn link_problem(session: &Session) -> Option<String> {
@@ -182,6 +199,7 @@ impl SettingsFlow {
             authorization: None,
             visible_result: None,
             link_owner: None,
+            words_written: false,
         })
     }
     pub fn token(&self) -> u64 {
@@ -341,6 +359,51 @@ impl SettingsFlow {
             return None;
         }
         Some(code.clone())
+    }
+    /// The words of a new recovery key, until the person wrote them.
+    pub fn recovery_words(
+        &self,
+        session: &Session,
+    ) -> Option<Zeroizing<String>> {
+        if !self.live(session) || self.words_written {
+            return None;
+        }
+        self.key_form(session).map(crate::recovery::KeyForm::words)
+    }
+    /// The form of the open page, not of another view.
+    fn key_form<'a>(
+        &self,
+        session: &'a Session,
+    ) -> Option<&'a crate::recovery::KeyForm> {
+        let view = session.state.view_of(self.view)?;
+        session
+            .state
+            .key_form
+            .as_ref()
+            .filter(|_| matches!(view.panel, Panel::RecoveryKey))
+    }
+    /// The places of the asked words, while they are asked.
+    pub fn recovery_asked(&self, session: &Session) -> Option<[usize; 3]> {
+        self.key_form(session).map(crate::recovery::KeyForm::asked)
+    }
+    pub fn backup(&mut self, session: &mut Session, step: BackupStep) {
+        let action = match step {
+            BackupStep::Start => {
+                self.words_written = false;
+                Action::StartRecoveryKey
+            }
+            BackupStep::Written => {
+                self.words_written = true;
+                return;
+            }
+            BackupStep::Check(words) => Action::RecoveryWords(words),
+            BackupStep::Cancel => Action::ClosePanel,
+            BackupStep::Share(directory) => Action::ShareBackup(directory),
+            BackupStep::Sent(sent) => Action::BackupSent(sent),
+        };
+        if self.live(session) {
+            session.perform_in(self.view, action);
+        }
     }
     pub fn dispatch(
         &mut self,
@@ -588,6 +651,36 @@ mod tests {
         session.state.phase = Phase::Open;
         session.state.snapshot.has_self = true;
         (session, incoming, events)
+    }
+
+    #[test]
+    fn the_backup_page_has_no_words_after_the_check() {
+        let (mut session, commands, _) = session();
+        let mut flow = SettingsFlow::open(&mut session).unwrap();
+        assert!(flow.recovery_words(&session).is_none());
+        flow.backup(&mut session, BackupStep::Start);
+        let words = flow.recovery_words(&session).unwrap();
+        let asked = flow.recovery_asked(&session).unwrap();
+        flow.backup(&mut session, BackupStep::Written);
+        assert!(flow.recovery_words(&session).is_none());
+        let wrong = Zeroizing::new("a b c".to_owned());
+        flow.backup(&mut session, BackupStep::Check(wrong));
+        assert!(flow.recovery_asked(&session).is_some());
+        assert!(flow.recovery_words(&session).is_none());
+        let all: Vec<&str> = words.split(' ').collect();
+        let right = asked.map(|place| all[place - 1]).join(" ");
+        let step = BackupStep::Check(Zeroizing::new(right));
+        flow.backup(&mut session, step);
+        assert!(flow.recovery_asked(&session).is_none());
+        assert!(session.state.key_form.is_none());
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::RecoveryKey(_))
+        ));
+        // the page goes away with the words on it
+        flow.backup(&mut session, BackupStep::Start);
+        flow.close(&mut session);
+        assert!(session.state.key_form.is_none());
     }
 
     #[test]

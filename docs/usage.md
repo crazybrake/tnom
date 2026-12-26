@@ -519,6 +519,17 @@ enter its code and a device name, then press Return. transfer rows name the
 destination device and waiting step; Get older messages retries history
 separately. Back cancels an unfinished authorization form.
 
+Backup shows the recovery key and the age of the last backup. "Make a
+recovery key" shows the 24 words with a QR code one time, then asks three
+of them; Back cancels the key. an iPhone has no folder for backups: "Back
+up now" writes one file and opens the share sheet, for example to save it
+to Files or to another computer. only a sent file counts as a backup, and
+the temporary file goes in each case. a reminder comes when the last backup
+of all own devices is older than a week. "Restore from a backup" is on the
+first screen of a new profile. a copy of the phone in iCloud or in Finder
+holds no tnom profile, so it does not replace a backup. see
+[backup and restore](#backup-and-restore).
+
 ## Tor
 
 Tor: `tnom` and `tnom-gui` reach a server with a `.onion` address through

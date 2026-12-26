@@ -160,7 +160,16 @@ type Outcome = Result<Vec<String>, BackupProblem>;
 type Writer =
     Arc<dyn Fn(ArchiveJob, &Target, &AtomicBool) -> Outcome + Send + Sync>;
 
+/// One file that the person sends somewhere (iOS has no folder).
+struct Shared {
+    file: PathBuf,
+    id: [u8; 8],
+    made_at: u64,
+}
+
 struct Running {
+    /// The file is for the person, not for the folder.
+    share: bool,
     outcome: Receiver<Outcome>,
     stop: Arc<AtomicBool>,
     target: Target,
@@ -176,6 +185,11 @@ pub(crate) struct Backups {
     /// Write one also when the last one is not old.
     asked: bool,
     shown: Option<BackupView>,
+    /// The directory of a wanted file to send.
+    share: Option<PathBuf>,
+    shared: Option<Shared>,
+    /// The news about that file for the screens.
+    ready: Option<Result<PathBuf, BackupProblem>>,
 }
 
 impl Default for Backups {
@@ -193,6 +207,9 @@ impl Backups {
             checked: None,
             asked: false,
             shown: None,
+            share: None,
+            shared: None,
+            ready: None,
         }
     }
 
@@ -205,6 +222,58 @@ impl Backups {
     pub(crate) fn write_now(&mut self) {
         self.asked = true;
         self.checked = None;
+    }
+
+    /// The person wants one file to send; it goes into `directory`.
+    pub(crate) fn share(&mut self, directory: PathBuf) {
+        self.drop_shared();
+        self.share = Some(directory);
+    }
+
+    /// The file to send, or why there is none; one time.
+    pub(crate) fn take_ready(
+        &mut self,
+    ) -> Option<Result<PathBuf, BackupProblem>> {
+        self.ready.take()
+    }
+
+    /// The person sent the file, or did not: it goes in each case.
+    pub(crate) fn sent(&mut self, client: &mut Client, sent: bool) {
+        self.share = None;
+        self.ready = None;
+        // nobody waits for the file any more
+        if self.running.as_ref().is_some_and(|running| running.share) {
+            if let Some(running) = self.running.take() {
+                running.stop.store(true, Relaxed);
+            }
+        }
+        let Some(shared) = self.drop_shared() else {
+            return;
+        };
+        if sent {
+            let noted =
+                client.archive_written(&shared.id, shared.made_at, None);
+            if let Err(error) = noted {
+                tracing::warn!(%error, "the archive could not be noted");
+            }
+        }
+    }
+
+    fn drop_shared(&mut self) -> Option<Shared> {
+        let shared = self.shared.take()?;
+        let _ = fs::remove_file(&shared.file);
+        Some(shared)
+    }
+
+    fn start_share(
+        &mut self,
+        client: &Client,
+        folder: PathBuf,
+    ) -> anyhow::Result<()> {
+        let Some(keys) = client.backup_keys()? else {
+            anyhow::bail!("no recovery key");
+        };
+        self.write(client, folder, keys, Vec::new(), true)
     }
 
     #[cfg(test)]
@@ -225,6 +294,13 @@ impl Backups {
             };
             if let Some(running) = self.running.take() {
                 self.finish(client, running, outcome);
+            }
+            return true;
+        }
+        if let Some(folder) = self.share.take() {
+            if let Err(error) = self.start_share(client, folder) {
+                tracing::warn!(%error, "the archive did not start");
+                self.ready = Some(Err(BackupProblem::Failed));
             }
             return true;
         }
@@ -258,12 +334,24 @@ impl Backups {
         if !view.due && !asked {
             return Ok(());
         }
+        let files = client.backup_files()?;
+        self.write(client, folder, keys, files, false)
+    }
+
+    fn write(
+        &mut self,
+        client: &Client,
+        folder: PathBuf,
+        keys: BackupKeys,
+        files: Vec<String>,
+        share: bool,
+    ) -> anyhow::Result<()> {
         let job = client.archive_job(keys.clone())?;
         let made_at = job.made_at();
         let target = Target {
             folder,
             keys,
-            files: client.backup_files()?,
+            files,
             day: im_core::time::day(made_at),
         };
         let stop = Arc::new(AtomicBool::new(false));
@@ -275,7 +363,8 @@ impl Backups {
                 let _ = sender.send(writer(job, &to, &stopped));
             },
         )?;
-        self.running = Some(Running { outcome, stop, target, made_at });
+        self.running =
+            Some(Running { share, outcome, stop, target, made_at });
         Ok(())
     }
 
@@ -285,6 +374,18 @@ impl Backups {
         running: Running,
         outcome: Outcome,
     ) {
+        if running.share {
+            let Running { target, made_at, .. } = running;
+            self.ready = Some(outcome.map(|files| {
+                let name = files.last().map_or("", String::as_str);
+                let file = target.folder.join(name);
+                let id = target.keys.id;
+                self.shared =
+                    Some(Shared { file: file.clone(), id, made_at });
+                file
+            }));
+            return;
+        }
         let files = match outcome {
             Ok(files) => files,
             Err(problem) => {
@@ -333,6 +434,7 @@ impl Backups {
             running.stop.store(true, Relaxed);
             let _ = running.outcome.recv_timeout(STOP_WAIT);
         }
+        self.drop_shared();
         *self = Self::with_writer(self.writer.clone());
     }
 }
@@ -434,6 +536,34 @@ mod tests {
         }
         let parts = Reader::new(file, &keys).unwrap();
         assert!(parts.map(Result::unwrap).count() >= 2);
+    }
+
+    #[test]
+    fn a_cancelled_share_does_not_count_as_a_backup() {
+        let mut stand = Stand::new();
+        let directory = tempfile::tempdir().unwrap();
+        // the folder has nothing to do at this time
+        let mut backups = Backups {
+            checked: Some(Instant::now()),
+            ..Backups::default()
+        };
+        for sent in [false, true] {
+            backups.share(directory.path().to_owned());
+            let file = loop {
+                backups.step(&mut stand.alice);
+                if let Some(ready) = backups.take_ready() {
+                    break ready.unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert!(file.is_file());
+            backups.sent(&mut stand.alice, sent);
+            assert!(!file.exists());
+            let view = stand.alice.backup_view().unwrap();
+            assert_eq!(view.last.is_some(), sent);
+            assert!(view.written.is_none() || sent);
+        }
+        assert_eq!(stand.names(), Vec::<String>::new());
     }
 
     #[test]

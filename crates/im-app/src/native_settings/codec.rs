@@ -1,9 +1,11 @@
 //! Bounded native Settings presentation and input decoding.
 use super::{
-    AuthorizationKind, LinkConfirmation, SettingsFlow, SettingsReply,
-    SettingsRequest,
+    AuthorizationKind, BackupStep, LinkConfirmation, SettingsFlow,
+    SettingsReply, SettingsRequest,
 };
-use crate::{session::Session, text::clean_text};
+use crate::{
+    recovery, session::Session, state::BackupFile, text::clean_text,
+};
 use im_core::{
     client::{Bridges, ServerKey},
     group::MemberId,
@@ -32,6 +34,7 @@ pub struct UiContext {
     pub biometric_error: Option<String>,
     pub initial_devices: bool,
     pub initial_connection: bool,
+    pub initial_backup: bool,
     pub preference_pending: bool,
     pub preference_error: Option<String>,
 }
@@ -65,6 +68,15 @@ enum Input {
         color: Option<u32>,
     },
     HistoryRetry,
+    BackupKey,
+    BackupWritten,
+    BackupCancel,
+    BackupShare {
+        directory: String,
+    },
+    BackupSent {
+        sent: bool,
+    },
     BeginLink,
     BeginRemove {
         leaf: MemberId,
@@ -124,6 +136,26 @@ fn server_json(g: &super::SettingsServer) -> Value {
         "route": if g.via_tor { "Tor" } else { "Direct" },
         "client_protocol": im_wire::PROTOCOL_VERSION,
         "transport": "TLS"
+    })
+}
+
+/// The page "Backup". The words have their own call.
+fn backup_json(flow: &SettingsFlow, session: &Session, now: u64) -> Value {
+    let view = &session.state.backup;
+    let (file, failed) = match &session.state.backup_file {
+        BackupFile::Ready(path) => (path.to_str(), None),
+        BackupFile::Failed(text) => (None, Some(*text)),
+        BackupFile::None | BackupFile::Writing => (None, None),
+    };
+    json!({
+        "key": view.key,
+        "key_text": recovery::key_text(view),
+        "last_text": recovery::last_text(view.last, now),
+        "can_make": view.primary.is_none(),
+        "asked": flow.recovery_asked(session),
+        "writing": session.state.backup_file == BackupFile::Writing,
+        "file": file,
+        "failed": failed,
     })
 }
 
@@ -232,6 +264,22 @@ impl SettingsPresentation {
                 self.error = None;
                 return true;
             }
+            Input::BackupKey => {
+                return self.backup(session, BackupStep::Start)
+            }
+            Input::BackupWritten => {
+                return self.backup(session, BackupStep::Written)
+            }
+            Input::BackupCancel => {
+                return self.backup(session, BackupStep::Cancel)
+            }
+            Input::BackupShare { directory } => {
+                let step = BackupStep::Share(directory.into());
+                return self.backup(session, step);
+            }
+            Input::BackupSent { sent } => {
+                return self.backup(session, BackupStep::Sent(sent))
+            }
             Input::Theme { .. } => {
                 self.error = Some("Invalid native theme request");
                 return false;
@@ -312,6 +360,24 @@ impl SettingsPresentation {
         };
         let reply = self.flow.dispatch(session, request);
         self.reply(reply)
+    }
+    fn backup(&mut self, session: &mut Session, step: BackupStep) -> bool {
+        self.error = None;
+        self.flow.backup(session, step);
+        true
+    }
+    /// The three asked words. False when they are wrong.
+    pub fn recovery_check(
+        &mut self,
+        session: &mut Session,
+        words: Zeroizing<String>,
+    ) -> bool {
+        self.backup(session, BackupStep::Check(words));
+        let right = self.flow.recovery_asked(session).is_none();
+        if !right {
+            self.error = Some(recovery::WRONG_WORDS);
+        }
+        right
     }
     pub fn password(
         &mut self,
@@ -496,6 +562,7 @@ impl SettingsPresentation {
             "biometric_pending": ui.biometric_pending,
             "initial_devices": ui.initial_devices,
             "initial_connection": ui.initial_connection,
+            "initial_backup": ui.initial_backup,
             "preference_pending": ui.preference_pending,
             "connection": shot.connection,
             "tor": shot.tor,
@@ -524,6 +591,7 @@ impl SettingsPresentation {
             "expires_minutes": shot.expires_at.map(|expiry| {
                 expiry.saturating_sub(now).div_ceil(60)
             }),
+            "backup": backup_json(&self.flow, session, now),
             "error": error,
             "next_servers": next_servers,
             "previous_servers": previous_servers,

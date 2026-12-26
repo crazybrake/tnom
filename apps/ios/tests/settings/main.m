@@ -5,6 +5,7 @@ UINavigationController *fixtureNavigation;
 NSMutableDictionary *fixtureData;
 static BOOL valid;
 static BOOL readyCode;
+static BOOL wordsShown;
 static uint64_t activeToken;
 static uint64_t nextRequest = 100;
 static NSString *const FullCode = @"tnom:fixture-full-device-link-code";
@@ -23,7 +24,7 @@ static NSDictionary *Auth(void) {
 }
 void FixtureInvalidate(void) { valid = NO; }
 void FixtureReset(void) {
-    readyCode = NO;
+    readyCode = NO; wordsShown = NO;
     fixtureData = [@{@"version":@"Test version", @"theme":@0,
         @"notifications":@NO, @"code_warning":@YES,
         @"connection":@"Connected", @"servers":@[
@@ -47,6 +48,10 @@ void FixtureReset(void) {
               @"primary":@NO,@"added_at":@1700000000},
             @{@"leaf":Leaf(3),@"name":@"Phone",@"this":@NO,
               @"primary":@NO,@"added_at":@1700001000}],
+        @"backup":@{@"key":@NO, @"key_text":@"Recovery key: none",
+            @"last_text":@"Last backup: none", @"can_make":@YES,
+            @"asked":NSNull.null, @"writing":@NO, @"file":NSNull.null,
+            @"failed":NSNull.null},
         @"transfers":@[], @"tor":@[@"Tor ready"],
         @"bridge_mode":@"off", @"busy":@NO, @"can_join":@NO,
         @"has_code":@NO, @"link_problem":NSNull.null,
@@ -170,8 +175,48 @@ bool im_ios_settings_action(uint64_t token, const uint8_t *input,
         fixtureData[@"submitted_request"] = @(++nextRequest);
         fixtureData[@"request"] = @(nextRequest);
     }
+    if ([op hasPrefix:@"backup_"]) {
+        NSMutableDictionary *backup = [fixtureData[@"backup"] mutableCopy];
+        if ([op isEqual:@"backup_key"]) {
+            backup[@"asked"] = @[@3,@11,@20]; wordsShown = YES;
+        } else if ([op isEqual:@"backup_written"]) wordsShown = NO;
+        else if ([op isEqual:@"backup_cancel"]) {
+            backup[@"asked"] = NSNull.null; wordsShown = NO;
+        } else if ([op isEqual:@"backup_share"])
+            backup[@"writing"] = @YES;
+        else if ([op isEqual:@"backup_sent"]) {
+            backup[@"writing"] = @NO; backup[@"sent"] = request[@"sent"];
+        }
+        fixtureData[@"backup"] = backup;
+    }
     if ([op isEqual:@"history_retry"])
         fixtureData[@"history"] = @"History requested";
+    return true;
+}
+size_t im_ios_settings_words(uint64_t token, uint8_t *output,
+                             size_t capacity) {
+    if (!valid || token != activeToken || !wordsShown) return 0;
+    NSMutableArray *all = [NSMutableArray new];
+    for (int n = 1; n <= 24; ++n)
+        [all addObject:[NSString stringWithFormat:@"word%d",n]];
+    NSData *data = [[all componentsJoinedByString:@" "]
+        dataUsingEncoding:NSUTF8StringEncoding];
+    if (output && capacity >= data.length)
+        memcpy(output,data.bytes,data.length);
+    return data.length;
+}
+bool im_ios_settings_recovery(uint64_t token, const uint8_t *input,
+                              size_t length) {
+    if (!valid || token != activeToken) return false;
+    NSString *text = [[NSString alloc] initWithBytes:input length:length
+        encoding:NSUTF8StringEncoding];
+    if (![text isEqual:@"word3 word11 word20"]) {
+        fixtureData[@"error"] = @"These are not the asked words";
+        return false;
+    }
+    NSMutableDictionary *backup = [fixtureData[@"backup"] mutableCopy];
+    backup[@"asked"] = NSNull.null; backup[@"key"] = @YES;
+    fixtureData[@"backup"] = backup; fixtureData[@"error"] = NSNull.null;
     return true;
 }
 bool im_ios_settings_password(uint64_t token, uint64_t request,

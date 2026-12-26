@@ -19,6 +19,7 @@ void im_ios_settings_close(uint64_t token);
 @class ImSettingsPage;
 @interface ImSettings : NSObject <UINavigationControllerDelegate>
 @property(nonatomic, readonly) BOOL isShowing;
+@property(nonatomic, readonly) uint64_t token;
 @property(nonatomic, readonly) NSDictionary *data;
 - (instancetype)initWithNavigation:(UINavigationController *)navigation;
 - (void)openSource:(uint64_t)source;
@@ -48,6 +49,7 @@ void im_ios_settings_close(uint64_t token);
 - (UITextField *)field:(NSString *)identifier
            placeholder:(NSString *)placeholder secure:(BOOL)secure;
 - (NSArray<NSDictionary *> *)rows;
+- (NSArray<NSDictionary *> *)sectionRows:(NSInteger)section;
 - (void)select:(NSDictionary *)row;
 - (void)refresh;
 - (NSUInteger)limitOf:(UITextField *)field;

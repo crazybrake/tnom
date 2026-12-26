@@ -510,27 +510,30 @@ means no successful balance response is cached; it is not a zero balance.
 **No invitation access** means this profile has no registration on that
 server. desktop server rows retain their compact presentation.
 
-**Settings** in the Chats menu opens grouped native navigation. Appearance
-contains separate Theme and Chat background groups. System/Light/Dark
-changes the interface theme; background colors tint chats only. saving or
-waiting is shown once per group, never below every choice. Connection lists
-only servers with subtitle statuses and names truncated at the end. the
-header connection label opens this page directly; Back returns to the
-source chat or list. entering through Settings keeps Back to Settings. each
-server opens a grouped native page with Name, Address, and Status values
-beside their labels. Reconnect is a standard blue action row without a
-nested pill or overlaid busy text. the pencil next to Name edits the name
-in place; Done or Return saves and Cancel discards. the separate Local name
-section is absent. the edit is local to this device, with no local name by
-default; an empty field restores the server name. failed saves retain the
-edit. the native window applies the saved theme before pushing a Settings
-page and on successful preference updates, including System inheritance.
-Reconnect drops only the selected cached connection and watcher and asks
-for sync; it preserves chats, access, and bridges. its correlated request
-finishes after the selected server confirms the new connection or an
-attempt fails. TorNotReady is retried within the normal 60-second Tor
-startup budget; it is not reported as immediate success. the row shows a
-native progress indicator and a footer, then keeps the outcome visible.
+**Settings** in the Chats menu opens grouped native navigation. its page
+Backup makes the recovery key and sends a backup file with the share sheet;
+the words leave the core by a call of their own, never in the JSON of the
+page. Appearance contains separate Theme and Chat background groups.
+System/Light/Dark changes the interface theme; background colors tint chats
+only. saving or waiting is shown once per group, never below every choice.
+Connection lists only servers with subtitle statuses and names truncated at
+the end. the header connection label opens this page directly; Back returns
+to the source chat or list. entering through Settings keeps Back to
+Settings. each server opens a grouped native page with Name, Address, and
+Status values beside their labels. Reconnect is a standard blue action row
+without a nested pill or overlaid busy text. the pencil next to Name edits
+the name in place; Done or Return saves and Cancel discards. the separate
+Local name section is absent. the edit is local to this device, with no
+local name by default; an empty field restores the server name. failed
+saves retain the edit. the native window applies the saved theme before
+pushing a Settings page and on successful preference updates, including
+System inheritance. Reconnect drops only the selected cached connection and
+watcher and asks for sync; it preserves chats, access, and bridges. its
+correlated request finishes after the selected server confirms the new
+connection or an attempt fails. TorNotReady is retried within the normal
+60-second Tor startup budget; it is not reported as immediate success. the
+row shows a native progress indicator and a footer, then keeps the outcome
+visible.
 
 onion-server details include a Snowflake switch, Tor progress, and custom
 bridge input directly in the Connection section. there is no Tor child

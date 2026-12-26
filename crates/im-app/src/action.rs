@@ -158,6 +158,10 @@ pub enum Action {
     BackupFolder(std::path::PathBuf),
     BackupNow,
     BackupLater,
+    /// Writes one backup file into this directory, to send it.
+    ShareBackup(std::path::PathBuf),
+    /// The person sent that file, or did not.
+    BackupSent(bool),
     /// Reads the chats of a backup file into a new profile.
     Restore {
         file: std::path::PathBuf,

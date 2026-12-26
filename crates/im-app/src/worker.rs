@@ -241,6 +241,10 @@ pub enum Command {
     BackupNow,
     /// The person does not want a recovery key or an archive now.
     BackupLater,
+    /// Write one file into this directory for the person to send.
+    ShareBackup(PathBuf),
+    /// True when the person sent the file. The file goes.
+    BackupSent(bool),
 }
 
 pub enum Event {
@@ -318,6 +322,8 @@ pub enum Event {
     Bridges(Bridges),
     /// The state of the backups, after an unlock and when it changed.
     Backup(BackupView),
+    /// The file of `ShareBackup`, or why there is none.
+    BackupFile(Result<PathBuf, im_core::client::BackupProblem>),
     /// The chats of a backup in a profile that has no server yet.
     Restored(Vec<ChatView>),
     RestoreFailed(&'static str),
@@ -1388,7 +1394,9 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.backup_later()?;
             return Ok(None);
         }
-        Command::BackupNow => return Ok(None),
+        Command::BackupNow
+        | Command::ShareBackup(_)
+        | Command::BackupSent(_) => return Ok(None),
         Command::Quit => return Ok(Some(Event::Stopped)),
         // the run loop keeps the bridges; it needs the Tor of the worker
         Command::SetBridges(_) => return Ok(None),
@@ -1585,6 +1593,14 @@ fn run(
                 backups.check_now();
             }
             Ok(Command::BackupNow) => backups.write_now(),
+            Ok(Command::ShareBackup(directory)) => {
+                backups.share(directory.clone());
+            }
+            Ok(Command::BackupSent(sent)) => {
+                if let Some(client) = client.as_mut() {
+                    backups.sent(client, *sent);
+                }
+            }
             _ => {}
         }
         let mut woken = false;
@@ -2080,6 +2096,11 @@ fn run(
         }
         if let Some(client) = client.as_mut() {
             look |= backups.step(client);
+            if let Some(ready) = backups.take_ready() {
+                if events.send(Event::BackupFile(ready)).is_err() {
+                    return;
+                }
+            }
             let news = if look { backups.news(client) } else { None };
             if let Some(view) = news {
                 if events.send(Event::Backup(view)).is_err() {

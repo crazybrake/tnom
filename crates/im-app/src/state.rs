@@ -112,6 +112,16 @@ pub enum Panel {
     RecoveryKey,
 }
 
+/// One backup file on its way to the share sheet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum BackupFile {
+    #[default]
+    None,
+    Writing,
+    Ready(PathBuf),
+    Failed(&'static str),
+}
+
 impl Panel {
     /// A form with a hidden or secret input takes the whole keyboard.
     pub fn is_form(&self) -> bool {
@@ -221,6 +231,8 @@ pub struct AppState {
     pub bridges: Bridges,
     /// The backups of the profile, as the worker last told.
     pub backup: im_core::client::BackupView,
+    /// The backup file that the person sends.
+    pub backup_file: BackupFile,
     /// Why the last restore did not work, until the client takes it.
     pub restore_error: Option<&'static str>,
     /// The new recovery key while `Panel::RecoveryKey` is open.
@@ -398,6 +410,7 @@ impl AppState {
             bridges: Bridges::Off,
             backup: Default::default(),
             key_form: None,
+            backup_file: BackupFile::None,
             restore_error: None,
             path,
             notice: None,
@@ -565,6 +578,16 @@ impl AppState {
         if self.sender == id {
             self.sender = ViewId::MAIN;
         }
+        self.drop_unseen_words();
+    }
+
+    // the words go when their form closes
+    fn drop_unseen_words(&mut self) {
+        let open =
+            |view: &ViewState| matches!(view.panel, Panel::RecoveryKey);
+        if !self.views.values().any(open) {
+            self.key_form = None;
+        }
     }
 
     /// Whether the worker owes a result for group creation.
@@ -659,12 +682,7 @@ impl AppState {
         let was_pending = self.action_pending;
         self.current = id;
         let commands = self.dispatch_current(action);
-        // the words go when their form closes
-        let open =
-            |view: &ViewState| matches!(view.panel, Panel::RecoveryKey);
-        if !self.views.values().any(open) {
-            self.key_form = None;
-        }
+        self.drop_unseen_words();
         if self.action_pending && !was_pending {
             self.sender = id;
         }
@@ -1994,6 +2012,17 @@ impl AppState {
             Event::Tor(status) => self.tor = status,
             Event::Bridges(bridges) => self.bridges = bridges,
             Event::Backup(view) => self.backup = view,
+            Event::BackupFile(file) => {
+                // the person left before the file was there
+                if self.backup_file == BackupFile::Writing {
+                    self.backup_file = match file {
+                        Ok(path) => BackupFile::Ready(path),
+                        Err(problem) => BackupFile::Failed(
+                            crate::recovery::problem_text(problem),
+                        ),
+                    };
+                }
+            }
             Event::Restored(chats) => {
                 let back = match chats.len() {
                     1 => "1 chat is back. You can read it".to_owned(),
@@ -2893,6 +2922,18 @@ impl AppState {
                 return vec![Command::BackupNow];
             }
             Action::BackupLater => return vec![Command::BackupLater],
+            Action::ShareBackup(directory) => {
+                if !self.backup.key {
+                    self.fail("Make a recovery key first");
+                    return Vec::new();
+                }
+                self.backup_file = BackupFile::Writing;
+                return vec![Command::ShareBackup(directory)];
+            }
+            Action::BackupSent(sent) => {
+                self.backup_file = BackupFile::None;
+                return vec![Command::BackupSent(sent)];
+            }
             Action::Restore { file, words } => {
                 if !matches!(self.phase, Phase::NeedsSetup) {
                     self.fail("Restore works in a new profile only");

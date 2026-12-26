@@ -154,12 +154,14 @@ pub extern "C" fn im_ios_settings_open(source: u64) -> u64 {
     }
     let mut devices = false;
     let mut connection = false;
+    let mut backup = false;
     if !with_active_root(|root, window, cx| {
         let pending = root.phone_settings_pending_source(cx);
         let system = pending != 0 && pending == source;
         connection =
             system && root.phone_settings_connection_requested(cx);
-        devices = system && !connection;
+        backup = system && root.phone_take_backup_request(cx);
+        devices = system && !connection && !backup;
         root.phone_settings_begin(source, window, cx)
     }) {
         return 0;
@@ -174,6 +176,7 @@ pub extern "C" fn im_ios_settings_open(source: u64) -> u64 {
         cx.global_mut::<Shared>().settings = flow;
         cx.global_mut::<Shared>().settings_devices = devices;
         cx.global_mut::<Shared>().settings_connection = connection;
+        cx.global_mut::<Shared>().settings_backup = backup;
         if token == 0 {
             let active = cx.global::<Shared>().screen.read(cx).active;
             bridge.update(cx, |bridge, _| {
@@ -206,6 +209,7 @@ pub unsafe extern "C" fn im_ios_settings_snapshot(
         if let Some(shared) = cx.try_global::<Shared>() {
             context.initial_devices = shared.settings_devices;
             context.initial_connection = shared.settings_connection;
+            context.initial_backup = shared.settings_backup;
             let authorization = shared
                 .settings
                 .as_ref()
@@ -532,6 +536,52 @@ pub unsafe extern "C" fn im_ios_settings_code(
         code.len()
     })
     .unwrap_or(0)
+}
+
+/// The words of a new recovery key, only to a buffer that takes all.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_settings_words(
+    token: u64,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    with_settings(token, false, |settings, session| {
+        let Some(words) = settings.flow.recovery_words(session) else {
+            return 0;
+        };
+        if !output.is_null() && capacity >= words.len() {
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    words.as_ptr(),
+                    output,
+                    words.len(),
+                );
+            }
+        }
+        words.len()
+    })
+    .unwrap_or(0)
+}
+
+/// The three asked words. True when the key works now.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_settings_recovery(
+    token: u64,
+    input: *const u8,
+    length: usize,
+) -> bool {
+    if input.is_null() || length > MAX_REQUEST {
+        return false;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(input, length) };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let words = zeroize::Zeroizing::new(text.to_owned());
+    with_settings(token, true, |settings, session| {
+        settings.recovery_check(session, words)
+    })
+    .unwrap_or(false)
 }
 
 #[no_mangle]

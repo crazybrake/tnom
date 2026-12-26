@@ -87,6 +87,16 @@ impl Root {
         }
     }
 
+    /// The bar about the backups opened Settings; one time.
+    pub fn phone_take_backup_request(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.bridge.update(cx, |bridge, _| {
+            std::mem::take(&mut bridge.backup_requested)
+        })
+    }
+
     pub fn phone_settings_connection_requested(&self, cx: &App) -> bool {
         matches!(
             self.bridge.read(cx).session.state.view().panel,

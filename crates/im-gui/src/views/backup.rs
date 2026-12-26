@@ -121,7 +121,7 @@ pub(super) fn section(
             div().font_weight(gpui::FontWeight::SEMIBOLD).child("Backup"),
         )
         .children(lines)
-        .child(row.pt_1())
+        .child(row.flex_wrap().pt_1())
 }
 
 /// The bar above the chats, when the backups need the person.
@@ -148,13 +148,18 @@ pub(super) fn chats_bar(
     row = row.child(
         form_button("backup-next", cx)
             .debug_selector(|| "backup-next".into())
-            .label(bar.next.label())
+            .label(if phone && bar.next != Next::Setup {
+                "Open Settings"
+            } else {
+                bar.next.label()
+            })
             .on_click(move |_, _, cx| match bar.next {
                 Next::Setup => {
                     perform_in(&go, view, Action::ShowSetup, cx)
                 }
                 // the phone does the rest in its Settings
                 _ if phone => {
+                    go.update(cx, |b, _| b.backup_requested = true);
                     perform_in(&go, view, Action::ShowDevices, cx)
                 }
                 Next::MakeKey => {
@@ -171,6 +176,7 @@ pub(super) fn chats_bar(
         .gap_1()
         .px_3()
         .py_2()
+        .mb_1()
         .border_b_1()
         .border_color(cx.theme().border)
         .child(div().text_sm().child(bar.text))

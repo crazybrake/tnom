@@ -70,7 +70,9 @@ pub(super) fn queue_roots(
 fn commit_rekey(conn: &Connection, chat: &mut Chat) -> Result<bool> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let root = load_signer(conn, &chat.own)?;
-    let made = chat_crypto::rekey_leaf(conn, &gid, &root, &root);
+    let made = next_link_number(conn, chat, now()?).and_then(|number| {
+        chat_crypto::rekey_leaf(conn, &gid, &root, &root, number)
+    });
     let (commit, leaf) = match made {
         Ok(made) => made,
         Err(error) if error.is::<rusqlite::Error>() => return Err(error),

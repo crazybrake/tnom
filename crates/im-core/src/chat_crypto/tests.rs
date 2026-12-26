@@ -623,16 +623,23 @@ pub(crate) fn device_package(
     signer: Option<&SignatureKeyPair>,
     gid: &[u8],
 ) -> Result<(Device, KeyPackage)> {
+    device_package_with(|id| {
+        signer.map(|root| device::sign_link(root, gid, id)).transpose()
+    })
+}
+
+/// A key package of a new device with the link that `link` makes for
+/// its leaf.
+fn device_package_with(
+    link: impl FnOnce(&MemberId) -> Result<Option<device::DeviceLink>>,
+) -> Result<(Device, KeyPackage)> {
     let home = tempfile::tempdir()?;
     let mut vault = Vault::create(&home.path().join("d"), PASSWORD)?;
     let (key, package) = vault.transaction(|conn| {
         let (own, credential, id) = new_identity(conn)?;
-        let link = signer
-            .map(|root| crate::group::device::sign_link(root, gid, &id))
-            .transpose()?;
         let extensions = crate::group::extension::member_extensions(
             None,
-            link.as_ref(),
+            link(&id)?.as_ref(),
         )?;
         let package = key_package(conn, &own, credential, extensions)?;
         Ok((id.0, package))
@@ -1077,7 +1084,7 @@ fn rekey(
     vault.transaction(|conn| {
         let signer = signer_of(conn, leaf);
         let root = signer_of(conn, root);
-        let (commit, id) = rekey_leaf(conn, gid, &signer, &root)?;
+        let (commit, id) = rekey_leaf(conn, gid, &signer, &root, None)?;
         merge_pending(conn, gid)?;
         Ok((commit, id.0))
     })
@@ -1346,6 +1353,53 @@ fn a_rekey_that_changes_the_name_is_refused() -> Result<()> {
     assert!(opened.is_err());
     assert_eq!(epoch(&mut t.b.vault, &gid)?, before);
     Ok(())
+}
+
+#[test]
+fn a_rekey_makes_a_device_link_with_no_lower_number() -> Result<()> {
+    use device::{sign_numbered, LinkKind, Numbered};
+    let Pair { directory: _d, mut a, gid, a_key, b_key, .. } = pair()?;
+    let root = a.transaction(|conn| Ok(signer_of(conn, &a_key)))?;
+    let back = Numbered { number: 9, kind: LinkKind::Return };
+    let (mut a2, package) = device_package_with(|id| {
+        sign_numbered(&root, &gid, id, back).map(Some)
+    })?;
+    let welcome = a.transaction(|conn| {
+        let own = signer_of(conn, &a_key);
+        let made = change_devices(
+            conn,
+            &gid,
+            &own,
+            &a_key,
+            &b_key,
+            &[package],
+            &[],
+        )?;
+        merge_pending(conn, &gid)?;
+        Ok(made.1.expect("welcome"))
+    })?;
+    a2.vault.transaction(|conn| {
+        join_device(conn, &welcome, &a2.key, &a_key, &b_key)?;
+        let link = |leaf: &Token| -> Result<device::LeafLink> {
+            let mut links = leaf_links(conn, &gid)?;
+            Ok(links.remove(&MemberId(leaf.clone())).expect("leaf"))
+        };
+        assert_eq!(
+            (link(&a2.key)?.number, link(&a2.key)?.returns),
+            (9, true)
+        );
+        let own = signer_of(conn, &a2.key);
+        for lower in [None, Some(8)] {
+            assert!(rekey_leaf(conn, &gid, &own, &root, lower).is_err());
+        }
+        let (_, id) = rekey_leaf(conn, &gid, &own, &root, Some(10))?;
+        merge_pending(conn, &gid)?;
+        assert_eq!(
+            (link(&id.0)?.number, link(&id.0)?.returns),
+            (10, false)
+        );
+        Ok(())
+    })
 }
 
 #[test]

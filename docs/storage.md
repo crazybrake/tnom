@@ -242,9 +242,10 @@ needs. no client uses it yet: a restore skips it. its plain form is JSON:
 - `chats`: the group ID, the kind, the place of the server in `servers`,
   the private root key, the log with its read and write tokens, the manage
   token if the person has it, the peer and the creator, and the highest
-  link number of the person (now always 0). saved messages and closed,
-  lost, and departing chats stay out, and so does a chat whose root is not
-  on the primary.
+  link number of the person (0 when all links have version 1; the chat
+  record keeps it as `link_number`, so a look at the copy reads no MLS
+  group). saved messages and closed, lost, and departing chats stay out,
+  and so does a chat whose root is not on the primary.
 
 the sealed form has `id` (the key ID), `at` (the time in seconds), and
 `sealed`: a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext.
@@ -252,12 +253,13 @@ the key is the key of the roots, which comes from the words. the associated
 data is `tnom-key-copy-v1`, the key ID, and `at` (8 bytes, big endian).
 
 the primary makes a new copy in a sync pass when the content changed: a new
-or an ended chat, new tokens, a new server, or a new recovery key. it sends
-the copy to the other own devices ([`key_copy`](protocol.md)). a device
-keeps the one with the highest `at` and cannot open it. with a new recovery
-key the old copy goes and the primary makes a new one at once, so its first
-file has it. another own device gets the archive key first; its files have
-no `keys` part until the new copy comes.
+or an ended chat, new tokens, a new server, a new link number, or a new
+recovery key. it sends the copy to the other own devices
+([`key_copy`](protocol.md)). a device keeps the one with the highest `at`
+and cannot open it. with a new recovery key the old copy goes and the
+primary makes a new one at once, so its first file has it. another own
+device gets the archive key first; its files have no `keys` part until the
+new copy comes.
 
 ### the restored chats
 

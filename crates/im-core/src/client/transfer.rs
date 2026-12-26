@@ -9,7 +9,9 @@ use super::{Client, ConnectionInfo, ReturnView};
 use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
-        device::{sign_link, verify_link, DeviceChange, DeviceLink},
+        device::{
+            sign_device, sign_link, verify_link, DeviceChange, DeviceLink,
+        },
         forget_signer,
         link_code::{GatewayGrant, GRANT_VERSION},
         load_signer, new_identity, GroupKind, LogRef, MemberId,
@@ -690,6 +692,7 @@ fn rooted_offer(
     }
     let root = chat_crypto::root_signer(&secret.0, &offer.root)?;
     let (signer, _, leaf) = new_identity(conn)?;
+    // this device does not know the caps of the chat yet
     let link = sign_link(&root, &gid, &leaf)?;
     let extensions = crate::group::extension::member_extensions_at(
         offer.own_name.as_deref(),
@@ -1007,13 +1010,14 @@ fn leaf_made(
     let chat = &state.chats[index];
     // The primary holds the root, also of a chat that it adopted.
     let signer = load_signer(conn, &chat.own)?;
+    let number = next_link_number(conn, chat, now()?)?;
     let own = state.own.as_mut().ok_or_else(invalid)?;
     let Some(transfer) = own.transfer.iter_mut().find(|t| {
         t.gid == gid && t.device == *from && t.step == Step::Offered
     }) else {
         return Ok(());
     };
-    let link = sign_link(&signer, gid, leaf)?;
+    let link = sign_device(&signer, gid, leaf, number)?;
     transfer.step = Step::Linked;
     own.outbox.push(SelfApp::Link {
         version: EVENT_VERSION,
@@ -1221,6 +1225,7 @@ fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
     chat.unexplained = new.unexplained;
     chat.own_names = new.own_names;
     chat.device_counts = new.device_counts;
+    chat.link_number = new.link_number;
     chat.pending_join = None;
     if !new.caps.is_empty() {
         chat.caps = new.caps;
@@ -2153,6 +2158,7 @@ pub(super) mod tests {
             link: DeviceLink {
                 root: id(9),
                 signature: Blob::new(vec![2; 64]).unwrap(),
+                numbered: None,
             },
         }
     }

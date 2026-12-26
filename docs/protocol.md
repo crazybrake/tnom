@@ -1136,15 +1136,32 @@ below also describe own data and device removal.
 
 a device is one more MLS leaf of a person. the person is its root, the
 signature key of the first leaf. the leaf extension `im.device.v1` (type
-`0xF0A4`) holds JSON with `version: 1`, `root` (32 bytes), and `signature`.
-the root signs the SHA-256 digest of the ASCII domain `im-device-link-v1`,
-one zero byte, the MLS group ID, and the signature key of the leaf. the
-group ID stops a copy into another chat. the credential stays a
-`BasicCredential` with the key of the leaf.
+`0xF0A4`) holds JSON with `version`, `root` (32 bytes), and `signature`. in
+version 1 the root signs the SHA-256 digest of the ASCII domain
+`im-device-link-v1`, one zero byte, the MLS group ID, and the signature key
+of the leaf. the group ID stops a copy into another chat. the credential
+stays a `BasicCredential` with the key of the leaf.
+
+version 2 also has `number` (a `u64`) and `kind` (`device` or `return`).
+the root signs the SHA-256 digest of `im-device-link-v2`, one zero byte,
+the group ID, the leaf key, the number in 8 bytes (big endian), and one
+byte for the kind: 0 for `device`, 1 for `return`. the number of a new link
+is the time in seconds, or the highest number of the present leaves of the
+person in this chat plus one, if that is higher. a leaf with no link or
+with version 1 has the number 0. `return` is for a person that lost all
+devices; no client makes such a link yet.
+
+a client signs version 2 when each other writer of the chat named
+`return-v1` ([caps record](#caps-record)), or when a leaf of the person has
+a number already. else, and when it does not know the caps, it signs
+version 1. the root signs a leaf in two places: the `link` event for a new
+device, and the rekey of a leaf. the primary does not know the caps of a
+chat that another device made, so its own leaf there gets version 1.
 
 a leaf without the extension is its own root, so a chat that exists does
 not change. a bad `im.device.v1` on any leaf refuses the whole commit or
-welcome. a link is bad when it does not parse, has a version other than 1,
+welcome. a link is bad when it does not parse, has a version other than 1
+or 2, is version 1 with a number or a kind, is version 2 without them,
 names the leaf as its own root, or has an invalid signature.
 
 ### rules of device leaves
@@ -1519,12 +1536,14 @@ drops the arrival and the root and makes no leaf.
 
 the commit `rekey_leaf` is an update commit that changes the signature key
 of the own leaf to a new key that is bound to the same root by a new
-`im.device.v1` link. it has no proposals. a receiver accepts it only as one
-device add and one remove of the same root, with the same capabilities and
-extensions, apart from the link. it shows no device line in the chat. a
-peer that commits in the same epoch wins; M keeps the root and makes the
-rekey again. M erases the root at the merge, so a restart before the merge
-still has the root. a rekey is refused while proposals wait.
+`im.device.v1` link of the kind `device`, with a number that is not lower
+than the number of the old leaf. it has no proposals. a receiver accepts it
+only as one device add and one remove of the same root, with the same
+capabilities and extensions, apart from the link. it shows no device line
+in the chat. a peer that commits in the same epoch wins; M keeps the root
+and makes the rekey again. M erases the root at the merge, so a restart
+before the merge still has the root. a rekey is refused while proposals
+wait.
 
 ### leave as a person
 
@@ -1583,7 +1602,7 @@ list or a held `told` list, the record names no chat.
 ### caps record
 
 an updated client sends one `App` record to each ready chat:
-`{"kind":"caps","version":1,"caps":["devices-v1","access-v1","direct-access-v1"]}`.
+`{"kind":"caps","version":1,"caps":["devices-v1","access-v1","direct-access-v1","return-v1"]}`.
 an old client skips it, as it skips `left`. a client skips a record with a
 version other than 1, more than 16 names, or a name over 32 bytes. caps
 from the own root are ignored.
@@ -1595,17 +1614,22 @@ know. the caps of a chat are kept per person, and the last caps record of a
 person wins: with own devices on mixed builds, an updated device can name
 `direct-access-v1` for the person, and then an older device of that person
 (on either side) loses write in the chat when it rotates. the names of this
-version are `devices-v1`, `access-v1`, and `direct-access-v1` (the
-[direct chat tokens](#direct-chat-tokens)). a feature that needs more
-(`devices-v1` also needs the leaf capability below) states it.
+version are `devices-v1`, `access-v1`, `direct-access-v1` (the
+[direct chat tokens](#direct-chat-tokens)), and `return-v1` (the client
+reads a [device link](#device-leaf) of version 2). a client with no
+`return-v1` refuses a commit with such a link and reads nothing after it.
+the rule does not see two such clients: a group reader, and an older device
+of a person (also an own one) whose newer device named `return-v1`. a
+feature that needs more (`devices-v1` also needs the leaf capability below)
+states it.
 
 the record goes again after a commit adds a new person to a group, because
 a new member cannot read older epochs. it also goes again when this build
 has a name that the last record of the chat did not have (`caps_names`,
 empty in a state of an older build), so an existing chat learns
-`direct-access-v1` after an update. a chat is ready for devices when each
-other writer of it sent caps with `devices-v1` and each leaf lists `0xF0A4`
-in its MLS capabilities.
+`direct-access-v1` and `return-v1` after an update. a chat is ready for
+devices when each other writer of it sent caps with `devices-v1` and each
+leaf lists `0xF0A4` in its MLS capabilities.
 
 a leaf made before stage 1 lists no `0xF0A4`, so MLS refuses the first
 device add. a writer with such a leaf sends a commit next to its caps

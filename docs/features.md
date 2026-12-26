@@ -2176,7 +2176,17 @@ protocol, stored state, or live acceptance marks.
   the leave as a person. names, saved messages, the recovery key, and
   removal come later.
 - leaf binding: `group/device.rs` (`im.device.v1`, `0xF0A4`, digest,
-  `root_of`, `classify`, limits 5 leaves per root and 5000 per group).
+  `link_of`, `root_of`, `classify`, limits 5 leaves per root and 5000 per
+  group). version 2 of the link has a number and a kind (`sign_numbered`,
+  `next_number`); `next_link_number` in `client/state.rs` chooses the
+  version by `return-v1`, for `leaf_made` in `client/transfer.rs` and
+  `commit_rekey` in `client/adopt.rs`. `Chat::link_number` keeps the
+  highest own number. tests: `group/device.rs`,
+  `a_rekey_makes_a_device_link_with_no_lower_number` in
+  `chat_crypto/tests.rs`, `a_chat_with_an_old_client_gets_old_links` and
+  `a_rekey_gets_a_number` in `im-evidence/tests/caps.rs`,
+  `the_copy_has_the_highest_number_of_the_own_links` in
+  `im-evidence/tests/backup.rs`.
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device change
   needs the root of the leaf.
 - MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),

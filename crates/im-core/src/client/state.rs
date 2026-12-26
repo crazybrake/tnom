@@ -7,8 +7,9 @@ use super::{
 use crate::{
     chat_crypto,
     group::{
-        device::DeviceChange, load_signer, AnswerRef, GroupKind,
-        GroupState, InviteKind, LogRef, MemberId, Role,
+        device::{self, DeviceChange},
+        load_signer, AnswerRef, GroupKind, GroupState, InviteKind, LogRef,
+        MemberId, Role,
     },
     identity::{verification_code, SYMBOLS},
     vault::{
@@ -808,6 +809,10 @@ pub(super) struct Chat {
     /// device changes of the commits that this device merged.
     #[serde(default)]
     pub device_counts: Vec<(MemberId, usize)>,
+    /// The highest link number of the leaves of the own person. It
+    /// comes from the MLS tree together with `device_counts`.
+    #[serde(default)]
+    pub link_number: u64,
     /// The self leaf of the own device that made this chat. It is set
     /// on the primary only.
     #[serde(default)]
@@ -994,9 +999,11 @@ pub(super) const ACCESS_V1: &str = "access-v1";
 /// The name that says that a client takes the new tokens of a direct
 /// chat in a `DirectAccess` record.
 pub(super) const DIRECT_ACCESS_V1: &str = "direct-access-v1";
+/// The name that says that a client reads a device link of version 2.
+pub(super) const RETURN_V1: &str = "return-v1";
 /// The names of the caps record of this build.
-pub(super) const OWN_CAPS: [&str; 3] =
-    [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1];
+pub(super) const OWN_CAPS: [&str; 4] =
+    [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1, RETURN_V1];
 
 /// The stored form of `Chat.caps`: a list of pairs, because a JSON map
 /// needs text keys. The old form, a list of persons, loads as
@@ -1116,6 +1123,21 @@ pub(crate) fn devices_ready(
     chat: &Chat,
 ) -> Result<bool> {
     chat_has(conn, chat, DEVICES_V1)
+}
+
+/// The number of a new device link of the own person in a chat, or
+/// `None` for a link of version 1: a writer did not name `return-v1`,
+/// and an old client refuses version 2. When a leaf of the person has a
+/// number, each member read it, and a new link must not go below it.
+pub(super) fn next_link_number(
+    conn: &Connection,
+    chat: &Chat,
+    now: u64,
+) -> Result<Option<u64>> {
+    if chat.link_number == 0 && !chat_has(conn, chat, RETURN_V1)? {
+        return Ok(None);
+    }
+    device::next_number(chat.link_number, now).map(Some)
 }
 
 /// True when the vault holds data but no client state of this format.
@@ -1256,13 +1278,17 @@ impl Chat {
         self.add_events(events, commit, first);
     }
 
-    /// Takes the leaf count of each person from the MLS tree. Call it
-    /// after each merge and each join.
+    /// Takes the leaf count of each person and the highest own link
+    /// number from the MLS tree. Call it after each merge and each join.
     pub fn refresh_devices(&mut self, conn: &Connection) -> Result<()> {
         let gid = self.group.as_ref().ok_or_else(invalid)?;
         let mut counts = std::collections::BTreeMap::new();
-        for root in chat_crypto::leaf_map(conn, gid)?.into_values() {
-            *counts.entry(root).or_insert(0usize) += 1;
+        self.link_number = 0;
+        for link in chat_crypto::leaf_links(conn, gid)?.into_values() {
+            if link.root == self.own {
+                self.link_number = self.link_number.max(link.number);
+            }
+            *counts.entry(link.root).or_insert(0usize) += 1;
         }
         self.device_counts =
             counts.into_iter().filter(|(_, n)| *n > 1).collect();
@@ -1395,6 +1421,7 @@ impl Chat {
             keys_sent: 0,
             caps: BTreeMap::new(),
             device_counts: Vec::new(),
+            link_number: 0,
             maker: None,
             asks: Vec::new(),
         })
@@ -1879,6 +1906,27 @@ mod tests {
         assert!(!chat_has(&conn, &chat, ACCESS_V1).unwrap());
         chat.note_caps(&peer, caps_support(1, &[ACCESS_V1.to_owned()]));
         assert!(chat_has(&conn, &chat, ACCESS_V1).unwrap());
+    }
+
+    #[test]
+    fn a_link_gets_a_number_when_each_writer_reads_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        let peer = MemberId(Fixed([7; 32]));
+        let mut chat = bare_chat();
+        let number =
+            |chat: &Chat| next_link_number(&conn, chat, 100).unwrap();
+        chat.group = Some(vec![9; 32]);
+        chat.peer = Some(peer.clone());
+        assert_eq!(number(&chat), None, "no caps yet");
+        let names = [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1];
+        let names = names.map(str::to_owned);
+        chat.note_caps(&peer, caps_support(1, &names));
+        assert_eq!(number(&chat), None, "an old client");
+        chat.link_number = 100;
+        assert_eq!(number(&chat), Some(101), "a number never goes away");
+        chat.link_number = 0;
+        chat.note_caps(&peer, caps_support(1, &[RETURN_V1.to_owned()]));
+        assert_eq!(number(&chat), Some(100));
     }
 
     #[test]

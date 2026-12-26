@@ -104,7 +104,7 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`group/link_code.rs`](../crates/im-core/src/group/link_code.rs): the
   link code of a new device and its SAS.
 - [`group/device.rs`](../crates/im-core/src/group/device.rs): the binding
-  of a device leaf to a person root.
+  of a device leaf to a person root, with the number and kind of a link.
 - [`group/self_state.rs`](../crates/im-core/src/group/self_state.rs): the
   device list of the self group.
 - [`client.rs`](../crates/im-core/src/client.rs): `Client`, `Problem`,

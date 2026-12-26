@@ -881,10 +881,7 @@ fn each_own_device_writes_the_copy_of_the_primary() -> Result<()> {
         assert_eq!(one["public"], chat["own"], "the root of the person");
         assert_eq!(one["kind"], chat["kind"]);
         assert_eq!(one["peer"], chat["peer"]);
-        assert_eq!(
-            (&one["server"], &one["number"]),
-            (&json!(0), &json!(0))
-        );
+        assert_eq!(one["server"], 0);
     }
     drop(alice);
     let state = fixture.read_state("a")?;
@@ -956,6 +953,41 @@ fn a_new_copy_comes_after_a_change() -> Result<()> {
 
     alice.set_recovery_key(&key(8))?;
     assert_eq!(opened(&alice, 8)?["chats"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_copy_has_the_highest_number_of_the_own_links() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    let (mut bob, _) = contact(&fixture, &mut alice, "b")?;
+    let chat = alice.snapshot()?.chats[0].id.clone();
+    alice.set_recovery_key(&key(7))?;
+    let number = |client: &Client| -> Result<u64> {
+        Ok(opened(client, 7)?["chats"][0]["number"].as_u64().unwrap())
+    };
+    assert_eq!(number(&alice)?, 0);
+    let mut phone = fixture.client("a2")?;
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let first = number(&alice)?;
+    assert!(first > 0);
+    assert_eq!(alice.link_numbers(&chat)?, [0, first]);
+    // the clock went back, so only the number tells of the new link
+    Client::set_clock_at(first - 1000);
+    let mut tablet = fixture.client("a3")?;
+    let others = &mut [&mut phone, &mut bob];
+    link(&mut alice, &mut tablet, others, "Tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(alice.link_numbers(&chat)?, [0, first, first + 1]);
+    for device in [&alice, &phone, &tablet] {
+        assert_eq!(number(device)?, first + 1);
+    }
+    // a pass with no new link makes no new copy
+    let copy = copy_of(&alice)?;
+    alice.sync()?;
+    assert_eq!(copy_of(&alice)?, copy);
     Ok(())
 }
 

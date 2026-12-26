@@ -546,8 +546,10 @@ defines the selected architecture. no push implementation is present yet.
   of a chat are kept per person and the last caps record of a person wins,
   so with own devices on mixed builds an updated device can name
   `direct-access-v1` for the person, and then an older device of that
-  person (on either side) loses write when it rotates; a message sent in a
-  chat between the loss and the return of a device is not readable by it; a
+  person (on either side) loses write when it rotates; in the same way a
+  group reader or an older device of a person with no `return-v1` stops
+  reading a chat at a device link of version 2; a message sent in a chat
+  between the loss and the return of a device is not readable by it; a
   removed primary leaves the new primary with no roots until the recovery
   key (backlog).
 - evidence: `the_removed_device_leaves_each_chat`,

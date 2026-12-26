@@ -53,8 +53,8 @@ pub(super) struct CopiedChat {
     pub peer: Option<MemberId>,
     #[serde(default)]
     pub creator: Option<MemberId>,
-    /// The highest link number of the person; 0 with no link of a
-    /// return.
+    /// The highest link number of the leaves of the person; 0 when all
+    /// links have version 1.
     #[serde(default)]
     pub number: u64,
 }
@@ -112,7 +112,7 @@ impl KeyCopy {
                 manage: chat.manage.clone(),
                 peer: chat.peer.clone(),
                 creator: chat.creator.clone(),
-                number: 0,
+                number: chat.link_number,
             })
         });
         let chats = chats.collect();

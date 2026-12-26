@@ -1865,6 +1865,22 @@ impl Client {
         })
     }
 
+    /// The link numbers of the leaves of the own person in a chat, the
+    /// lowest first. A link of version 1 has the number 0.
+    #[cfg(feature = "test-hooks")]
+    pub fn link_numbers(&mut self, id: &str) -> Result<Vec<u64>> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let gid = chat.group.clone().ok_or_else(|| anyhow!("no group"))?;
+        let links = self.vault.transaction(|conn| {
+            crate::chat_crypto::leaf_links(conn, &gid)
+        })?;
+        let own = links.into_values().filter(|link| link.root == chat.own);
+        let mut numbers: Vec<_> = own.map(|link| link.number).collect();
+        numbers.sort_unstable();
+        Ok(numbers)
+    }
+
     /// Whether each leaf of a chat lists `im.device.v1`.
     #[cfg(feature = "test-hooks")]
     pub fn leaves_ready(&mut self, id: &str) -> Result<bool> {

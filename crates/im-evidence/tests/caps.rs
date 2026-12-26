@@ -1,9 +1,11 @@
 mod common;
 
 use anyhow::Result;
+use common::devices::{contact, link, only_chat, settle};
 use common::{Fixture, Lie};
 use im_core::client::{ChatView, Client, InviteOptions};
 use im_core::group::{InviteKind, MemberId, Role};
+use std::time::Duration;
 
 fn once() -> InviteOptions {
     InviteOptions {
@@ -199,5 +201,96 @@ fn access_needs_the_caps_of_the_peer() -> Result<()> {
     let mut alice = fixture.reopen("a")?;
     assert!(!alice.chat_has(&a, "access-v1")?);
     assert!(alice.chat_has(&a, "devices-v1")?);
+    Ok(())
+}
+
+/// The chat of `a` in which the peer has the caps of a client of before
+/// `return-v1`.
+fn with_an_old_peer(fixture: &Fixture, alice: Client) -> Result<Client> {
+    drop(alice);
+    fixture.edit_state("a", |state| {
+        for pair in state["chats"][0]["caps"].as_array_mut().unwrap() {
+            pair[1] = serde_json::json!([
+                "devices-v1",
+                "access-v1",
+                "direct-access-v1"
+            ]);
+        }
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    Ok(alice)
+}
+
+#[test]
+fn a_chat_with_an_old_client_gets_old_links() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, a, b) = fixture.pair()?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let mut alice = with_an_old_peer(&fixture, alice)?;
+    assert!(!alice.chat_has(&a, "return-v1")?);
+    let mut phone = fixture.client("a2")?;
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(alice.link_numbers(&a)?, [0, 0]);
+
+    // bob updates and sends the caps of this build
+    drop(bob);
+    fixture.edit_state("b", |state| {
+        state["chats"][0]["caps_names"] =
+            serde_json::json!(["devices-v1"]);
+    })?;
+    let mut bob = fixture.reopen("b")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(alice.chat_has(&a, "return-v1")?);
+    let mut tablet = fixture.client("a3")?;
+    let others = &mut [&mut phone, &mut bob];
+    link(&mut alice, &mut tablet, others, "Tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    let numbers = alice.link_numbers(&a)?;
+    assert_eq!(numbers.len(), 3);
+    assert_eq!(numbers[..2], [0, 0], "the old links stay");
+    assert!(numbers[2] > 0);
+    // each client reads the chat on with both versions in it
+    let chat = only_chat(&tablet)?;
+    assert_eq!(tablet.link_numbers(&chat)?, numbers);
+    tablet.send(chat, "from the tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    assert_eq!(incoming(&bob, &b), ["from the tablet"]);
+    Ok(())
+}
+
+/// The clock of this machine, a day early.
+fn a_day_ago() -> Result<u64> {
+    let now = std::time::SystemTime::now();
+    let now = now.duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    Ok(now - 24 * 3600)
+}
+
+#[test]
+fn a_rekey_gets_a_number() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("a2")?;
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    // the phone makes the chat; the primary joins, then the phone rekeys
+    let (mut bob, _) = contact(&fixture, &mut phone, "b")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let chat = only_chat(&phone)?;
+    assert!(!phone.holds_root(&chat)?, "the phone changed its key");
+    let numbers = phone.link_numbers(&chat)?;
+    assert_eq!(numbers.len(), 2);
+    // the primary made its link before it knew a caps record
+    assert_eq!(numbers[0], 0);
+    assert!(numbers[1] > 0);
+    // a clock that went back gives no lower number
+    Client::set_clock_at(a_day_ago()?);
+    let mut tablet = fixture.client("a3")?;
+    let others = &mut [&mut phone, &mut bob];
+    link(&mut alice, &mut tablet, others, "Tablet")?;
+    settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
+    let last = numbers[1];
+    assert_eq!(phone.link_numbers(&chat)?, [0, last, last + 1]);
     Ok(())
 }

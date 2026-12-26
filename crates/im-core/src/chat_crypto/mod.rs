@@ -105,21 +105,37 @@ fn member_key(credential: &Credential, signature: &[u8]) -> Result<Token> {
     Ok(Fixed(signature.try_into().map_err(|_| invalid())?))
 }
 
-/// The root of each leaf of a group, by leaf key. A leaf with a bad
+/// The link of each leaf of a group, by leaf key. A leaf with a bad
 /// device link is an error, so that its commit or welcome is refused.
-pub(super) fn leaf_roots(
+fn group_links(
     group: &MlsGroup,
-) -> Result<BTreeMap<MemberId, MemberId>> {
+) -> Result<BTreeMap<MemberId, device::LeafLink>> {
     let gid = group.group_id().as_slice();
-    let mut roots = BTreeMap::new();
+    let mut links = BTreeMap::new();
     for member in group.members() {
         let leaf =
             group.public_group().leaf(member.index).ok_or_else(invalid)?;
-        let root = device::root_of(leaf, gid).map_err(|_| invalid())?;
+        let link = device::link_of(leaf, gid).map_err(|_| invalid())?;
         let key = member_key(&member.credential, &member.signature_key)?;
-        roots.insert(MemberId(key), root);
+        links.insert(MemberId(key), link);
     }
-    Ok(roots)
+    Ok(links)
+}
+
+/// The root of each leaf of a group, by leaf key.
+pub(super) fn leaf_roots(
+    group: &MlsGroup,
+) -> Result<BTreeMap<MemberId, MemberId>> {
+    let links = group_links(group)?.into_iter();
+    Ok(links.map(|(leaf, link)| (leaf, link.root)).collect())
+}
+
+/// The link of each leaf of a stored group. It checks every link.
+pub(crate) fn leaf_links(
+    conn: &Connection,
+    gid: &[u8],
+) -> Result<BTreeMap<MemberId, device::LeafLink>> {
+    group_links(&load(conn, gid)?)
 }
 
 /// The root of one sender, from the link of its leaf. The tree of the
@@ -909,22 +925,26 @@ pub(super) fn capabilities_only(
         })
 }
 
-/// Gives the own leaf a new key with a link to `root`, in one pending
-/// commit with no proposals. Other leaf fields stay. Returns the commit
-/// and the new leaf.
+/// Gives the own leaf a new key with a device link to `root`, in one
+/// pending commit with no proposals. The link has `number`, or version 1
+/// with none; it must not be lower than the number of the leaf. Other
+/// leaf fields stay. Returns the commit and the new leaf.
 pub(crate) fn rekey_leaf(
     conn: &Connection,
     gid: &[u8],
     signer: &SignatureKeyPair,
     root: &SignatureKeyPair,
+    number: Option<u64>,
 ) -> Result<(Vec<u8>, MemberId)> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let leaf = group.own_leaf_node().ok_or_else(invalid)?.clone();
     let root_id =
         MemberId(Fixed(root.public().try_into().map_err(|_| invalid())?));
+    let old = device::link_of(&leaf, gid).map_err(|_| invalid())?;
     ensure!(
-        device::root_of(&leaf, gid).ok() == Some(root_id)
+        old.root == root_id
+            && number.unwrap_or(0) >= old.number
             && group::devices_on(&group),
         invalid()
     );
@@ -935,7 +955,7 @@ pub(crate) fn rekey_leaf(
         "pending proposals block the rekey"
     );
     let (new_signer, credential, id) = new_identity(conn)?;
-    let link = device::sign_link(root, gid, &id)?;
+    let link = device::sign_device(root, gid, &id, number)?;
     let mut list: Vec<_> = leaf
         .extensions()
         .iter()

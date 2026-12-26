@@ -1094,8 +1094,9 @@ the leaf extension `im.member.v1` (type `0xF0A3`) keeps JSON with
 `version: 1` and `name`, readable by deployed clients. updated writers add
 optional `revision`, the positive MLS epoch of the edit. a nonempty name
 has 1 to 128 bytes and follows the character rules of a title (a build
-before 2026-12-26 reads a name above 32 bytes as no name). an empty name
-with a revision is an explicit removal for updated readers.
+before 2026-12-26 skips a leaf with a name above 32 bytes: it shows the
+older name of another device of the person, or no name). an empty name with
+a revision is an explicit removal for updated readers.
 
 for each root, the highest revision wins; legacy names have revision zero.
 equal revisions keep the first leaf in MLS order. an own commit also

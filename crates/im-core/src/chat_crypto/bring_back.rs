@@ -171,12 +171,25 @@ pub(super) fn judge_return(
     Ok(Some(Returned { root, leaf, devices }))
 }
 
+/// The new leaf of a request and its return link. A package with
+/// another suite or with no valid return link for this group is an
+/// error.
+pub(crate) fn return_leaf(
+    package: &KeyPackage,
+    gid: &[u8],
+) -> Result<(MemberId, LeafLink)> {
+    ensure!(package.ciphersuite() == SUITE, invalid());
+    let leaf = package.leaf_node();
+    let link = device::link_of(leaf, gid).map_err(|_| invalid())?;
+    ensure!(link.returns, invalid());
+    Ok((leaf_id(leaf)?, link))
+}
+
 /// Brings a person back, in a direct chat or in a group: the leaf of
 /// `package`, which has a return link, takes the place of all leaves of
 /// its root. Waiting leave proposals stay out of the commit. The commit
 /// stays pending until the server log accepts it, and no other commit
 /// may be pending. `inline` is as in `commit`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn bring_back(
     conn: &Connection,
     gid: &[u8],
@@ -234,26 +247,41 @@ pub(crate) fn bring_back(
         let (commit, welcome, _) = bundle.into_messages();
         Ok::<_, anyhow::Error>((commit, welcome.ok_or_else(invalid)?))
     };
-    let (mut commit, mut welcome) = stage(&mut group, true)?;
+    let made = checked(&mut group, &provider, &before, stage, inline);
+    if made.is_err() {
+        // A caller can go on in the same transaction.
+        group.clear_pending_commit(provider.storage())?;
+    }
+    made
+}
+
+/// Stages the commit of a return and checks it. After an error, the
+/// commit can still be pending.
+fn checked(
+    group: &mut MlsGroup,
+    provider: &Provider,
+    before: &Links,
+    stage: impl Fn(
+        &mut MlsGroup,
+        bool,
+    ) -> Result<(MlsMessageOut, MlsMessageOut)>,
+    inline: usize,
+) -> Result<Committed> {
+    let (mut commit, mut welcome) = stage(group, true)?;
     let mut tree = None;
     if welcome.tls_serialized_len() > inline {
         // Again with no tree: the tree goes apart.
         group
             .clear_pending_commit(provider.storage())
             .map_err(|_| anyhow!("commit staging failed"))?;
-        (commit, welcome) = stage(&mut group, false)?;
-        tree = Some(pending_tree(&group, &provider)?);
+        (commit, welcome) = stage(group, false)?;
+        tree = Some(pending_tree(group, provider)?);
     }
     let staged = group.pending_commit().ok_or_else(invalid)?;
     let own = group.own_leaf_index();
-    let valid = links_after(&group, &before, staged).and_then(|after| {
-        judge_return(&group, &before, &after, own, staged)
-    });
-    if !matches!(valid, Ok(Some(_))) {
-        group.clear_pending_commit(provider.storage())?;
-        valid?;
-        return Err(invalid());
-    }
+    let after = links_after(group, before, staged)?;
+    judge_return(group, before, &after, own, staged)?
+        .ok_or_else(invalid)?;
     let commit = commit.to_bytes()?;
     let welcome = welcome.to_bytes()?;
     ensure!(

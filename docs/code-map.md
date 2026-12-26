@@ -123,6 +123,12 @@ iOS). `im-app` uses `im-server` only in its tests.
   attempt to join a group.
 - [`client/asks.rs`](../crates/im-core/src/client/asks.rs): asks for access
   inside a chat.
+- [`client/return_record.rs`](../crates/im-core/src/client/return_record.rs):
+  the request (`IMRQ`) and the answer (`IMRA`) of a return.
+- [`client/bring_back.rs`](../crates/im-core/src/client/bring_back.rs): a
+  member brings a lost person back: the kept requests, the wait, the
+  commit, the answer; [`hooks.rs`][return-hooks] stands in for the restored
+  client in tests.
 - [`client/names.rs`](../crates/im-core/src/client/names.rs): own names,
   aliases, group titles.
 - [`client/history.rs`](../crates/im-core/src/client/history.rs): the
@@ -165,8 +171,9 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`client/devices.rs`](../crates/im-core/src/client/devices.rs): link of a
   new device to the self group.
 - [`client/direct_tokens.rs`](../crates/im-core/src/client/direct_tokens.rs):
-  the rotation of the tokens of a direct chat after a device removal, and
-  the `DirectAccess` record that gives them to the other leaves.
+  the rotation of the tokens of a direct chat after a device removal or the
+  return of a person, and the `DirectAccess` record that gives them to the
+  other leaves.
 - [`client/transfer.rs`](../crates/im-core/src/client/transfer.rs): the
   primary brings a new device into each chat.
 - [`client/adopt.rs`](../crates/im-core/src/client/adopt.rs): a device
@@ -558,6 +565,7 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   production adapter and UI tests of password-to-text transitions.
   [runner](../apps/ios/test-input.sh) builds this host on a simulator.
 
+[return-hooks]: ../crates/im-core/src/client/bring_back/hooks.rs
 [ios-bridge]: ../apps/ios/rust/src/lib.rs
 [ios-platform]: ../apps/ios/rust/src/platform.rs
 [ios-mobile]: ../crates/im-gui/src/mobile.rs

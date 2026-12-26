@@ -939,10 +939,11 @@ the committer makes the welcome again with no tree, and:
    under SHA-256 over `tnom-tree-ref-v1`, one zero byte, and the join
    secret of the invitation, as a refusal is. the server sees the answer
    slot, but not the join secret, so it cannot read the key. a welcome to
-   an own device goes in the self group, which seals the whole record:
-   there the secret is 32 zero bytes. a welcome to an answer slot with no
-   invitation that the committer knows is dropped, and the group shows
-   `Problem::GroupTooLarge`.
+   an own device goes in the self group, and a welcome to a
+   [returned person](#the-answer) in its answer. both seal the whole
+   record: there the secret is 32 zero bytes. a welcome to an answer slot
+   with no invitation that the committer knows is dropped, and the group
+   shows `Problem::GroupTooLarge`.
 4. the joiner reads the parts, drops a copy of a part that a retried append
    left, checks the hash, opens the parts, and gives the tree to MLS, which
    checks it against the tree hash of the signed group info. a log that is
@@ -1035,10 +1036,13 @@ server. after each merged commit, the client compares the old and the new
 group state: a new member gives `X joined`, a member that left by its own
 proposal `X left`, another gone member `X was removed`, a new role
 `X is now ROLE`, a new title `title changed to T`, and new admin rights
-`admin rights changed`. `X` is the alias or the local name, and the own
-member is `You`. the first state of a group (the create or the join) and
-the own removal give no line. a line is stored in the encrypted history; it
-is not unread, and search, selection, menus, and deletion skip it.
+`admin rights changed`. a [return](#return-of-a-person) gives one line,
+`X came back with a recovery key. The old devices are removed`, and no
+lines for its devices, also in a direct chat. `X` is the alias or the local
+name, and the own member is `You`. the first state of a group (the create
+or the join) and the own removal give no line. a line is stored in the
+encrypted history; it is not unread, and search, selection, menus, and
+deletion skip it.
 
 ### joining again
 
@@ -1156,8 +1160,8 @@ person in this chat plus one, if that is higher. a leaf with no link or
 with version 1 has the number 0. two device links that the root signs in
 the same second can have the same number. `return` is for a person that
 lost all devices; it is legal only in the commit of a
-[return](#return-of-a-person). no client makes a request with such a link
-yet.
+[return](#return-of-a-person). a member acts on a request with such a link,
+but no client writes one yet.
 
 a client signs version 2 when each other writer of the chat named
 `return-v1` ([caps record](#caps-record)), or when a leaf of the person has
@@ -1257,9 +1261,72 @@ not ask the primary to bring it back. MLS does not let a removed leaf check
 the secrets of the new epoch, so this leaf knows only that a member signed
 the commit and that its own root signed the link.
 
-no client asks for a return yet: the request, the answer, and the lines in
-the chat are the next steps of the
-[plan](superpowers/plans/2026-12-26-backup-part-2.md).
+#### the request
+
+the person writes the request into the log of the chat with its old write
+token. the record is plain: the magic `IMRQ`, then the key package of the
+new leaf with its return link. the person has no leaf, so it cannot seal
+the record; the server sees the root key of the person in this chat and the
+time of the return. a request has at most 4096 bytes.
+
+a member takes a request only from the log of its own chat (the link signs
+the group ID), and only when the package has a good signature, a lifetime
+that did not end, the cipher suite of the group, and a valid return link.
+the person must be another person of the chat, and the number of the link
+must be higher than the number of each present leaf of it. a member keeps
+one request of each person, the one with the highest number, for 14 days
+from the time of its record. it drops the request when the person is gone,
+or when a return of the person merged. an older client skips the record as
+a bad one.
+
+#### the wait and the commit
+
+1. the member waits a random time of 0 to 10 seconds, so that not all
+   members commit at the same time.
+1. it reads the log again and checks the request again. then it commits, as
+   the one pending commit of the chat.
+1. the server order decides. when another commit wins the epoch, the member
+   waits a new random time. when that commit is the return, it drops the
+   request and its own commit and sends no answer.
+
+the commit waits while another writer of the chat did not name `return-v1`,
+because its client would refuse the commit. the caps of the lost person do
+not count: its clients are gone. it waits also while a leaf, also one of
+the lost person, lists no `0xF0A4`, because MLS refuses the commit. the
+client gives the names of these persons (`ChatView.return_waits`). after
+the last update each member waits a new random time.
+
+a reader, and a member whose chat is lost or closes, does nothing. a member
+that cannot make the return (MLS refuses the package, or the tree of a
+large group needs a transfer log and the member has no server access) drops
+the request and leaves it to the others.
+
+#### the answer
+
+after its commit merged, the member writes the answer into the log of the
+chat: the magic `IMRA`, the 32 bytes of the new leaf, and JSON that is
+sealed to that leaf as an access record is:
+
+| field | content |
+| --- | --- |
+| `welcome` | the welcome record, `IMW2`, or `IMW3` for a [large group](#the-tree-of-a-large-group) with a tree secret of 32 zero bytes |
+| `access` | the write token of now, and the manage token when the person may hold it; a person with no right to write gets 32 zero bytes |
+| `caps` | the caps names of each other person, or nothing when they do not fit the record |
+
+the answer is stored together with the merge, so a stop of the program does
+not lose it. an answer with `IMW3` goes after the upload of the tree. only
+the new leaf opens an answer; each other client skips it.
+
+the lost devices know the tokens of the chat. so each member that holds the
+manage token rotates them after the return, as after a removed device; the
+server takes the first rotation. the new leaf gets the new tokens by the
+normal access record, which comes after its commit. in a direct chat this
+does not look at the caps of the returned person, because they are of the
+lost client. when the lost person was the only holder of the manage token,
+the tokens stay until that person rotates them.
+
+no client writes a request yet: the restore of a person is the next step of
+the [plan](superpowers/plans/2026-12-26-backup-part-2.md).
 
 ### removal of a device
 

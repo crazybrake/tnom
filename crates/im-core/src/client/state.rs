@@ -470,6 +470,10 @@ pub(super) struct PendingCommit {
     /// this device signs with it.
     #[serde(default)]
     pub rekey: Option<MemberId>,
+    /// The person that this commit brings back. The answer goes to its
+    /// new leaf after the merge.
+    #[serde(default)]
+    pub returned: Option<MemberId>,
     /// The local title preview while the commit waits for the log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -606,6 +610,11 @@ pub(super) enum GroupEvent {
     Device {
         root: MemberId,
         added: bool,
+    },
+    /// A person that lost all devices came back with one new leaf, and
+    /// its old leaves went.
+    Returned {
+        root: MemberId,
     },
     /// A member sent a record that this version cannot read: a kind
     /// or a version from a newer client.
@@ -821,6 +830,10 @@ pub(super) struct Chat {
     /// offers to this person.
     #[serde(default)]
     pub asks: Vec<super::asks::Ask>,
+    /// The requests of persons that lost all devices, at most one of
+    /// each person.
+    #[serde(default)]
+    pub returns: Vec<super::bring_back::ReturnAsk>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -839,6 +852,8 @@ pub(super) enum Purpose {
     },
     Receipt,
     Welcome,
+    /// The answer to a person that comes back, sealed to its new leaf.
+    Answer,
     /// A sealed refusal for the answer slot of a rejected request.
     Refusal,
     /// An access record for one member, sealed when it is sent.
@@ -1098,6 +1113,19 @@ pub(super) fn unready_for(
     Ok(late.into_iter().collect())
 }
 
+/// Like `unready_for`, with no look at the person `except`: its clients
+/// are gone.
+pub(super) fn unready_but(
+    conn: &Connection,
+    chat: &Chat,
+    feature: &str,
+    except: &MemberId,
+) -> Result<Vec<MemberId>> {
+    let mut late = unready_for(conn, chat, feature)?;
+    late.retain(|member| member != except);
+    Ok(late)
+}
+
 /// The other persons of the chat whose client is not ready for
 /// devices.
 pub(crate) fn unready_members(
@@ -1285,6 +1313,13 @@ impl Chat {
         self.add_events(events, commit, first);
     }
 
+    /// Adds the one line for a commit that brought a person back. Its
+    /// device changes show no lines.
+    pub fn note_return(&mut self, root: &MemberId, commit: (u64, u64)) {
+        let event = GroupEvent::Returned { root: root.clone() };
+        self.add_events(vec![event], commit, 0);
+    }
+
     /// Takes the leaf count of each person and the highest own link
     /// number from the MLS tree. Call it after each merge and each join.
     pub fn refresh_devices(&mut self, conn: &Connection) -> Result<()> {
@@ -1431,6 +1466,7 @@ impl Chat {
             link_number: 0,
             maker: None,
             asks: Vec::new(),
+            returns: Vec::new(),
         })
     }
 

@@ -27,10 +27,7 @@ mod group;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod self_group;
 
-// The client of a return comes in a later task.
-#[allow(unused_imports)]
-pub(crate) use bring_back::bring_back;
-pub(crate) use bring_back::ReplacedByReturn;
+pub(crate) use bring_back::{bring_back, return_leaf, ReplacedByReturn};
 #[cfg(feature = "test-hooks")]
 pub(crate) use group::only_first_leave;
 #[cfg(test)]
@@ -554,8 +551,6 @@ pub(crate) struct OpenedDirect {
     pub text: Option<OpenedText>,
     pub devices: Vec<device::DeviceChange>,
     /// The person that came back by a return in this commit.
-    // The client shows it in a later task.
-    #[allow(dead_code)]
     pub returned: Option<MemberId>,
 }
 

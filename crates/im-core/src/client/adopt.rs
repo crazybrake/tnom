@@ -91,6 +91,7 @@ fn commit_rekey(conn: &Connection, chat: &mut Chat) -> Result<bool> {
         leaving: Some(Vec::new()),
         device: None,
         rekey: Some(leaf),
+        returned: None,
         title: None,
     });
     Ok(true)

@@ -103,6 +103,8 @@ struct Forge {
     psk: Option<openmls::schedule::PreSharedKeyId>,
     /// The commit takes the waiting proposals too.
     stored: bool,
+    /// The leaf of the committer gets a new signature key.
+    new_key: bool,
 }
 
 impl Room {
@@ -233,15 +235,23 @@ impl Room {
                 let psk = Proposal::PreSharedKey(psk);
                 builder = builder.add_proposal(psk);
             }
-            let bundle = builder
-                .load_psks(provider.storage())?
-                .build(
-                    provider.rand(),
-                    provider.crypto(),
+            let builder = builder.load_psks(provider.storage())?;
+            let (rand, crypto) = (provider.rand(), provider.crypto());
+            let built = if forge.new_key {
+                let (new, credential_with_key, _) = new_identity(conn)?;
+                let new =
+                    NewSignerBundle { signer: &new, credential_with_key };
+                builder.build_with_new_signer(
+                    rand,
+                    crypto,
                     &signer,
+                    new,
                     |_| true,
                 )?
-                .stage_commit(&provider)?;
+            } else {
+                builder.build(rand, crypto, &signer, |_| true)?
+            };
+            let bundle = built.stage_commit(&provider)?;
             Ok(bundle.into_messages().0.to_bytes()?)
         })
     }
@@ -335,10 +345,13 @@ impl Room {
         removes: Vec<Token>,
         rule: Option<RuleError>,
     ) -> Result<()> {
-        let made = self.bring(Who::Helper, package, usize::MAX);
-        let error = made.map(|_| ()).expect_err("an old request");
-        assert_eq!(broken(&error), rule);
         let gid = self.gid.clone();
+        // a forged commit of before can wait
+        let vault = &mut self.helper.vault;
+        vault.transaction(|conn| clear_pending(conn, &gid))?;
+        let made = self.bring(Who::Helper, package, usize::MAX);
+        let error = made.map(|_| ()).expect_err("a bad request");
+        assert_eq!(broken(&error), rule);
         let on = self.helper.vault.transaction(|conn| {
             assert!(!pending_commit(conn, &gid)?);
             Ok(group::devices_on(&load(conn, &gid)?))
@@ -778,6 +791,18 @@ fn each_member_refuses_a_bad_return() -> Result<()> {
             forge.leaf = Some(leaf);
             room.bad(&all, forge, None)?;
         }
+        // a new signature key of the committer: a bad packet, not a new
+        // key of the peer
+        let mut forge = good(vec![package.clone()]);
+        forge.leaf = Some(leaf_with(None, None)?);
+        forge.new_key = true;
+        room.bad(&all, forge, None)?;
+        // a link that the root signed for another group
+        let root = room.root(Who::Lost)?;
+        let (_, foreign) = device_package_with(|id| {
+            sign_numbered(&root, &[9; 32], id, back(6)).map(Some)
+        })?;
+        room.no_return(&all, &foreign, old.clone(), None)?;
         // a context proposal, also one that changes nothing, as the
         // device capability is on
         for title in [None, Some("other")] {
@@ -947,6 +972,39 @@ fn a_removed_person_does_not_come_back() -> Result<()> {
     assert_eq!(broken(&error), Some(RuleError::Return));
     let forge = Forge { adds: vec![package], ..Forge::default() };
     room.bad(&[Who::Lost], forge, Some(RuleError::Return))
+}
+
+#[test]
+fn a_return_that_fails_leaves_no_pending_commit() -> Result<()> {
+    // the callers go on in the same transaction, with no rollback
+    for (group, inline) in
+        [(false, usize::MAX), (true, usize::MAX), (true, 0)]
+    {
+        let mut room = if group { group_room()? } else { small_room()? };
+        let root = room.root(Who::Lost)?;
+        let gid = room.gid.clone();
+        // the leaf alone is larger than a record
+        let name = "n".repeat(MAX_ENVELOPE);
+        let home = tempfile::tempdir()?;
+        let mut vault = Vault::create(&home.path().join("d"), PASSWORD)?;
+        let package = vault.transaction(|conn| {
+            let (own, credential, id) = new_identity(conn)?;
+            let link = sign_numbered(&root, &gid, &id, back(6))?;
+            let extensions =
+                extension::member_extensions(Some(&name), Some(&link))?;
+            key_package(conn, &own, credential, extensions)
+        })?;
+        let leaf = room.helper.leaf.clone();
+        room.helper.vault.transaction(|conn| {
+            let signer = signer_of(conn, &leaf);
+            let made = bring_back(conn, &gid, &signer, package, inline);
+            let error = made.map(|_| ()).expect_err("too large");
+            assert!(error.to_string().contains("envelope"), "{error}");
+            assert!(!pending_commit(conn, &gid)?);
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 #[test]

@@ -44,7 +44,16 @@ pub(super) fn lost_leaf(changes: &[DeviceChange]) -> bool {
 /// tokens. A saved rotation that did not end yet stays: no device
 /// holds its new tokens, so they cover this removal too.
 pub(super) fn start(chat: &mut Chat) -> Result<()> {
-    if chat.rotation.is_some() || !peer_takes_access(chat) {
+    if peer_takes_access(chat) {
+        start_after_return(chat)?;
+    }
+    Ok(())
+}
+
+/// The same after the peer came back. The saved caps are those of the
+/// lost client; a client that comes back takes the record.
+pub(super) fn start_after_return(chat: &mut Chat) -> Result<()> {
+    if chat.rotation.is_some() {
         return Ok(());
     }
     let Some(old_manage) = chat.manage.clone() else {

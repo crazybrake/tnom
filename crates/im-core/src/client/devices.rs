@@ -768,6 +768,7 @@ impl Client {
                 leaving: None,
                 device: None,
                 rekey: None,
+                returned: None,
                 title: None,
             });
             state.save(conn)
@@ -825,6 +826,7 @@ impl Client {
                 leaving: None,
                 device: None,
                 rekey: None,
+                returned: None,
                 title: None,
             });
             state.save(conn)
@@ -1594,6 +1596,7 @@ fn remove_leaves(
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        returned: None,
         title: None,
     });
     Ok(())
@@ -1700,6 +1703,7 @@ mod tests {
             leaving: None,
             device: None,
             rekey: None,
+            returned: None,
             title: None,
         });
         give_tokens(&mut state);

@@ -2192,13 +2192,24 @@ protocol, stored state, or live acceptance marks.
   `im-evidence/tests/backup.rs`.
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device change
   needs the root of the leaf.
-- return of a person, the commit only (no client uses it yet): `return_of`
-  in `group/device.rs`, `comes_back` in `group/rules.rs`
-  (`RuleError::Return`), `bring_back` and `judge_return` in
-  `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an old leaf, which
-  `replaced` in `client/transfer.rs` skips. tests: unit tests in
-  `group/rules.rs`, `chat_crypto/tests/returns.rs` (also the link and the
-  number at an update and a rekey, `keeps_link`), and
+- return of a person, the work of a member (no client writes a request
+  yet): `client/return_record.rs` (request `IMRQ`, answer `IMRA`),
+  `client/bring_back.rs` (`note_record`, `bring_back_due`, `merged_return`,
+  `queue_answer`), `Chat.returns`, `PendingCommit.returned`, `Held::Answer`
+  in `client/tree_object.rs`, `start_after_return` in
+  `client/direct_tokens.rs`, `GroupEvent::Returned`,
+  `ChatView.return_waits` (no screen shows it yet), and `waits_for_time` in
+  `client/watch.rs`. rules: one request of each person; the caps of the
+  lost person do not count; the answer is stored with the merge; each
+  holder of the manage token rotates. tests:
+  `im-evidence/tests/comeback.rs`, the unit tests of `return_record.rs` and
+  `bring_back.rs`, `the_return_line_has_its_text` in `client/names.rs`.
+- return of a person, the commit: `return_of` in `group/device.rs`,
+  `comes_back` in `group/rules.rs` (`RuleError::Return`), `bring_back` and
+  `judge_return` in `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an
+  old leaf, which `replaced` in `client/transfer.rs` skips. tests: unit
+  tests in `group/rules.rs`, `chat_crypto/tests/returns.rs` (also the link
+  and the number at an update and a rekey, `keeps_link`), and
   `a_return_drops_the_own_commit_in_a_group` in
   `client/sync/own_device.rs`.
 - MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),

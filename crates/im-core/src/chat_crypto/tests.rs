@@ -647,6 +647,27 @@ pub(crate) fn device_package_with(
     Ok((Device { _home: home, vault, key }, package))
 }
 
+/// A key package of a new leaf with this lifetime and link.
+pub(crate) fn package_with_life(
+    conn: &Connection,
+    life: Lifetime,
+    link: impl FnOnce(&MemberId) -> Result<device::DeviceLink>,
+) -> Result<KeyPackage> {
+    let (signer, credential, id) = new_identity(conn)?;
+    let link = link(&id)?;
+    let provider = Provider::new(conn);
+    Ok(KeyPackage::builder()
+        .key_package_lifetime(life)
+        .leaf_node_capabilities(leaf_capabilities())
+        .leaf_node_extensions(extension::member_extensions(
+            None,
+            Some(&link),
+        )?)
+        .build(SUITE, &provider, &signer, credential)?
+        .key_package()
+        .clone())
+}
+
 /// Adds a device of `own` from the leaf `leaf` in `vault` and joins
 /// it. Also returns the commit that the other leaves must open.
 pub(crate) fn device_of(

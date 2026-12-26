@@ -5,8 +5,9 @@
 design of part 2 of the
 [profile backup](2026-12-25-profile-backup-design.md), 2026-12-26,
 accepted. the [plan](../plans/2026-12-26-backup-part-2.md) is in work on
-`feat/backup-1`: the sealed copy, the link of version 2, and the commit
-rule (step 1 of the order, and step 2 with no gate) are implemented.
+`feat/backup-1`: the sealed copy, the link of version 2, the commit rule,
+and the work of the member that brings the person back are implemented. the
+restored client is next.
 
 ## goal
 

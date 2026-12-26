@@ -3,6 +3,7 @@ mod appearance;
 mod asks;
 mod backup;
 mod backup_state;
+mod bring_back;
 mod chain;
 mod delete;
 mod devices;
@@ -19,6 +20,7 @@ mod keycheck;
 mod names;
 mod own_data;
 mod restore;
+mod return_record;
 mod saved;
 mod state;
 mod sync;
@@ -34,6 +36,8 @@ pub use appearance::{
 pub use asks::{AccessFailure, AskEnd, AskView, ASK_LIFE};
 pub use backup::ArchiveJob;
 pub use backup_state::{BackupProblem, BackupView};
+#[cfg(feature = "test-hooks")]
+pub use bring_back::LostLeaf;
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{
     AccessProblem, GatewayId, GatewayProblem, ServerKey,
@@ -491,6 +495,9 @@ pub struct ChatView {
     pub asks: Vec<AskView>,
     /// The other person of a direct chat, to ask or offer access.
     pub peer_access: Option<PeerAccess>,
+    /// The names of the persons that must update their client before a
+    /// person that lost all devices can come back.
+    pub return_waits: Vec<String>,
 }
 
 /// One server of the profile, as the screens show it.
@@ -2454,6 +2461,7 @@ impl Client {
                             names.contains(ACCESS_V1)
                         }),
                     }),
+                return_waits: bring_back::waits(chat),
                 label: names::shown_label(chat),
                 setup,
                 verification,

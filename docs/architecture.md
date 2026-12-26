@@ -308,7 +308,8 @@ for each open profile:
   pass (`Client::sync`) at once when a watcher wakes it, one second after a
   command, each second while a server of the profile answers with no
   `watch-v1` (or a join of this profile waits for its answer, or own work
-  goes on over several passes: a new device that waits for its welcome, a
+  goes on over several passes: a new device that waits for its welcome, the
+  request of a lost person that waits for its time (`waits_for_time`), a
   chat that moves to a new device, a move of history, or a watcher waits to
   connect again), after a pause of 1 s doubled up to 5 s, with a random
   part of up to a fifth, while a server does not answer, and else each
@@ -566,8 +567,13 @@ existing path.
    tokens first (`rotate`), then the append of its own commit, then the
    read of its log, then `rotate` again for a commit that this read merged
    and that removed a device; an append refused with `Unauthorized` does
-   not stop the read. the add of an own device that the list does not have
-   now sends it no welcome (`added`).
+   not stop the read. a request of a person that lost all devices is kept
+   in the state (`Chat.returns`); a pass after its random time makes the
+   commit (`bring_back_due`, after the read of the log), and the merge puts
+   the answer into the outbox, or into the upload of the tree, in the same
+   transaction. a request that waits for an old client makes no pass. the
+   add of an own device that the list does not have now sends it no welcome
+   (`added`).
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`
@@ -656,6 +662,8 @@ before `watch-v1`, within about one second plus the round trips.
 | a transfer log | 2 GiB, 64 MiB a minute, 7 days | `--transfer-log-bytes`, `--transfer-rate`, `objects.rs` |
 | all transfer logs | 4 GiB | `--transfer-total-bytes` |
 | all records of a server | 8 GiB | `--total-bytes` |
+| the wait before a member brings a person back | a random 0 to 10 s | `RETURN_WAIT`, `client/bring_back.rs` |
+| a request to come back | one for each person of a chat, 14 days, 4096 bytes | `RETURN_LIFE`, `MAX_REQUEST` (`client/return_record.rs`) |
 | the client state record | 16 MiB | `MAX_STATE`, `im-core/src/client/state.rs` |
 | chats of a profile | 128 | `MAX_CHATS` |
 | the outbox | 1000 | `MAX_OUTBOX` |

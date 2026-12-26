@@ -717,6 +717,21 @@ impl Client {
             _ => {}
         }
         self.read_log(id)?;
+        self.bring_back_due(id, now()?)?;
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let made = chat.pending_commit.as_ref().is_some_and(|pending| {
+            pending.returned.is_some() && pending.seq.is_none()
+        });
+        if made {
+            match self.append_commit(id) {
+                Err(error) if !super::devices::unauthorized(&error) => {
+                    return Err(error);
+                }
+                _ => {}
+            }
+            self.read_log(id)?;
+        }
         // A commit that merged in this read can start a rotation.
         self.rotate(id).and(rotated)
     }
@@ -1193,7 +1208,7 @@ fn busy(error: &anyhow::Error) -> bool {
 }
 
 // Whether a writer can send to a chat now.
-fn may_send(chat: &Chat) -> bool {
+pub(super) fn may_send(chat: &Chat) -> bool {
     let group = chat.kind == crate::group::GroupKind::Group;
     chat.ready()
         && !chat.departing
@@ -1252,6 +1267,7 @@ fn start_update(
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        returned: None,
         title: None,
     });
     Ok(true)
@@ -1295,12 +1311,23 @@ fn receive(
             // A rekey changes the own leaf, but removes no device.
             let rekey =
                 pending.as_ref().is_some_and(|p| p.rekey.is_some());
-            if !rekey && !before.is_subset(&after) {
+            let returned =
+                pending.as_ref().is_some_and(|p| p.returned.is_some());
+            if returned {
+                super::direct_tokens::start_after_return(chat)?;
+            } else if !rekey && !before.is_subset(&after) {
                 super::direct_tokens::start(chat)?;
             }
             // The log accepted the add, so the welcome can go.
             if let Some(pending) = pending {
                 super::transfer::added(
+                    conn,
+                    state,
+                    index,
+                    &pending,
+                    (record.seq, record.stored_at),
+                )?;
+                super::bring_back::merged_return(
                     conn,
                     state,
                     index,
@@ -1317,6 +1344,9 @@ fn receive(
     let Some(payload) = &record.payload else {
         return Ok(());
     };
+    if super::bring_back::note_record(conn, chat, record)? {
+        return Ok(());
+    }
     let opened = chat_crypto::open_devices(
         conn,
         &gid,
@@ -1328,10 +1358,20 @@ fn receive(
     let (plaintext, sender, leaf) = match opened {
         Ok(OpenedDirect { text: Some(text), .. }) => text,
         // MLS drops an own pending commit when another commit merges.
-        Ok(OpenedDirect { text: None, devices, .. }) => {
-            chat.pending_commit = None;
-            chat.note_devices(&devices, (record.seq, record.stored_at), 0);
+        Ok(OpenedDirect { text: None, devices, returned }) => {
+            let lost = chat.pending_commit.take();
+            super::bring_back::after_commit(
+                chat,
+                lost.as_ref(),
+                returned.as_ref(),
+            )?;
             chat.refresh_devices(conn)?;
+            let commit = (record.seq, record.stored_at);
+            if let Some(root) = &returned {
+                chat.note_return(root, commit);
+                return super::direct_tokens::start_after_return(chat);
+            }
+            chat.note_devices(&devices, commit, 0);
             // A removed device kept the tokens: the holder of the
             // manage token rotates them.
             if super::direct_tokens::lost_leaf(&devices) {

@@ -171,6 +171,7 @@ do not read whole directories. read only the lines that the task needs.
 | MLS and chat crypto | [`crates/im-core/src/mls.rs`](crates/im-core/src/mls.rs), [`chat_crypto/`](crates/im-core/src/chat_crypto/) |
 | group MLS: commits, leave | [`crates/im-core/src/chat_crypto/group.rs`](crates/im-core/src/chat_crypto/group.rs) |
 | return of a person: the commit and its check | [`crates/im-core/src/chat_crypto/bring_back.rs`](crates/im-core/src/chat_crypto/bring_back.rs) |
+| return of a person: request, wait, answer | [`client/bring_back.rs`](crates/im-core/src/client/bring_back.rs), [`client/return_record.rs`](crates/im-core/src/client/return_record.rs) |
 | client API | [`crates/im-core/src/client.rs`](crates/im-core/src/client.rs), [`state.rs`](crates/im-core/src/client/state.rs), [`sync.rs`](crates/im-core/src/client/sync.rs) |
 | client groups, invitations | [`crates/im-core/src/client/group.rs`](crates/im-core/src/client/group.rs) |
 | group join attempt | [`crates/im-core/src/client/join.rs`](crates/im-core/src/client/join.rs) |

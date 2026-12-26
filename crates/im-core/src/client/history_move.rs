@@ -868,14 +868,22 @@ impl Client {
         &mut self,
         gateway: GatewayId,
     ) -> Result<Option<(LogRef, Token)>> {
-        let state = self.state()?;
-        let features = self.mailboxes.features(&state, gateway)?;
-        if !features.contains("transfer-v1") {
+        if !self.has_transfer_logs(gateway)? {
             return Ok(None);
         }
         let (log, manage, _) =
             self.create_log(gateway, LogKind::Transfer)?;
         Ok(Some((log, manage)))
+    }
+
+    /// Whether the server of a gateway keeps large objects.
+    pub(super) fn has_transfer_logs(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<bool> {
+        let state = self.state()?;
+        let features = self.mailboxes.features(&state, gateway)?;
+        Ok(features.contains("transfer-v1"))
     }
 }
 

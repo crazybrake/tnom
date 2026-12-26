@@ -59,6 +59,7 @@ pub fn chat(id: &str, label: &str) -> ChatView {
         can_create: true,
         asks: Vec::new(),
         peer_access: None,
+        return_waits: Vec::new(),
         rights: im_core::group::Rights(0),
         admin_rights: im_core::group::Rights(0),
         history_differs: false,

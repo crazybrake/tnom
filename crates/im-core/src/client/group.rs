@@ -272,6 +272,7 @@ pub(super) fn start_commit(
         leaving: Some(committed.leaving),
         device: None,
         rekey: None,
+        returned: None,
         title,
     });
     Ok(())
@@ -598,7 +599,14 @@ impl Client {
                 return Err(anyhow!("stopped after the group rotation"));
             }
         }
-        self.append_commit(id)?;
+        // A commit refused with an old write token waits for the new one,
+        // which comes in the log; the append below tries again.
+        match self.append_commit(id) {
+            Err(error) if !super::devices::unauthorized(&error) => {
+                return Err(error);
+            }
+            _ => {}
+        }
         self.read_log(id)?;
         let state = self.state()?;
         let chat = &state.chats[state.chat_index(id)?];
@@ -614,6 +622,7 @@ impl Client {
         };
         let before = writes(self);
         self.commit_leaving(id)?;
+        self.bring_back_due(id, now()?)?;
         self.remove_refused(id)?;
         self.read_boxes(id)?;
         self.append_commit(id)?;
@@ -638,11 +647,10 @@ impl Client {
         let log = chat.log.clone().ok_or_else(invalid)?;
         let gateway = chat.gateway;
         #[cfg(feature = "test-hooks")]
-        let hook = pending
-            .device
-            .is_some()
-            .then(|| self.refuse_append.take())
-            .flatten();
+        let hook = (pending.device.is_some()
+            || pending.returned.is_some())
+        .then(|| self.refuse_append.take())
+        .flatten();
         #[cfg(not(feature = "test-hooks"))]
         let hook: Option<Code> = None;
         let sent = match hook {
@@ -659,18 +667,22 @@ impl Client {
         // In a direct chat, an old write token after a rotation waits
         // for the new one, which comes in the log.
         let direct = chat.kind != crate::group::GroupKind::Group;
-        let refused = pending.device.is_some()
+        let device = pending.device.is_some();
+        let refused = (device || pending.returned.is_some())
             && sent.as_ref().is_err_and(|error| {
                 error.downcast_ref::<ServiceError>().is_some_and(
                     |ServiceError(code)| match code {
                         Code::Unavailable | Code::Quota => false,
-                        Code::Unauthorized => !direct,
+                        Code::Unauthorized => device && !direct,
                         _ => true,
                     },
                 )
             });
         if let (true, Some(device)) = (refused, &pending.device) {
             return self.drop_refused_add(index, device);
+        }
+        if let (true, Some(root)) = (refused, &pending.returned) {
+            return self.drop_refused_return(id, root);
         }
         let Reply::Appended { seq } = sent? else {
             return Err(anyhow!("unexpected service response"));
@@ -769,6 +781,25 @@ impl Client {
                     }
                 }
             }
+            state.save(conn)
+        })
+    }
+
+    /// The service refused the commit of a return for good: the commit
+    /// and its request go, so that the chat can take another commit.
+    fn drop_refused_return(
+        &mut self,
+        id: &str,
+        root: &MemberId,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let chat = &mut state.chats[index];
+            let gid = chat.group.clone().ok_or_else(invalid)?;
+            chat_crypto::clear_pending(conn, &gid)?;
+            chat.pending_commit = None;
+            chat.returns.retain(|ask| ask.request.root != *root);
             state.save(conn)
         })
     }
@@ -1068,7 +1099,7 @@ pub(super) fn receive_group(
                 state,
                 index,
                 Some((pending, record.seq)),
-                (&[], &[]),
+                (&[], &[], None),
                 (record.seq, record.stored_at),
             )?;
             if let Some(leaf) = rekey {
@@ -1080,6 +1111,9 @@ pub(super) fn receive_group(
     let Some(payload) = &record.payload else {
         return Ok(());
     };
+    if super::bring_back::note_record(conn, chat, record)? {
+        return Ok(());
+    }
     match chat_crypto::open_group(conn, &gid, payload.data(), detect_loss)
     {
         Ok(Opened::Text(body, from, _)) if is_newer(&body) => {
@@ -1212,12 +1246,17 @@ pub(super) fn receive_group(
             if lost.as_ref().is_some_and(|pending| pending.user) {
                 chat.problem = Some(Problem::Changed);
             }
+            super::bring_back::after_commit(
+                chat,
+                lost.as_ref(),
+                info.returned.as_ref(),
+            )?;
             merged(
                 conn,
                 state,
                 index,
                 None,
-                (&info.leaving, &info.devices),
+                (&info.leaving, &info.devices, info.returned.as_ref()),
                 (record.seq, record.stored_at),
             )?;
             // The tokens changed before the lost commit, so the others
@@ -1296,7 +1335,11 @@ fn merged(
     state: &mut State,
     index: usize,
     own: Option<(PendingCommit, u64)>,
-    (leaving, devices): (&[MemberId], &[DeviceChange]),
+    (leaving, devices, returned): (
+        &[MemberId],
+        &[DeviceChange],
+        Option<&MemberId>,
+    ),
     (seq, at): (u64, u64),
 ) -> Result<()> {
     let chat = &mut state.chats[index];
@@ -1330,10 +1373,15 @@ fn merged(
     let device_gone = devices.iter().any(|change| {
         !change.added && group.roles.contains_key(&change.root)
     });
-    if (departed_manager || device_gone)
-        && group.roles.get(&chat.own) == Some(&Role::Owner)
-        && chat.rotation.is_none()
-    {
+    let owner = group.roles.get(&chat.own) == Some(&Role::Owner);
+    // The lost devices of a returned person know the tokens. That person
+    // can be the owner, so each holder of the manage token rotates; the
+    // service takes the first one.
+    let back = returned.is_some()
+        || own.as_ref().is_some_and(|(p, _)| p.returned.is_some());
+    let rotates = ((departed_manager || device_gone) && owner)
+        || (back && group.holds_manage(&chat.own));
+    if rotates && chat.rotation.is_none() {
         if let Some(old_manage) = chat.manage.clone() {
             chat.rotation = Some(Rotation {
                 write: token()?,
@@ -1362,6 +1410,7 @@ fn merged(
     }
     chat.caps.retain(|member, _| group.roles.contains_key(member));
     chat.refused_joiners.retain(|member| group.roles.contains_key(member));
+    chat.returns.retain(|ask| group.roles.contains_key(&ask.request.root));
     chat.group_state = Some(group.clone());
     chat.name_members()?;
     let chat_id = chat.id.clone();
@@ -1378,7 +1427,10 @@ fn merged(
         let events = group_events(old, &group, by_leave);
         let first = events.len();
         chat.add_events(events, (seq, at), 0);
-        chat.note_devices(devices, (seq, at), first);
+        match returned {
+            Some(root) => chat.note_return(root, (seq, at)),
+            None => chat.note_devices(devices, (seq, at), first),
+        }
     }
     let (write, manage) = tokens(&group, &chat.own);
     if !write {
@@ -1393,6 +1445,13 @@ fn merged(
     };
     // The add of an own device sends its welcome by the self group.
     super::transfer::added(conn, state, index, &pending, (seq, at))?;
+    super::bring_back::merged_return(
+        conn,
+        state,
+        index,
+        &pending,
+        (seq, at),
+    )?;
     let mut outgoing = Vec::new();
     // A broken chain gives a zero point: the joiner then knows that it
     // cannot check the history either.
@@ -2224,6 +2283,7 @@ impl Client {
                     leaving: Some(committed.leaving),
                     device: None,
                     rekey: None,
+                    returned: None,
                     title: None,
                 });
             }

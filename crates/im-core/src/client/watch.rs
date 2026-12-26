@@ -25,8 +25,9 @@ pub struct WatchTarget {
 pub struct WatchPlan {
     /// The servers with `watch-v1`, each with its logs.
     pub targets: Vec<WatchTarget>,
-    /// A server that answers with no `watch-v1`, or a join that waits
-    /// for its answer: a pass each second, as before.
+    /// A server that answers with no `watch-v1`, a join that waits for
+    /// its answer, or a person that this client brings back soon: a pass
+    /// each second, as before.
     pub polled: bool,
     /// A server that does not answer now: a pass after a pause.
     pub down: bool,
@@ -114,6 +115,15 @@ impl Client {
                     .as_ref()
                     .filter(|own| busy(own))
                     .map(|own| own.gateway),
+            )
+            // a request of a lost person: this client commits after a
+            // wait of seconds, with no news
+            .chain(
+                state
+                    .chats
+                    .iter()
+                    .filter(|chat| super::bring_back::waits_for_time(chat))
+                    .map(|chat| chat.gateway),
             )
             .collect();
         let mut gateways = logs_by_gateway(&state);

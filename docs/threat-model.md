@@ -200,6 +200,17 @@ authenticity in that case.
   number in the present leaves. each member checks it, so a member cannot
   use a request two times, keep an old device in, or change something else
   in the same commit.
+- control: a member keeps one request of each person and checks its
+  signatures before it stores something, so nobody can fill the state. the
+  tokens in the answer are sealed to the new leaf, and they change after
+  the return, so the lost devices cannot write.
+- limit: the request is a plain record. the server sees that a person of
+  this chat comes back, and its root key in this chat.
+- limit: a return needs no approval of a person: the line in the chat is
+  the only sign. an old client or an old leaf in the chat holds the return
+  for as long as it does not update.
+- limit: when the lost person was the only holder of the manage token, the
+  lost devices keep the write token until that person changes it.
 - limit: who has the root key of a chat (the file and the words, or an
   unlocked primary) can make a valid return. it can also sign the highest
   number, and then no later return of that person works in the chat.

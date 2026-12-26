@@ -1256,7 +1256,10 @@ fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
 
 /// The maker added the primary only when each person of the chat had
 /// sent caps, and the primary cannot read those old records.
-fn known_caps(chat: &mut Chat, told: &[(MemberId, BTreeSet<String>)]) {
+pub(super) fn known_caps(
+    chat: &mut Chat,
+    told: &[(MemberId, BTreeSet<String>)],
+) {
     let group = chat.group_state.as_ref();
     let people = group.map_or_else(
         || chat.peer.iter().cloned().collect(),
@@ -1279,7 +1282,7 @@ fn known_caps(chat: &mut Chat, told: &[(MemberId, BTreeSet<String>)]) {
 }
 
 /// The direct chat of a new device; it starts at the add.
-fn join_direct(
+pub(super) fn join_direct(
     conn: &Connection,
     arrival: Arrival,
     gid: &[u8],
@@ -1324,7 +1327,7 @@ fn join_direct(
 
 /// The group of a new device: its cursor and chain start at the add,
 /// and the tokens come with the offer.
-fn join_group_chat(
+pub(super) fn join_group_chat(
     conn: &Connection,
     state: &State,
     arrival: Arrival,
@@ -1367,6 +1370,23 @@ fn join_group_chat(
     Ok(chat)
 }
 
+/// The welcome record of an own add that merged at `seq`: the new leaf
+/// starts its cursor and chain there. A broken chain gives a zero point,
+/// as for a new person.
+pub(super) fn welcome_record(
+    chat: &Chat,
+    seq: u64,
+    welcome: &Blob,
+) -> Vec<u8> {
+    let chain =
+        if chat.chain_broken { [0; 32] } else { chat.chain.hash.0 };
+    let mut record = WELCOME_MAGIC.to_vec();
+    record.extend_from_slice(&seq.to_be_bytes());
+    record.extend_from_slice(&chain);
+    record.extend_from_slice(welcome.data());
+    record
+}
+
 /// After the add of a device merged on the primary: a system line,
 /// the end of the transfer, and the welcome to the device.
 pub(super) fn added(
@@ -1389,17 +1409,7 @@ pub(super) fn added(
         own_proposal: false,
     };
     chat.note_devices(&[change], (seq, at), 0);
-    // The new device starts its cursor and chain at the add. A broken
-    // chain gives a zero point, as for a new person.
-    let chain = if chat.chain_broken {
-        Fixed([0; 32])
-    } else {
-        chat.chain.hash.clone()
-    };
-    let mut payload = WELCOME_MAGIC.to_vec();
-    payload.extend_from_slice(&seq.to_be_bytes());
-    payload.extend_from_slice(&chain.0);
-    payload.extend_from_slice(welcome.data());
+    let payload = welcome_record(chat, seq, welcome);
     // A rotation after the offer changed the tokens; these are current.
     let holds = chat
         .group_state
@@ -1611,6 +1621,7 @@ pub(super) fn commit_add(
         leaving: Some(Vec::new()),
         device: Some(device.clone()),
         rekey: None,
+        returned: None,
         title: None,
     });
     Ok(true)
@@ -2777,6 +2788,7 @@ pub(super) mod tests {
             leaving: None,
             device: None,
             rekey: None,
+            returned: None,
             title: None,
         });
         state.chats.push(chat);
@@ -2907,6 +2919,7 @@ pub(super) mod tests {
                 leaving: None,
                 device: Some(device),
                 rekey: None,
+                returned: None,
                 title: None,
             })
         };

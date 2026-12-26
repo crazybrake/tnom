@@ -134,6 +134,11 @@ fn line(
                 (false, false) => format!("{name} removed a device"),
             }
         }
+        GroupEvent::Returned { root } => format!(
+            "{} came back with a recovery key. \
+             The old devices are removed",
+            who(root).0
+        ),
         GroupEvent::MovedHere => {
             "Earlier messages are on your other devices".to_owned()
         }
@@ -379,6 +384,16 @@ mod tests {
             named(&event),
             format!("You have access to gw.test now. You can invite from {day}.")
         );
+    }
+
+    #[test]
+    fn the_return_line_has_its_text() {
+        let back =
+            |who| named(&GroupEvent::Returned { root: member(who) });
+        let rest =
+            "came back with a recovery key. The old devices are removed";
+        assert_eq!(back(1), format!("ann {rest}"));
+        assert_eq!(back(0), format!("You {rest}"));
     }
 
     #[test]

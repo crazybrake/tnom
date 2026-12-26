@@ -296,6 +296,7 @@ fn an_own_commit_that_adds_a_device_counts_it() -> Result<()> {
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        returned: None,
         title: None,
     });
     let mut st = state(chat);
@@ -417,6 +418,7 @@ fn stage_own(
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        returned: None,
         title: None,
     });
     chat.note_own_record(seq);

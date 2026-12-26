@@ -22,7 +22,8 @@ each chat, as the same person. the peers do not invite the person again.
   keys must not open new messages.
 - the archive and the recovery key are two things. the archive holds the
   history, the names, the verified marks, the saved messages, and the list
-  of chats. it holds no key that can act as the person.
+  of chats. a key that can act as the person is only in the sealed part
+  that the words open (part 2).
 - the recovery key is generated (256 bits, shown as words or a QR code),
   never a password that a person chose. the archive is encrypted with a
   symmetric key only.
@@ -63,18 +64,15 @@ each chat, as the same person. the peers do not invite the person again.
   - iOS reminds the person once a week and opens the share sheet. it does
     not remind when another own device wrote an archive in that time.
   - an old archive loses only the history after it. the return into the
-    chats uses the copy of the roots, which is always current.
+    chats uses the copy of the roots in the file, so a chat that is newer
+    than the file needs a new invitation.
   - a cloud folder sees the size, the dates, and that the person uses tnom.
-- from part 2 on, the archive holds the address and the TLS pin of the
-  server of the self group: the copy of the roots is there, and a person
-  with only the file and the words must find it. they are encrypted as the
-  rest; who opens the file has the history anyway. a file of part 1 has no
-  address, because it has no use yet.
-  - the client writes a new archive at once after the update to part 2 and
-    after a change of this server or its pin, so that a file does not point
-    to an old place.
-  - the server gives access by a proof made from the recovery key, with no
-    voucher.
+- from part 2 on, the archive holds a second sealed part: the roots, the
+  tokens, and the address and the TLS pin of each server. only the words
+  open it; a device that writes the file cannot. a person with only the
+  file and the words must find the servers.
+  - the client writes a new archive soon after a change of these things, so
+    that a file does not point to an old place.
 
 ## parts
 
@@ -82,8 +80,7 @@ each chat, as the same person. the peers do not invite the person again.
    that gives the history read-only. it changes no protocol and no server,
    and it is of use alone.
 2. the return into the chats: the copy of the roots, the return request,
-   and the rule for groups. it changes the protocol, the server, and all
-   clients.
+   and the rule for groups. it changes the clients, not the server.
 
 both come before 0.1: a chat can use the return only when each person in it
 has a client that knows the rule.
@@ -108,8 +105,8 @@ has a client that knows the rule.
 1. recovery key: made after the first chat or later in Settings. two
    separate keys come from it, one for the archive and one for the copy of
    the roots.
-2. copy of the roots: encrypted, on the server of the self group, renewed
-   when a root is added. it never goes into the archive.
+2. copy of the roots: encrypted, in the archive, renewed when a root is
+   added.
 3. archive: a file that the person keeps. a new file does not need the
    words again: the device keeps the archive key in its vault.
 4. restore: the new device reads the archive, gets the copy of the roots,
@@ -127,7 +124,7 @@ has a client that knows the rule.
 - a person who saw the roots keeps them: a new recovery key does not take
   them back. a stolen root needs a new identity (scenario C of the
   multi-device design).
-- the server cannot open the copy of the roots without the recovery key.
+- each old file stays a key to the identity for who has its words.
 - a message deleted later stays in each archive made before.
 
 ## a lost primary with another device alive

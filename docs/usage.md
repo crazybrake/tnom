@@ -675,9 +675,11 @@ redeem a voucher", and the GUI turns these items off with that reason.
 group commands show only in a group, and only when your role has the right.
 `MEMBER` is an alias or a local name, or a unique prefix of one. an own
 name never selects a member, because anyone can choose any own name; it
-shows only as a grey hint after the name, with `!` when two members use the
-same one. the same own name in two of your groups links them for people in
-both, and the client warns about it.
+shows only as a quieter text after the name. in the terminal it is `~anna`,
+and `~anna!` when two members use the same one. in the macOS and iOS
+clients it is smaller and grey, and `⚠` stands before it when two members
+use the same one. the same own name in two of your groups links them for
+people in both, and the client warns about it.
 
 `/name` with no argument removes the optional group name. in iOS, clear My
 name in this group and tap Save. older copies on linked devices must not

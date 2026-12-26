@@ -52,8 +52,6 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
   this continues the [native UI direction](#native-ui-for-the-ios-client).
 - item 4: use different colors for aliases and names so that a person can
   distinguish them. decide the exact locations and accessible colors.
-- item 5: remove "note:". clarify whether the request concerns the label,
-  the note field, or another display before implementation.
 - item 7: replace the entry window with Close/Unlock. design the desired
   entry and unlock presentation; the replacement was not specified.
 - item 9: "edit". retain this request as supplied; the object to edit and

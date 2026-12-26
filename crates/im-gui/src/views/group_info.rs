@@ -1241,6 +1241,7 @@ impl InfoPanel {
                         .min_w_0()
                         .flex()
                         .flex_wrap()
+                        .items_baseline()
                         .gap_x_1()
                         .child(
                             div()
@@ -1250,14 +1251,7 @@ impl InfoPanel {
                                 .child(row.title.clone()),
                         )
                         .when_some(row.hint.clone(), |line, hint| {
-                            line.child(
-                                div()
-                                    .min_w_0()
-                                    .max_w_full()
-                                    .text_size(t.text_body)
-                                    .text_color(muted)
-                                    .child(hint),
-                            )
+                            line.child(super::name_hint(&hint, cx))
                         }),
                 )
                 .child(

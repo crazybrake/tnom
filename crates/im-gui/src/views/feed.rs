@@ -1083,11 +1083,20 @@ fn bubble(
         let mut name = div()
             .flex()
             .flex_wrap()
+            .items_baseline()
             .gap_x_1()
             .text_size(t.text_sender)
             .text_color(theme.link)
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child(div().min_w_0().max_w_full().child(sender.clone()));
+            .child(
+                div()
+                    .debug_selector(|| {
+                        format!("sender-name-{}", bubble.id)
+                    })
+                    .min_w_0()
+                    .max_w_full()
+                    .child(sender.clone()),
+            );
         // a click on the name of a known member opens its menu.
         if let Some(member) = bubble.member.clone() {
             if crate::mobile::is_phone(cx) {
@@ -1139,16 +1148,10 @@ fn bubble(
                 );
         }
         if let Some(hint) = &bubble.hint {
-            name = name.child(
-                div()
-                    .debug_selector(|| {
-                        format!("sender-hint-{}", bubble.id)
-                    })
-                    .min_w_0()
-                    .max_w_full()
-                    .text_color(theme.muted_foreground)
-                    .child(hint.clone()),
-            );
+            name =
+                name.child(super::name_hint(hint, cx).debug_selector(
+                    || format!("sender-hint-{}", bubble.id),
+                ));
         }
         body = body.child(name);
     }
@@ -2461,6 +2464,35 @@ mod tests {
         assert!(two.top() - one.bottom() <= px(2.), "{one:?} {two:?}");
         assert!(three.top() - two.bottom() <= px(8.), "{two:?} {three:?}");
     }
+    #[gpui::test]
+    fn an_own_name_is_smaller_than_the_shown_name(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (feed, cx) =
+            feed_with(cx, &dir, vec![message("m1", "hello", false)]);
+        let bridge = feed.read_with(cx, |f, _| f.bridge.clone());
+        let mut width = |clash: bool| {
+            feed.update(cx, |f, _| f.seen = None);
+            bridge.update(cx, |b, cx| {
+                let c = &mut b.session.state.snapshot.chats[0];
+                c.kind = im_core::group::GroupKind::Group;
+                c.messages[0].sender = Some("Zaphod".into());
+                c.messages[0].sender_own_name = Some("Zaphod".into());
+                c.messages[0].sender_clash = clash;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let hint = cx.debug_bounds("sender-hint-m1").unwrap();
+            let name = cx.debug_bounds("sender-name-m1").unwrap();
+            assert!(hint.left() >= name.right(), "{name:?} {hint:?}");
+            assert!(hint.size.height < name.size.height);
+            hint.size.width
+        };
+        // the sign of a clash takes place: it is not only a color
+        assert!(width(true) > width(false));
+    }
+
     #[gpui::test]
     fn a_long_own_name_stays_in_the_bubble(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));

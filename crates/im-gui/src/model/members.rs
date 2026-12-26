@@ -1,6 +1,6 @@
 //! The members of a group, the info sections that the own rights
 //! allow, and the menu of a member.
-use im_app::text::{clean_text, member_hint};
+use im_app::text::clean_text;
 use im_core::client::{ChatView, MemberView};
 use im_core::group::{MemberId, Rights, Role};
 
@@ -10,13 +10,28 @@ pub struct MemberRow {
     /// The alias, else the local name.
     pub title: String,
     /// The own name that the member set, as a grey hint.
-    pub hint: Option<String>,
+    pub hint: Option<NameHint>,
     pub role: Role,
     pub verified: bool,
     pub own: bool,
     pub has_alias: bool,
     /// The member named `access-v1`.
     pub access: bool,
+}
+
+/// The text after a shown name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NameHint {
+    /// The person of this device.
+    You,
+    /// The own name that the member chose. It is a claim: the view must
+    /// keep it apart from the shown name. `clash`: another member uses
+    /// the same one.
+    Own { name: String, clash: bool },
+}
+
+pub fn own_hint(own: Option<&str>, clash: bool) -> Option<NameHint> {
+    own.map(|own| NameHint::Own { name: clean_text(own), clash })
 }
 
 fn rank(role: Role) -> u8 {
@@ -34,9 +49,9 @@ pub fn row(member: &MemberView) -> MemberRow {
         id: member.id.clone(),
         title: clean_text(title),
         hint: if member.own {
-            Some("(you)".to_owned())
+            Some(NameHint::You)
         } else {
-            member_hint(member.own_name.as_deref(), member.name_clash)
+            own_hint(member.own_name.as_deref(), member.name_clash)
         },
         role: member.role,
         verified: member.verified,
@@ -370,7 +385,7 @@ pub fn member_header(member: &MemberView) -> Vec<String> {
     let mut lines = vec![clean_text(&member.name)];
     if let Some(own) = &member.own_name {
         let mark = if member.name_clash { "!" } else { "" };
-        lines.push(format!("note: {}{mark}", clean_text(own)));
+        lines.push(format!("own name: {}{mark}", clean_text(own)));
     }
     if let Some(alias) = &member.alias {
         lines.push(format!("alias: {}", clean_text(alias)));
@@ -522,7 +537,7 @@ mod tests {
         let row =
             rows.iter().find(|r| r.id == chat.members[0].id).unwrap();
         assert_eq!(row.title, "Bo");
-        assert_eq!(row.hint.as_deref(), Some("(note: Bob!)"));
+        assert_eq!(row.hint, super::own_hint(Some("Bob"), true));
     }
 
     #[test]
@@ -701,7 +716,7 @@ mod tests {
     fn the_own_member_is_marked() {
         let chat = team(super::Role::Owner, Rights::ALL);
         let rows = member_rows(&chat);
-        assert_eq!(rows[0].hint.as_deref(), Some("(you)"));
+        assert_eq!(rows[0].hint, Some(super::NameHint::You));
     }
 
     #[test]
@@ -761,7 +776,7 @@ mod tests {
         bob.alias = Some("Bo".into());
         assert_eq!(
             member_header(&bob),
-            ["koala", "note: Bob!", "alias: Bo"]
+            ["koala", "own name: Bob!", "alias: Bo"]
         );
     }
 

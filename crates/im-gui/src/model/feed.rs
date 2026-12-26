@@ -1,8 +1,8 @@
 //! The rows of the message feed.
 use super::chats::DELETED;
 use super::members::sender_member;
+use super::members::{own_hint, NameHint};
 use im_app::state::LocalSend;
-use im_app::text::member_hint;
 use im_app::time::{clock, day};
 use im_core::client::{
     unsafe_display_char, ChatView, Delivery, MessageId, MessageView,
@@ -26,7 +26,7 @@ pub struct Bubble {
     pub outgoing: bool,
     pub text: String,
     pub sender: Option<String>,
-    pub hint: Option<String>,
+    pub hint: Option<NameHint>,
     /// The member who wrote it, when the sender name finds one member.
     pub member: Option<MemberId>,
     pub status: Status,
@@ -164,10 +164,7 @@ fn bubble(chat: &ChatView, message: &MessageView) -> Bubble {
     };
     let sender = message.sender.as_deref().map(show_text);
     let hint = sender.as_ref().and_then(|_| {
-        member_hint(
-            message.sender_own_name.as_deref(),
-            message.sender_clash,
-        )
+        own_hint(message.sender_own_name.as_deref(), message.sender_clash)
     });
     let text = if message.deleted {
         DELETED.to_owned()
@@ -514,7 +511,7 @@ mod tests {
         let rows = feed_rows(&team);
         let bubble = bubbles(&rows)[0];
         assert_eq!(bubble.sender.as_deref(), Some("Ann"));
-        assert_eq!(bubble.hint.as_deref(), Some("(note: Ann!)"));
+        assert_eq!(bubble.hint, own_hint(Some("Ann"), true));
     }
 
     #[test]

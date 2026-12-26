@@ -956,10 +956,12 @@ token changed before the removal. erased text can stay in free pages of the
 database until SQLite reuses them.
 
 an own name is chosen by its owner, so it never selects a member and shows
-only as a hint. the same own name in two groups links the groups for
-members of both; the client warns about it. any member with send can make
-rename commits; each must change the name, and the rate limit of the log
-applies.
+only as a hint: smaller and grey in the macOS and iOS clients, `~NAME` in
+the terminal. a sign (`⚠`, or `!` in the terminal) marks an own name that
+two members use; it does not depend on a color only. the same own name in
+two groups links the groups for members of both; the client warns about it.
+any member with send can make rename commits; each must change the name,
+and the rate limit of the log applies.
 
 compromised unlocked endpoints, malicious terminal hosts, and substituted
 build tools are outside the protection of this design. list these limits

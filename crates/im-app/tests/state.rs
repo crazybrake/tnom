@@ -1371,14 +1371,8 @@ fn an_unknown_member_id_fails() {
 #[test]
 fn member_hint_marks_a_clash() {
     use im_app::text::member_hint;
-    assert_eq!(
-        member_hint(Some("Ann"), true).as_deref(),
-        Some("(note: Ann!)")
-    );
-    assert_eq!(
-        member_hint(Some("Ann"), false).as_deref(),
-        Some("(note: Ann)")
-    );
+    assert_eq!(member_hint(Some("Ann"), true).as_deref(), Some("~Ann!"));
+    assert_eq!(member_hint(Some("Ann"), false).as_deref(), Some("~Ann"));
     assert_eq!(member_hint(None, false), None);
 }
 

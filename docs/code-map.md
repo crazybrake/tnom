@@ -56,8 +56,10 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`client/backup.rs`](../crates/im-core/src/client/backup.rs): the content
   of an archive, and the chats of an earlier backup in the vault
 - [`client/backup_state.rs`](../crates/im-core/src/client/backup_state.rs):
-  the backup keys and folder of a device, the reminders, and the events
-  between own devices
+  the backup keys and folder of a device, the reminders, the events between
+  own devices, and when a new copy of the keys is due (`refresh_copy`)
+- [`client/key_copy.rs`](../crates/im-core/src/client/key_copy.rs): the
+  copy of the root keys and log tokens for each archive, and its seal
 - [`client/restore.rs`](../crates/im-core/src/client/restore.rs): the
   restore of an archive, the read-only chats, and their way into live chats
 - [`backup/file.rs`](../crates/im-core/src/backup/file.rs): the format of

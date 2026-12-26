@@ -117,6 +117,9 @@ pub(super) enum SelfApp {
     BackupKey { version: u16, archive: Secret, id: Blob },
     /// A device with no archive key asks the primary for it.
     BackupAsk { version: u16 },
+    /// The primary gives the sealed copy of the roots for the archives.
+    /// No device can open it without the words.
+    KeyCopy { version: u16, copy: super::key_copy::SealedCopy },
     /// An own device wrote an archive with this key at this time.
     BackupMade { version: u16, id: Blob, at: u64 },
 }
@@ -260,6 +263,7 @@ impl SelfApp {
             | Self::History { version, .. }
             | Self::Tokens { version, .. }
             | Self::BackupKey { version, .. }
+            | Self::KeyCopy { version, .. }
             | Self::BackupAsk { version }
             | Self::BackupMade { version, .. }
             | Self::Lost { version, .. } => *version,
@@ -302,7 +306,9 @@ fn accepts(
         | SelfApp::Note { .. }
         | SelfApp::NoteDeleted { .. }
         | SelfApp::BackupMade { .. } => from != own,
-        SelfApp::BackupKey { .. } => from == primary && own != primary,
+        SelfApp::BackupKey { .. } | SelfApp::KeyCopy { .. } => {
+            from == primary && own != primary
+        }
         // The primary sends it; a device that removed another may too.
         SelfApp::Tokens { .. } => from != own,
         SelfApp::HistoryAsk { .. } | SelfApp::BackupAsk { .. } => {
@@ -557,6 +563,9 @@ pub(super) fn receive(
         }
         SelfApp::BackupKey { archive, id, .. } => {
             super::backup_state::took_key(conn, &archive, id.data())
+        }
+        SelfApp::KeyCopy { copy, .. } => {
+            super::backup_state::took_copy(conn, copy)
         }
         SelfApp::BackupAsk { .. } => {
             super::backup_state::key_asked(conn, from)
@@ -2657,6 +2666,17 @@ pub(super) mod tests {
         assert!(!accepts(&key, &other, &own, &primary));
         assert!(!accepts(&key, &other, &primary, &primary));
         assert!(!accepts(&key, &primary, &primary, &primary));
+        let copy = SelfApp::KeyCopy {
+            version: EVENT_VERSION,
+            copy: super::super::key_copy::SealedCopy {
+                id: [6; 8],
+                at: 1,
+                sealed: gid(),
+            },
+        };
+        assert!(accepts(&copy, &primary, &own, &primary));
+        assert!(!accepts(&copy, &other, &own, &primary));
+        assert!(!accepts(&copy, &other, &primary, &primary));
         let made = SelfApp::BackupMade {
             version: EVENT_VERSION,
             id: Blob::new(vec![6; 8]).unwrap(),

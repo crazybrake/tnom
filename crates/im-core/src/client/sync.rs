@@ -680,6 +680,10 @@ impl Client {
         if let Err(error) = self.first_data_sync() {
             first.get_or_insert(error);
         }
+        // The copy of the roots follows the chats of this pass.
+        if let Err(error) = self.refresh_key_copy() {
+            first.get_or_insert(error);
+        }
         // A read marker goes after a quiet time, with the welcomes.
         if let Err(error) = self.queue_reads(false) {
             first.get_or_insert(error);

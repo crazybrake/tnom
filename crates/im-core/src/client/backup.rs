@@ -3,9 +3,10 @@
 //! of a profile").
 
 use super::history_move::{chat_for, chat_list, fit, moves, PART_BYTES};
+use super::key_copy::SealedCopy;
 use super::names;
 use super::state::{now, Chat, GroupEvent, History, State};
-use super::{restore, Client};
+use super::{backup_state, restore, Client};
 use crate::backup::{BackupKeys, Writer};
 use crate::group::{GroupKind, MemberId};
 use anyhow::Result;
@@ -33,6 +34,9 @@ pub(super) enum ArchivePart {
         gid: Blob,
         entries: Vec<History>,
     },
+    /// The roots and the tokens for the return into the chats, sealed
+    /// with a key that this device may not have.
+    Keys(SealedCopy),
 }
 
 /// A chat with no key, no token, and no server.
@@ -105,6 +109,7 @@ pub struct ArchiveJob {
     made_at: u64,
     state: Arc<State>,
     restored: Vec<(ArchivedChat, Vec<History>)>,
+    copy: Option<SealedCopy>,
 }
 
 impl ArchiveJob {
@@ -114,7 +119,8 @@ impl ArchiveJob {
     }
 
     /// Writes the whole file and gives the output back.
-    pub fn write<W: Write>(self, out: W) -> Result<W> {
+    pub fn write<W: Write>(mut self, out: W) -> Result<W> {
+        let copy = self.copy.take();
         let state = &self.state;
         let live: Vec<(ArchivedChat, &Chat, Vec<&Chat>)> =
             chat_list(state)
@@ -156,6 +162,9 @@ impl ArchiveJob {
                 chats: u32::try_from(live.len() + alone)?,
             },
         )?;
+        if let Some(copy) = copy {
+            put(&mut writer, &ArchivePart::Keys(copy))?;
+        }
         for (chat, entries) in &self.restored {
             if old(chat) {
                 put(&mut writer, &ArchivePart::Chat(chat.clone()))?;
@@ -243,6 +252,9 @@ fn device_name(state: &State) -> String {
 impl Client {
     /// The content of an archive of this moment.
     pub fn archive_job(&self, keys: BackupKeys) -> Result<ArchiveJob> {
+        let copy = self
+            .vault
+            .read(|conn| backup_state::copy_for(conn, &keys.id))?;
         let restored = self.vault.read(|conn| {
             restore::list(conn)?
                 .into_iter()
@@ -256,6 +268,7 @@ impl Client {
             made_at: now()?,
             state: self.state()?,
             restored,
+            copy,
         })
     }
 

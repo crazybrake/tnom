@@ -432,7 +432,7 @@ are merged. the order of the work up to the release:
 6. the backup of a profile and its restore
    ([design](superpowers/specs/2026-12-25-profile-backup-design.md)): part
    1 (the history) is implemented, its live check is open; part 2 (the
-   return into the chats) needs a design and a plan. it changes the group
+   return into the chats) is in work by its plan. it changes the group
    rules and the threat model.
 7. the live checks of the owner, scenario by scenario (a list of steps for
    each).

@@ -38,6 +38,24 @@ fn a_quiet_pass_decodes_and_writes_no_state() -> Result<()> {
     Ok(())
 }
 
+/// The same with a recovery key: the look for a new copy of the roots
+/// makes no copy when no chat changed.
+#[test]
+fn a_quiet_pass_with_a_recovery_key_writes_nothing() -> Result<()> {
+    let (_fixture, mut alice) = chats(3)?;
+    let key = im_core::backup::RecoveryKey::from_bytes([7; 32]);
+    alice.set_recovery_key(&key)?;
+    alice.sync()?;
+    let io = |alice: &im_core::client::Client| {
+        let (state, backup) = (alice.state_io(), alice.backup_io());
+        (state.saves, backup.saves, backup.decodes)
+    };
+    let before = io(&alice);
+    alice.sync()?;
+    assert_eq!(io(&alice), before);
+    Ok(())
+}
+
 #[test]
 fn a_pass_sends_the_fetches_of_its_chats_together() -> Result<()> {
     let (fixture, mut alice) = chats(3)?;

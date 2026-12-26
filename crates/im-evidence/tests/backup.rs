@@ -1,12 +1,13 @@
 //! The backup of a profile: what an archive holds and what it does not.
 mod common;
 use anyhow::Result;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use common::devices::{contact, group_of, link, once, settle, sync_all};
 use common::{Fixture, PASSWORD};
 use im_core::backup::{
     BackupKeys, FileError, Reader, RecoveryKey, Writer,
 };
-use im_core::client::{restore, restored_views, ChatView};
+use im_core::client::{open_key_copy, restore, restored_views, ChatView};
 use im_core::client::{Client, DeviceProblem, MessageView};
 use im_core::vault::{record_get, record_keys, record_put, Vault};
 use serde_json::{json, Value};
@@ -23,10 +24,32 @@ fn archive(client: &Client) -> Result<Vec<u8>> {
 }
 
 fn parts(file: &[u8]) -> Result<Vec<Value>> {
-    Reader::new(file, &keys())
+    parts_with(file, &keys())
+}
+
+fn parts_with(file: &[u8], keys: &BackupKeys) -> Result<Vec<Value>> {
+    Reader::new(file, keys)
         .unwrap()
         .map(|part| Ok(serde_json::from_slice(&part.unwrap())?))
         .collect()
+}
+
+/// The sealed copy of the roots in an archive that the device writes
+/// now with its own keys.
+fn copy_of(client: &Client) -> Result<Option<Value>> {
+    let keys = client.backup_keys()?.unwrap();
+    let file = client.archive_job(keys.clone())?.write(Vec::new())?;
+    let parts = parts_with(&file, &keys)?;
+    let mut copies = parts.iter().filter_map(|part| part.get("keys"));
+    let copy = copies.next().cloned();
+    assert!(copies.next().is_none(), "one copy in a file");
+    Ok(copy)
+}
+
+/// The copy of `copy_of`, opened with the words of `key(byte)`.
+fn opened(client: &Client, byte: u8) -> Result<Value> {
+    let copy = copy_of(client)?.expect("a copy");
+    open_key_copy(&serde_json::to_vec(&copy)?, &key(byte))
 }
 
 /// The chats of an archive.
@@ -131,8 +154,10 @@ fn an_archive_holds_no_secret() -> Result<()> {
     alice.send(ids[0].clone(), "one more")?;
     let saved = alice.saved_chat()?;
     alice.send(saved, "a note")?;
+    alice.set_recovery_key(&key(7))?;
     sync_all(&mut [&mut alice, &mut bob])?;
     let parts = parts(&archive(&alice)?)?;
+    let copy = opened(&alice, 7)?;
     drop(alice);
 
     // only these fields may hold a text of the archive
@@ -151,6 +176,7 @@ fn an_archive_holds_no_secret() -> Result<()> {
         "own",
         "own_names",
         "peer",
+        "sealed",
         "sender",
         "text",
         "title",
@@ -179,16 +205,30 @@ fn an_archive_holds_no_secret() -> Result<()> {
             .contains(&field)
             || ["endpoint", "enrollment", "name"].contains(&field)
     };
-    let secrets: BTreeSet<_> = in_state
+    let mut secrets: BTreeSet<_> = in_state
         .iter()
         .filter(|(field, text)| secret(field) && text.len() > 8)
         .map(|(_, text)| text.as_str())
         .collect();
+    let roots = copy["chats"].as_array().unwrap();
+    assert_eq!(roots.len(), 2);
+    secrets.extend(roots.iter().map(|c| c["root"].as_str().unwrap()));
     assert!(secrets.len() > 6, "{}", secrets.len());
     let plain = serde_json::to_string(&parts)?;
     assert!(plain.contains("a text to find"));
+    // the sealed bytes of the copy hold no secret as it is
+    let sealed = parts.iter().find_map(|part| part.get("keys")).unwrap();
+    let sealed = &sealed["sealed"];
+    let sealed = URL_SAFE_NO_PAD.decode(sealed.as_str().unwrap())?;
+    let holds = |secret: &[u8]| {
+        sealed.windows(secret.len()).any(|part| part == secret)
+    };
     for text in secrets {
         assert!(!plain.contains(text), "a secret is in the archive");
+        assert!(!holds(text.as_bytes()), "a secret is in the copy");
+        if let Ok(bytes) = URL_SAFE_NO_PAD.decode(text) {
+            assert!(!holds(&bytes), "a secret is in the copy");
+        }
     }
     Ok(())
 }
@@ -803,5 +843,224 @@ fn restored_notes_move_into_the_saved_chat() -> Result<()> {
     assert_eq!(lines(notes[0]), ["buy milk", "a new note"]);
     // the other two chats stay as they are
     assert_eq!(chats.iter().filter(|chat| chat.restored).count(), 2);
+    Ok(())
+}
+
+#[test]
+fn each_own_device_writes_the_copy_of_the_primary() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    let (mut bob, _) = contact(&fixture, &mut alice, "b")?;
+    group_of(&mut [&mut alice, &mut bob])?;
+    let saved = alice.saved_chat()?;
+    alice.send(saved, "a note")?;
+    alice.set_recovery_key(&key(7))?;
+    alice.sync()?;
+    let mut phone = fixture.client("a2")?;
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+
+    // the copy came with the archive key, as nothing changed since
+    assert_eq!(held(&phone)?, Some((key(7).keys().id, false)));
+    let sealed = copy_of(&phone)?.expect("a copy");
+    assert_eq!(copy_of(&alice)?.as_ref(), Some(&sealed));
+    let sealed = serde_json::to_vec(&sealed)?;
+    let error = open_key_copy(&sealed, &key(8)).unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&FileError::OtherKey));
+
+    let copy = opened(&phone, 7)?;
+    let copied = copy["chats"].as_array().unwrap();
+    assert_eq!(copied.len(), 2, "the notes are no chat to come back to");
+    let file = archive(&phone)?;
+    let mut new = new_vault(&fixture, "new")?;
+    assert_eq!(restore(&mut new, &file[..], &key(7))?, 3);
+    let parts = parts(&file)?;
+    for chat in chats(&parts).iter().filter(|c| c["saved"] == false) {
+        let one = copied.iter().find(|c| c["gid"] == chat["gid"]).unwrap();
+        assert_eq!(one["public"], chat["own"], "the root of the person");
+        assert_eq!(one["kind"], chat["kind"]);
+        assert_eq!(one["peer"], chat["peer"]);
+        assert_eq!(
+            (&one["server"], &one["number"]),
+            (&json!(0), &json!(0))
+        );
+    }
+    drop(alice);
+    let state = fixture.read_state("a")?;
+    let list = state["chats"].as_array().unwrap();
+    for (chat, one) in
+        list.iter().filter(|c| c["saved"] == false).zip(copied)
+    {
+        for field in ["log", "manage", "creator"] {
+            assert!(chat[field] == one[field], "{field}");
+        }
+    }
+    let (server, gateway) = (&copy["servers"][0], &state["gateways"][0]);
+    assert!(server["registration"].is_string());
+    assert!(server["registration"] == gateway["registration"]);
+    assert!(server["pin"] == gateway["connection"]["pin"]);
+    assert_eq!(server["endpoint"], gateway["connection"]["endpoint"]);
+    Ok(())
+}
+
+#[test]
+fn a_new_copy_comes_after_a_change() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let second = fixture.second()?;
+    let mut alice = fixture.voucher_client("a")?;
+    alice.set_recovery_key(&key(7))?;
+    let (mut bob, bob_direct) = contact(&fixture, &mut alice, "b")?;
+    let direct = alice.snapshot()?.chats[0].id.clone();
+    let mut carol = fixture.client("c")?;
+    let mut last = copy_of(&alice)?;
+    // true when the file has another copy than at the last look
+    let mut changed = |alice: &Client| -> Result<bool> {
+        let copy = copy_of(alice)?;
+        let later = copy.as_ref().unwrap()["at"].as_u64()
+            > last.as_ref().unwrap()["at"].as_u64();
+        assert_eq!(copy != last, later, "a new copy has a later time");
+        last = copy;
+        Ok(later)
+    };
+
+    alice.send(direct.clone(), "hello")?;
+    bob.send(bob_direct, "hi")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(!changed(&alice)?, "a message");
+
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert!(changed(&alice)?, "a new chat");
+    let write = |alice: &Client| -> Result<Value> {
+        Ok(opened(alice, 7)?["chats"][1]["log"]["write"].clone())
+    };
+    let before = write(&alice)?;
+
+    let gone = carol.root_of_chat(&ids[2])?;
+    alice.remove_member(ids[0].clone(), &gone)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    assert!(changed(&alice)?, "new tokens");
+    assert!(write(&alice)? != before);
+
+    alice.redeem(&second.voucher())?;
+    alice.sync()?;
+    assert!(changed(&alice)?, "a second server");
+    let servers = opened(&alice, 7)?["servers"].clone();
+    assert_eq!(servers.as_array().unwrap().len(), 2);
+    assert_eq!(servers[1]["endpoint"], second.connection.endpoint);
+
+    alice.leave(direct)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert!(changed(&alice)?, "a left chat");
+    assert_eq!(opened(&alice, 7)?["chats"].as_array().unwrap().len(), 1);
+
+    alice.set_recovery_key(&key(8))?;
+    assert!(copy_of(&alice)?.is_none(), "the old words open the old copy");
+    alice.sync()?;
+    assert_eq!(opened(&alice, 8)?["chats"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+const HOUR: u64 = 3600;
+
+#[test]
+fn a_file_is_due_soon_after_a_new_chat() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, ..) = fixture.pair()?;
+    let id = key(7).keys().id;
+    alice.set_recovery_key(&key(7))?;
+    alice.sync()?;
+    // with no folder the person gets a reminder
+    let at = unix_now() + 10;
+    alice.archive_written(&id, at, None)?;
+    assert!(!alice.backup_view_at(at + WEEK - 1)?.remind);
+    Client::advance_clock(20);
+    contact(&fixture, &mut alice, "c")?;
+    let view = alice.backup_view_at(at + 20)?;
+    assert!(view.remind && view.late);
+
+    let folder = Path::new("/backups");
+    alice.set_backup_folder(folder)?;
+    let at = unix_now() + 40;
+    alice.archive_written(&id, at, Some(vec!["one".into()]))?;
+    assert!(!alice.backup_view_at(at + WEEK - 1)?.due, "no change");
+    Client::advance_clock(40);
+    contact(&fixture, &mut alice, "d")?;
+    assert!(!alice.backup_view_at(at + HOUR - 60)?.due);
+    assert!(alice.backup_view_at(at + HOUR)?.due);
+    alice.archive_written(&id, at + HOUR, Some(vec!["two".into()]))?;
+    alice.sync()?;
+    assert!(!alice.backup_view_at(at + HOUR + WEEK - 1)?.due);
+    Ok(())
+}
+
+#[test]
+fn a_new_chat_counts_on_each_own_device() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = two_devices(&fixture)?;
+    let id = key(7).keys().id;
+    alice.set_recovery_key(&key(7))?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let at = unix_now() + 10;
+    phone.archive_written(&id, at, None)?;
+    assert!(!phone.backup_view_at(at + 60)?.remind);
+    Client::advance_clock(20);
+    let (mut carol, _) = contact(&fixture, &mut alice, "c")?;
+    // the phone writes a file before it reads of the new copy
+    phone.set_backup_folder(Path::new("/backups"))?;
+    phone.archive_written(&id, at + 30, Some(vec!["one".into()]))?;
+    Client::advance_clock(40);
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    assert!(!phone.backup_view_at(at + 30 + HOUR - 60)?.due);
+    assert!(phone.backup_view_at(at + 30 + HOUR)?.due);
+    assert_eq!(copy_of(&phone)?, copy_of(&alice)?);
+    // and the Mac that has no folder reminds of the chat
+    let mut dave = fixture.client("d")?;
+    alice.archive_written(&id, at + 70, None)?;
+    Client::advance_clock(60);
+    let code = phone.create_contact(&common::named("Dave"))?;
+    dave.join(&code)?;
+    let all = &mut [&mut alice, &mut phone, &mut dave];
+    settle(all)?;
+    assert!(alice.backup_view_at(at + 120)?.remind);
+    Ok(())
+}
+
+/// Changes the stored backup record of a closed profile.
+fn edit_backup(
+    fixture: &Fixture,
+    name: &str,
+    change: impl FnOnce(&mut Value),
+) -> Result<()> {
+    vault(fixture, name)?.transaction(|conn| {
+        let mut record: Value = record_get(conn, "backup")?.unwrap();
+        change(&mut record);
+        record_put(conn, "backup", &record)
+    })
+}
+
+#[test]
+fn a_copy_of_an_old_key_goes_into_no_file() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = two_devices(&fixture)?;
+    alice.set_recovery_key(&key(7))?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert!(copy_of(&phone)?.is_some());
+    alice.set_recovery_key(&key(8))?;
+    drop(alice);
+    // with no key of the roots the primary sends only the archive key
+    let mut roots = Value::Null;
+    edit_backup(&fixture, "a", |record| {
+        roots = record["keys"]["roots"].take();
+    })?;
+    let mut alice = fixture.reopen("a")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(held(&phone)?, Some((key(8).keys().id, false)));
+    assert!(copy_of(&phone)?.is_none());
+    drop(alice);
+    edit_backup(&fixture, "a", |record| record["keys"]["roots"] = roots)?;
+    let mut alice = fixture.reopen("a")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    assert_eq!(opened(&phone, 8)?["chats"].as_array().unwrap().len(), 1);
     Ok(())
 }

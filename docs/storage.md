@@ -172,16 +172,23 @@ it after the sheet closes or the profile closes.
 the vault record `backup` (`client/backup_state.rs`) holds the archive key,
 the key ID, on the primary also the key of the roots, the folder, the times
 of the last archives, the answer "later", and the names of the files that
-this device wrote. it never holds the recovery key or its words.
+this device wrote. it also holds the last sealed
+[copy of the keys](#the-copy-of-the-keys), the time when it came to this
+device, on the primary a hash of its content, the group IDs of the chats,
+and the time when the last new chat came. it never holds the recovery key
+or its words.
 
-a device writes an archive when its last one in the folder is 7 days old.
-the name is `tnom-YYYY-MM-DD-KEYID.tnombackup`, with `-2` before the
-extension for a second file of a day. the file is written under a temporary
-name (`.NAME-PID.part`, mode 0600), synced, read back in full, and then
-renamed. the device then keeps its last two files of this key and removes
-its older ones; it never removes a file that it did not write. it does not
-make a folder that is not there. a process that ends by force can leave a
-`.part` file.
+a device writes an archive when its last one in the folder is 7 days old,
+or when a new copy of the keys came after it and it is at least one hour
+old. with no folder, the client reminds the person after 7 days, or when a
+new chat came after the last archive of all own devices. the name is
+`tnom-YYYY-MM-DD-KEYID.tnombackup`, with `-2` before the extension for a
+second file of a day. the file is written under a temporary name
+(`.NAME-PID.part`, mode 0600), synced, read back in full, and then renamed.
+the device then keeps its last two files of this key and removes its older
+ones; it never removes a file that it did not write. it does not make a
+folder that is not there. a process that ends by force can leave a `.part`
+file.
 
 the recovery key is 32 random bytes `R`, shown as 24 words of the BIP 39
 English list (256 bits and 8 bits of their SHA-256, 11 bits for each word).
@@ -210,6 +217,8 @@ each other part is JSON with one key, its kind (`client/backup.rs`,
 
 - `manifest`, always first: the time, the name of the device, and the
   number of chats.
+- `keys`: the sealed copy of the keys, if the device has one of the same
+  recovery key.
 - `chat`: the group ID, the kind, the shown name, the title, the own member
   and the peer, the local names, own names, and aliases, and the verified
   marks. each chat has a part of its own, so that many large groups fit.
@@ -217,11 +226,39 @@ each other part is JSON with one key, its kind (`client/backup.rs`,
   120 KiB in one part. an entry too large for a part has a short note in
   place of its text, as in the history move.
 
-an archive holds no root, no leaf key, no MLS state, no token (the delete
-token of an entry goes out), no server address (also not the line "You have
-access to ..."), no draft, and no deleted message. it also holds the chats
-of an earlier backup. a reader skips a field or a kind that it does not
-know.
+outside of the sealed copy, an archive holds no root, no token (the delete
+token of an entry goes out), and no server address (also not the line "You
+have access to ..."). it holds no leaf key, no MLS state, no draft, and no
+deleted message. it also holds the chats of an earlier backup. a reader
+skips a field or a kind that it does not know.
+
+### the copy of the keys
+
+the copy (`KeyCopy`, `client/key_copy.rs`) is what a return into the chats
+needs. no client uses it yet: a restore skips it. its plain form is JSON:
+
+- `servers`: the address, the TLS pin, the name, and the secret of the
+  registration, if there is one. the server of the self group is the first.
+- `chats`: the group ID, the kind, the place of the server in `servers`,
+  the private root key, the log with its read and write tokens, the manage
+  token if the person has it, the peer and the creator, and the highest
+  link number of the person (now always 0). saved messages and closed,
+  lost, and departing chats stay out, and so does a chat whose root is not
+  on the primary.
+
+the sealed form has `id` (the key ID), `at` (the time in seconds), and
+`sealed`: a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext.
+the key is the key of the roots, which comes from the words. the associated
+data is `tnom-key-copy-v1`, the key ID, and `at` (8 bytes, big endian).
+
+the primary makes a new copy in a sync pass when the content changed: a new
+or an ended chat, new tokens, a new server, or a new recovery key. it sends
+the copy to the other own devices ([`key_copy`](protocol.md)). a device
+keeps the one with the highest `at` and cannot open it. after a new
+recovery key the old copy goes, and a file has no `keys` part until the new
+copy comes.
+
+### the restored chats
 
 the chats of an earlier backup are in the vault under `restored/`
 (`client/restore.rs`): `restored/list` has the chats, each with an `id`,

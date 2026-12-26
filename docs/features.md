@@ -37,7 +37,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_new_message_writes_one_chunk`.
 - backup of the history: the words and keys `im-core/src/backup/words.rs`,
   the file `backup/file.rs`, the content `client/backup.rs`, the state
-  `client/backup_state.rs`, the restore and the read-only chats
+  `client/backup_state.rs`, the sealed copy of the root keys and tokens
+  `client/key_copy.rs`, the restore and the read-only chats
   `client/restore.rs`; the writer `im-app/src/backup.rs`, the check of the
   words `im-app/src/recovery.rs`; screens: `im-tui` (`/backup`,
   `--restore FILE` or `restore` at the first start, test
@@ -45,7 +46,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `im-gui/src/model/backup.rs` and `views/backup.rs`,
   `apps/ios/native/Backup.m`. rules: the recovery key and its words never
   go to the vault, a log, or an error; the archive holds no key, token, or
-  server address. tests: `im-evidence/tests/backup.rs`,
+  server address outside of the sealed copy; no device but the primary can
+  open the copy. tests: `im-evidence/tests/backup.rs`,
   `the_sample_archive_of_version_1_reads` (`samples.rs`),
   `a_cancelled_share_does_not_count_as_a_backup`, the unit tests of these
   modules, and the native Settings contract tests. format:

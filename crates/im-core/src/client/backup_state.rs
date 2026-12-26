@@ -1,15 +1,17 @@
 //! What a device keeps for its backups: the keys, the folder, and when
-//! the last archives were written. The primary gives the archive key to
-//! the other own devices, and each device tells of its archives.
+//! the last archives were written. The primary gives the archive key and
+//! the sealed copy of the roots to the other own devices, and each
+//! device tells of its archives.
 
-use super::state::{invalid, now, Stage, State};
+use super::key_copy::{copied_chats, KeyCopy, SealedCopy};
+use super::state::{invalid, now, OwnDevices, Stage, State};
 use super::transfer::{Secret, SelfApp, EVENT_VERSION};
 use super::{Client, DeviceProblem};
 use crate::backup::{BackupKeys, RecoveryKey, Secret32};
 use crate::group::{MemberId, SelfState};
 use crate::vault::{cached_get, cached_put};
 use anyhow::{ensure, Result};
-use im_wire::Blob;
+use im_wire::{Blob, Hash};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -19,6 +21,8 @@ use zeroize::Zeroizing;
 const RECORD: &str = "backup";
 /// The age at which a device writes a new archive or reminds.
 const WEEK: u64 = 7 * 24 * 3600;
+/// The least age of the last archive when a new copy asks for one.
+const HOUR: u64 = 3600;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,12 +47,46 @@ struct BackupState {
     stale: bool,
     /// Not the primary: this device asked for the archive key.
     asked: bool,
+    /// The sealed copy of the roots for the archives, and when it came
+    /// to this device, by the clock of this device.
+    copy: Option<SealedCopy>,
+    copy_at: Option<u64>,
+    /// The primary: `KeyCopy::print` of the chats in `copy`.
+    copy_of: Option<Hash>,
+    /// The group IDs of the chats at the last look, and when the last
+    /// new one came.
+    chats: BTreeSet<Vec<u8>>,
+    chat_at: Option<u64>,
 }
 
 impl BackupState {
-    /// The state with new keys: nothing is written with them yet.
+    /// The state with new keys: nothing is written with them yet. The
+    /// words of these keys do not open a copy of other ones.
     fn with_keys(self, keys: BackupKeys) -> Self {
-        Self { keys: Some(keys), folder: self.folder, ..Self::default() }
+        Self {
+            copy: self.copy.filter(|copy| copy.id == keys.id),
+            keys: Some(keys),
+            folder: self.folder,
+            ..Self::default()
+        }
+    }
+
+    /// No file in the folder has the copy yet, and the last file is at
+    /// least an hour old. A copy of the same second counts as later
+    /// than the file.
+    fn copy_waits(&self, now: u64) -> bool {
+        let Some(last) = self.last_own else { return false };
+        self.copy_at.is_some_and(|at| at >= last)
+            && now.saturating_sub(last) >= HOUR
+    }
+
+    /// Whether each own device has the archive key, so that it takes
+    /// the copy of this key.
+    fn all_told(&self, own: &OwnDevices) -> bool {
+        own.devices.as_ref().is_some_and(|list| {
+            let mut leaves = list.leaves().into_iter();
+            leaves.all(|one| one == own.leaf || self.told.contains(&one))
+        })
     }
 
     fn has_id(&self, id: &[u8]) -> bool {
@@ -154,10 +192,95 @@ pub(super) fn follow_devices(
         backup.told.clone_from(&listed);
         if let Some(own) = state.own.as_mut() {
             own.outbox.push(event);
+            if let Some(copy) = &backup.copy {
+                send_copy(own, copy);
+            }
         }
     }
     backup.seen = listed;
     save(conn, &backup)
+}
+
+/// Puts the copy after the archive key in the outbox, in place of an
+/// older copy that did not go yet.
+fn send_copy(own: &mut OwnDevices, copy: &SealedCopy) {
+    own.outbox.retain(|app| !matches!(app, SelfApp::KeyCopy { .. }));
+    own.outbox.push(SelfApp::KeyCopy {
+        version: EVENT_VERSION,
+        copy: copy.clone(),
+    });
+}
+
+/// The print of the copy that the primary has to make now, if the one
+/// that it has is not of this state. A device with no key of the roots
+/// makes none.
+fn new_print(backup: &BackupState, state: &State) -> Result<Option<Hash>> {
+    let roots = backup.keys.as_ref().is_some_and(|k| k.roots.is_some());
+    if !roots || other_primary(state).is_some() {
+        return Ok(None);
+    }
+    // the other devices get the copy after the key, in a settled epoch
+    if let Some(own) = &state.own {
+        let ready = own.pending.is_none() && own.log.is_some();
+        if !ready || !backup.all_told(own) {
+            return Ok(None);
+        }
+    }
+    let print = KeyCopy::print(state)?;
+    Ok((backup.copy_of.as_ref() != Some(&print)).then_some(print))
+}
+
+fn chat_ids(state: &State) -> BTreeSet<Vec<u8>> {
+    copied_chats(state).filter_map(|chat| chat.group.clone()).collect()
+}
+
+/// Whether `refresh_copy` has work. It writes nothing, so a quiet pass
+/// costs no transaction.
+fn copy_is_old(conn: &Connection, state: &State) -> Result<bool> {
+    let backup = load(conn)?;
+    Ok(backup.keys.is_some()
+        && (backup.chats != chat_ids(state)
+            || new_print(&backup, state)?.is_some()))
+}
+
+/// Notes a new chat on each device. The primary also makes a new copy
+/// of the roots after a change and sends it to the other own devices.
+pub(super) fn refresh_copy(
+    conn: &Connection,
+    state: &mut State,
+    now: u64,
+) -> Result<()> {
+    let mut backup = load(conn)?;
+    let Some(keys) = backup.keys.clone() else { return Ok(()) };
+    let chats = chat_ids(state);
+    if !chats.is_subset(&backup.chats) {
+        backup.chat_at = Some(now);
+    }
+    backup.chats = chats;
+    if let Some(print) = new_print(&backup, state)? {
+        // the devices keep the copy with the highest time, also when
+        // the clock of the primary went back
+        let last = backup.copy.as_ref().map(|copy| copy.at);
+        let at = last.map_or(now, |last| now.max(last.saturating_add(1)));
+        let copy = KeyCopy::of(conn, state)?.seal(&keys, at)?;
+        if let Some(own) = state.own.as_mut() {
+            if own.devices.as_ref().is_some_and(|l| l.devices.len() > 1) {
+                send_copy(own, &copy);
+            }
+        }
+        backup.copy = Some(copy);
+        backup.copy_at = Some(now);
+        backup.copy_of = Some(print);
+    }
+    save(conn, &backup)
+}
+
+/// The sealed copy for an archive with the key `id`.
+pub(super) fn copy_for(
+    conn: &Connection,
+    id: &[u8; 8],
+) -> Result<Option<SealedCopy>> {
+    Ok(load(conn)?.copy.filter(|copy| copy.id == *id))
 }
 
 /// Asks the primary once for the archive key: a build that did not know
@@ -204,6 +327,22 @@ pub(super) fn took_key(
     save(conn, &backup.with_keys(keys))
 }
 
+/// The primary made a copy of the roots. A copy of another key or an
+/// older one is skipped.
+pub(super) fn took_copy(
+    conn: &Connection,
+    copy: SealedCopy,
+) -> Result<()> {
+    let mut backup = load(conn)?;
+    let known = backup.copy.as_ref().is_some_and(|old| old.at >= copy.at);
+    if known || !backup.has_id(&copy.id) {
+        return Ok(());
+    }
+    backup.copy = Some(copy);
+    backup.copy_at = Some(now()?);
+    save(conn, &backup)
+}
+
 /// Another own device wrote an archive.
 pub(super) fn made(conn: &Connection, id: &[u8], at: u64) -> Result<()> {
     let mut backup = load(conn)?;
@@ -216,6 +355,18 @@ pub(super) fn made(conn: &Connection, id: &[u8], at: u64) -> Result<()> {
 }
 
 impl Client {
+    pub(super) fn refresh_key_copy(&mut self) -> Result<()> {
+        let state = self.state()?;
+        if !self.vault.read(|conn| copy_is_old(conn, &state))? {
+            return Ok(());
+        }
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            refresh_copy(conn, &mut state, now()?)?;
+            state.save(conn)
+        })
+    }
+
     /// Starts to use a recovery key that the person wrote down. It
     /// replaces the old one; the old archives need the old words.
     pub fn set_recovery_key(&mut self, key: &RecoveryKey) -> Result<()> {
@@ -232,6 +383,11 @@ impl Client {
 
     pub fn backup_keys(&self) -> Result<Option<BackupKeys>> {
         self.vault.read(|conn| Ok(load(conn)?.keys))
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn backup_io(&self) -> crate::vault::RecordIo {
+        self.vault.record_io(RECORD)
     }
 
     /// The files of this device in the folder, the oldest first.
@@ -345,7 +501,10 @@ impl Client {
             && !again
             && backup.folder.is_none()
             && waited
-            && backup.last_any.is_none_or(|at| old(at, now));
+            && backup.last_any.is_none_or(|at| {
+                // a chat that no file has does not come back
+                old(at, now) || backup.chat_at.is_some_and(|new| new > at)
+            });
         Ok(BackupView {
             key,
             primary,
@@ -357,7 +516,8 @@ impl Client {
             late,
             due: key
                 && backup.folder.is_some()
-                && backup.last_own.is_none_or(|at| old(at, now)),
+                && (backup.last_own.is_none_or(|at| old(at, now))
+                    || backup.copy_waits(now)),
             stale: backup.stale,
             folder: backup.folder,
         })

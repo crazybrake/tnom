@@ -185,7 +185,7 @@ do not read whole directories. read only the lines that the task needs.
 | own data on each own device | [`own_data.rs`](crates/im-core/src/client/own_data.rs) |
 | history of a chat, its storage | [`history.rs`](crates/im-core/src/client/history.rs) |
 | move of the history to an own device | [`history_move.rs`](crates/im-core/src/client/history_move.rs) |
-| backup: words, file, restore | [`backup/`](crates/im-core/src/backup/), [`client/backup.rs`](crates/im-core/src/client/backup.rs), [`restore.rs`](crates/im-core/src/client/restore.rs), [`im-app backup.rs`](crates/im-app/src/backup.rs) |
+| backup: words, file, restore | [`backup/`](crates/im-core/src/backup/), [`client/backup.rs`](crates/im-core/src/client/backup.rs), [`key_copy.rs`](crates/im-core/src/client/key_copy.rs), [`restore.rs`](crates/im-core/src/client/restore.rs), [`im-app backup.rs`](crates/im-app/src/backup.rs) |
 | saved messages | [`saved.rs`](crates/im-core/src/client/saved.rs) |
 | tree of a large group out of its welcome | [`tree_object.rs`](crates/im-core/src/client/tree_object.rs) |
 | VOPRF tokens | [`crates/im-token/src/lib.rs`](crates/im-token/src/lib.rs) |

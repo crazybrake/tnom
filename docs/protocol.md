@@ -1425,6 +1425,12 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    each listed device, after the self group commit that added it, and again
    after a new recovery key. it never holds the recovery key or the key of
    the roots. an old build ignores it.
+1. `key_copy`, from the primary to each other own device: `copy`, the
+   sealed [copy of the keys](storage.md#the-copy-of-the-keys) with `id`
+   (the key ID), `at`, and `sealed`. it goes after each change of the copy,
+   and after each `backup_key`. a device keeps the copy with the highest
+   `at` and cannot open it; a copy of another key ID is skipped. an old
+   build ignores it.
 1. `backup_ask`, from a device with no archive key to the primary: no
    fields. each device sends it once, when it runs a build that knows these
    events. the primary then gives `backup_key` again, as an old build

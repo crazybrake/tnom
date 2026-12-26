@@ -526,9 +526,10 @@ of them; Back cancels the key. an iPhone has no folder for backups: "Back
 up now" writes one file and opens the share sheet, for example to save it
 to Files or to another computer. only a sent file counts as a backup, and
 the temporary file goes in each case. a reminder comes when the last backup
-of all own devices is older than a week. "Restore from a backup" is on the
-first screen of a new profile. a copy of the phone in iCloud or in Finder
-holds no tnom profile, so it does not replace a backup. see
+of all own devices is older than a week or a new chat came after it.
+"Restore from a backup" is on the first screen of a new profile. a copy of
+the phone in iCloud or in Finder holds no tnom profile, so it does not
+replace a backup. see
 [backup and restore](#backup-and-restore).
 
 ## Tor
@@ -594,18 +595,20 @@ server: see [a tnom server in the Tor network](tor-server.md).
 
 ## backup and restore
 
-a backup is a file with your chats and their messages. it has no keys and
-no server address, so it brings the history back, not the membership in the
-chats. the format is in [storage.md](storage.md#archive-of-a-profile).
+a backup is a file with your chats and their messages. it brings the
+history back, not the membership in the chats. for a later version it also
+has a sealed copy of your chat keys and server access, which only the 24
+words open. the format is in [storage.md](storage.md#archive-of-a-profile).
 
 1. make a recovery key on your main device: `/backup key`. it shows 24
    words one time. write them on paper and type the three asked words. the
    key works after that.
 1. choose a folder: `/backup folder ~/Backups`. the client writes a file at
-   once, then one each 7 days while it runs, and keeps the last two.
-   default: no folder and no backup.
-1. keep the words apart from the file. who has both can read all messages.
-   with no words nobody can open the file.
+   once, then one each 7 days while it runs, and keeps the last two. after
+   a new chat or another change of access the next one comes within about
+   two hours. default: no folder and no backup.
+1. keep the words apart from the file. who has both can read all messages
+   and has the keys of your chats. with no words nobody can open the file.
 
 each own device writes its own files with the same key. a new recovery key
 does not open the old files: keep the old words as long as you keep them.

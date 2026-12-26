@@ -63,7 +63,8 @@ pub const KEY_OFFER: &str =
      profile";
 pub const STALE_OFFER: &str =
     "A removed device knows your recovery key. Make a new one";
-pub const REMIND: &str = "Your last backup is older than a week";
+pub const REMIND: &str =
+    "Your last backup is old, or a new chat is not in it";
 /// Above the 24 words.
 pub const WRITE_DOWN: &str =
     "Write these 24 words on paper, in this order. They show only once. \

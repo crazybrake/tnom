@@ -85,7 +85,7 @@ fn decode(plain: &[u8]) -> Result<Option<ArchivePart>, FileError> {
     }
     let kinds: HashMap<String, IgnoredAny> =
         serde_json::from_slice(plain).map_err(|_| FileError::Newer)?;
-    let known = ["manifest", "chat", "history"];
+    let known = ["manifest", "chat", "history", "keys"];
     if kinds.keys().any(|kind| known.contains(&kind.as_str())) {
         return Err(FileError::Newer);
     }
@@ -114,7 +114,8 @@ fn read(
                     .ok_or(FileError::Damaged)?;
                 all.extend(entries);
             }
-            None => {}
+            // it only helps a return into the chats, not the history
+            Some(ArchivePart::Keys(_)) | None => {}
         }
     }
     if !manifest {

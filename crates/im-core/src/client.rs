@@ -14,6 +14,7 @@ mod group;
 mod history;
 mod history_move;
 mod join;
+mod key_copy;
 mod keycheck;
 mod names;
 mod own_data;
@@ -41,6 +42,8 @@ pub use gateway::{
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::{HistoryPhase, HistoryView};
+#[cfg(feature = "test-hooks")]
+pub use key_copy::open_key_copy;
 pub use restore::{delete_restored, restore, restored_views};
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use tor::{

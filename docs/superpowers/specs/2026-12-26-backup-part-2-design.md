@@ -4,8 +4,8 @@
 
 design of part 2 of the
 [profile backup](2026-12-25-profile-backup-design.md), 2026-12-26,
-accepted. the [plan](../plans/2026-12-26-backup-part-2.md) waits for its
-review; no code.
+accepted. the [plan](../plans/2026-12-26-backup-part-2.md) is in work on
+`feat/backup-1`: the sealed copy (step 1 of the order) is implemented.
 
 ## goal
 
@@ -70,6 +70,17 @@ one other member came online, and the lost devices are out of both.
   does not come back.
 - a reader of part 1 skips the new part, and a file of part 1 gives the
   history only.
+- the copy also holds the manage token of a log, if the person has it. with
+  the read and write tokens only, the loss of the only holder leaves a chat
+  whose tokens nobody can change, and the lost phone keeps them. the copy
+  already holds the root key, so the seal protects nothing weaker than
+  before.
+- the copy also holds the creator of a direct chat (the rules of a direct
+  chat need it) and the highest link number of the person.
+- a primary with no roots key (after a lost primary) must not replace the
+  copy with one that has fewer chats. so a new recovery key first asks for
+  the old words there; without them the client names how many chats the new
+  files cannot bring back.
 
 ## the return request
 
@@ -80,7 +91,9 @@ one other member came online, and the lost devices are out of both.
   public key of that chat, and this key is in no other chat. it also learns
   that one of the members came back.
 - a record lives for 14 days, so the client writes it again after 7 days
-  with no answer, and at once when an answer does not open.
+  with no answer, and at once when an answer does not open. it writes at
+  most 3 requests of a chat in 24 hours, so that a bad member cannot start
+  an endless exchange.
 - the answer is a record in the same log, sealed to the new leaf as an
   access record is today.
 - the tokens can be old: a member was removed after the last file, or the

@@ -187,11 +187,13 @@ authenticity in that case.
   and a cut file is refused.
 - control: the client shows the 24 words one time and keeps neither the
   words nor the recovery key; no log or error has them.
-- control: the file holds no identity key, MLS state, token, or server
-  address, so an open file gives no power to act as the person.
-- limit: who has the file and the words reads the whole history. the words
-  can be seen on the screen, in a picture of it, or in the text field of a
-  restore.
+- control: the file holds no MLS state. the root keys, tokens, and server
+  addresses are in it only as a copy that is sealed one more time, with a
+  key from the words. a device that only writes files, and who knows the
+  archive key, cannot open this copy.
+- limit: who has the file and the words reads the whole history and has the
+  root key and the log tokens of each chat. the words can be seen on the
+  screen, in a picture of it, or in the text field of a restore.
 - limit: a removed own device knows the archive key and can open each file
   made before a new recovery key. the client offers a new key after the
   removal.

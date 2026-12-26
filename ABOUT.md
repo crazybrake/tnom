@@ -174,8 +174,9 @@ choice.
 a backup is one encrypted file with your chats and saved messages. first
 make a recovery key on your main device: tnom shows 24 words one time, and
 you write them on paper. on a computer, choose a folder, and tnom writes a
-new file each week while it runs. on iPhone, tnom reminds you once a week,
-and you save the file where you want.
+new file each week and soon after a new chat, while it runs. on iPhone,
+tnom reminds you once a week and after a new chat, and you save the file
+where you want.
 
 to read the messages on a new device, choose "Restore from a backup" at the
 first start, pick the file, and enter the words. it works with no server.
@@ -204,9 +205,9 @@ privacy also depends on how you use tnom:
 - a backup brings back your old messages, only to read. it does not bring
   you back into the chats yet: for that you need a second linked device or
   a new invitation. keep the 24 words of the recovery key on paper, apart
-  from the file. who has both can read all your messages, and with no words
-  nobody can open the file. a message that you delete later stays in the
-  backups made before.
+  from the file. who has both can read all your messages and has the keys
+  of your chats, and with no words nobody can open the file. a message that
+  you delete later stays in the backups made before.
 - remember that a server can see traffic times and which chats a connection
   accesses, so its operator can link all your chats on that server, even
   through Tor. choose an operator that you trust with this. a server that

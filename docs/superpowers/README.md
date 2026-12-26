@@ -24,8 +24,9 @@ next: the GUI defects of
 [BUGS.md](https://github.com/crazybrake/tnom/issues), the change of the
 server code from `ims1:` to `tnom:`, the backup of a profile (part 1 is
 implemented on `feat/backup-1` and waits for the live check and the merge;
-part 2, the return into the chats, has an accepted design and a plan), then
-the live checks of the owner, then the release steps; the order is in
+part 2, the return into the chats, is in work: the sealed copy of the keys
+is in each file, the return itself does not exist yet), then the live
+checks of the owner, then the release steps; the order is in
 [release 0.1](../release.md), "blockers". an async client core is out of
 0.1. see
 [the next stages](#the-next-stages).
@@ -56,7 +57,7 @@ state is in the table below.
 | Limits of the text fields, long own name | [#52](https://github.com/crazybrake/tnom/issues/52), [#88](https://github.com/crazybrake/tnom/issues/88) | none | merged 2026-12-26 (PR #86); accepted |
 | Look of an own name | [#87](https://github.com/crazybrake/tnom/issues/87) | none | merged 2026-12-26 (PR #90); accepted |
 | Own names and aliases up to 128 bytes | [#89](https://github.com/crazybrake/tnom/issues/89) | none | merged 2026-12-26 (PR #91); accepted |
-| Backup and restore of a profile | [design](specs/2026-12-25-profile-backup-design.md), [part 1](specs/2026-12-26-backup-part-1-design.md), [part 2](specs/2026-12-26-backup-part-2-design.md) | [part 1](plans/2026-12-26-backup-part-1.md), [part 2](plans/2026-12-26-backup-part-2.md) | part 1 (recovery key, archive, history only to read) implemented and reviewed on `feat/backup-1`, 2026-12-26, unmerged; workspace 2531 passed/17 ignored, Clippy clean; owner check open. the owner opened a backup in the terminal. the design of part 2, the return into the chats, is accepted. next: the owner's review of its plan, then the code |
+| Backup and restore of a profile | [design](specs/2026-12-25-profile-backup-design.md), [part 1](specs/2026-12-26-backup-part-1-design.md), [part 2](specs/2026-12-26-backup-part-2-design.md) | [part 1](plans/2026-12-26-backup-part-1.md), [part 2](plans/2026-12-26-backup-part-2.md) | part 1 (recovery key, archive, history only to read) implemented and reviewed on `feat/backup-1`, 2026-12-26, unmerged; workspace 2531 passed/17 ignored, Clippy clean; owner check open. the owner opened a backup in the terminal. part 2, the return into the chats: task 1 of its plan (the sealed copy of the keys in each file) is implemented, 2026-12-26. next: task 2, the device link of version 2 |
 | GitHub bug tracking | owner decision, 2026-12-25 | [GitHub Issues](https://github.com/crazybrake/tnom/issues) | merged into master on 2026-12-25; 70 reports migrated and verified; BUGS.md preserves heading links only; feature backlog remains local; intake template and agent rules use Issues; #9 records owner acceptance of new GUI/TUI name reset |
 | iOS server sections and header feedback | owner request, 2026-12-18 | matching circular native header buttons, server sections, transient scroll indicator | implemented with native list search, standard UIButton/UIMenu behavior, shared header colors, and centered private titles; targeted Rust and iOS 26.4 native checks passed; standard controls installed and accepted by the owner on iPhone; menu dismissal restoration feels too strong and is recorded in backlog; other live acceptance remains pending |
 | iPhone Settings and search feedback | owner feedback of 2026-12-21 | [bounded follow-up](plans/2026-12-21-ios-feedback.md) | implementation merged into master on 2026-12-25; native Send, hidden first search row, native Connection/server details, request-owned Reconnect and inline bridges; independent direct/Tor transport setup; revisioned names and cache refresh with legacy nonempty-name compatibility; owner confirms new GUI/TUI name reset; workspace 2397 passed/16 ignored, full Clippy/build and Simulator build passed; actual Send and isolated search passed on iOS 26.4; intermittent combined search check is #80; remaining live checks stay in Issues |

@@ -1803,6 +1803,9 @@ fn advance(
         let chat = &state.chats[index];
         let package = transfer.package.as_ref();
         match transfer.step {
+            // the package is on its way, and `packaged` takes it only in
+            // this step; a second offer would find the arrival there
+            Step::Linked if package.is_none() => {}
             // a `Linked` one would be polled for as long as nobody answers
             Step::Waiting(_) | Step::Linked if is_held(state, index) => {
                 transfer.step = Step::Waiting(WaitReason::Unproved);
@@ -3162,7 +3165,9 @@ pub(super) mod tests {
             }
             for step in [Step::Waiting(WaitReason::OldPeer), Step::Linked]
             {
-                state.own.as_mut().unwrap().transfer[0].step = step;
+                let one = &mut state.own.as_mut().unwrap().transfer[0];
+                one.step = step;
+                one.package = Some(Blob::new(vec![1])?);
                 vault.transaction(|conn| {
                     advance(conn, &mut state, 0, Duration::ZERO)
                 })?;
@@ -3186,6 +3191,108 @@ pub(super) mod tests {
             brought_back(conn, &mut state, &device, &gid)
         })?;
         assert_eq!(state.own.as_ref().unwrap().returned.len(), 1);
+        Ok(())
+    }
+
+    /// The primary of a direct chat with an offer to the device 2, and
+    /// the state of that device.
+    fn offered_case(conn: &Connection) -> Result<(State, State)> {
+        use crate::group::{DeviceEntry, GroupState, SelfState};
+        let (root, credential, own) = new_identity(conn)?;
+        let (other, named, peer) = new_identity(conn)?;
+        let log = LogRef {
+            log: Fixed([1; 32]),
+            read: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+        };
+        let LogRef { log: at, read, write } = log.clone();
+        let group = GroupState::direct(at, read, write);
+        let gid =
+            chat_crypto::create_group(conn, &root, credential, &group)?;
+        let extensions =
+            crate::group::extension::member_extensions(None, None)?;
+        let package =
+            chat_crypto::key_package(conn, &other, named, extensions)?;
+        chat_crypto::add_member(conn, &gid, &root, &package)?;
+        chat_crypto::merge_pending(conn, &gid)?;
+        let mut chat = Chat::new(own, Stage::Ready, 0)?;
+        chat.group = Some(gid.clone());
+        chat.log = Some(log);
+        let caps = own_caps().map(str::to_owned).collect();
+        chat.caps.insert(peer.clone(), caps);
+        chat.peer = Some(peer);
+        let mut state = primary_state(&id(1));
+        let entry = |leaf: MemberId| DeviceEntry {
+            leaf,
+            name: "d".into(),
+            added_at: 0,
+        };
+        let list = SelfState {
+            devices: vec![entry(id(1)), entry(id(2))],
+            primary: id(1),
+        };
+        state.own.as_mut().unwrap().devices = Some(list.clone());
+        state.chats.push(chat);
+        start(&mut state, &[id(2)]);
+        advance(conn, &mut state, 0, Duration::ZERO)?;
+        let mut device = primary_state(&id(2));
+        device.own.as_mut().unwrap().devices = Some(list);
+        Ok((state, device))
+    }
+
+    /// Takes the waiting events of `from` to the device `to`.
+    fn tell(
+        conn: &Connection,
+        from: &mut State,
+        to: &mut State,
+    ) -> Result<()> {
+        let own = from.own.as_mut().unwrap();
+        for event in std::mem::take(&mut own.outbox) {
+            let bytes = serde_json::to_vec(&event)?;
+            receive(conn, to, &bytes, &own.leaf, 1)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_loss_after_the_offer_drops_no_package() -> Result<()> {
+        // the chat is lost before the leaf, the package, or the add
+        for lost_at in 0..3 {
+            let (_dir, mut vault) = vault();
+            vault.transaction(|conn| {
+                let (mut first, mut second) = offered_case(conn)?;
+                let step = |state: &mut State| {
+                    advance(conn, state, 0, Duration::ZERO)?;
+                    let own = state.own.as_ref().unwrap();
+                    let one = &own.transfer[0];
+                    Ok::<_, anyhow::Error>((
+                        one.step.clone(),
+                        one.package.is_some(),
+                    ))
+                };
+                assert_eq!(step(&mut first)?, (Step::Offered, false));
+                tell(conn, &mut first, &mut second)?;
+                first.chats[0].lost = lost_at == 0;
+                tell(conn, &mut second, &mut first)?;
+                first.chats[0].lost |= lost_at == 1;
+                assert_eq!(step(&mut first)?, (Step::Linked, false));
+                tell(conn, &mut first, &mut second)?;
+                tell(conn, &mut second, &mut first)?;
+                first.chats[0].lost = true;
+                let held = Step::Waiting(WaitReason::Unproved);
+                for _ in 0..2 {
+                    assert_eq!(step(&mut first)?, (held.clone(), true));
+                    assert!(!proof_came(&first));
+                }
+                first.chats[0].lost = false;
+                assert!(proof_came(&first));
+                assert_eq!(step(&mut first)?, (Step::Linked, true));
+                assert_eq!(step(&mut first)?, (Step::Committing, true));
+                let own = first.own.as_ref().unwrap();
+                assert!(own.outbox.is_empty(), "no second offer");
+                Ok(())
+            })?;
+        }
         Ok(())
     }
 

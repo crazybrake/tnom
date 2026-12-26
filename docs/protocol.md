@@ -1373,7 +1373,9 @@ error of one chat or server stops no other:
   that lost the chat. the device would get the tokens, and it does not know
   that the group has no proof. the transfer waits, and goes on after the
   proof. a chat that waits again, as its group was false, has no proof
-  either. a lost chat makes no offer and no add commit.
+  either. a lost chat makes no offer and no add commit. when it was offered
+  before the loss, the primary still takes the leaf and the key package,
+  keeps the package, and adds the device after the return.
 - limit: the client looks for the proof as long as it keeps the return. for
   a person that holds the manage token, in the chat or in the copy of the
   keys, that is until the proof. for each other person the return ends at

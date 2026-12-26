@@ -390,6 +390,68 @@ fn a_chat_of_a_false_group_goes_to_no_own_device() -> Result<()> {
     both_talk((&mut dave, &ids[3]), (&mut tablet, &own))
 }
 
+/// The tablet is offline after the offer, and the direct chat is lost
+/// and comes back. With `leaf` the tablet read the offer before that.
+fn a_loss_after_the_offer(leaf: bool) -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Pair { alice, mut bob, b, .. } = pair_of(&fixture, false)?;
+    let file = file_of(&alice)?;
+    drop(alice);
+    let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
+    back.set_link_pause(Duration::ZERO);
+    back.sync()?;
+    lie(&fixture, (&mut bob, &b), FalseAnswer::Fork)?;
+    settle(&mut [&mut back])?;
+    assert_eq!(back.returning()?, 0, "it looks right");
+    let mut tablet = fixture.client("tablet")?;
+    let code = back.link_device(PASSWORD)?;
+    tablet.join_device(&code, "Tablet")?;
+    back.sync()?;
+    back.confirm_link(true)?;
+    let step = |back: &Client| -> Result<TransferProgress> {
+        let waits = back.snapshot()?.transfers;
+        assert_eq!(waits.len(), 1);
+        Ok(waits[0].progress)
+    };
+    settle(&mut [&mut back])?;
+    assert_eq!(step(&back)?, TransferProgress::Offered);
+    while leaf && tablet.arrivals()? == 0 {
+        tablet.sync()?;
+    }
+    if leaf {
+        back.sync()?;
+        assert_eq!(step(&back)?, TransferProgress::Linked);
+    }
+    three_texts(&mut bob, &b)?;
+    settle(&mut [&mut back])?;
+    assert_eq!(back.returning()?, 1, "the group is false");
+    // the package comes while the chat is lost
+    settle(&mut [&mut tablet, &mut back])?;
+    assert_eq!(tablet.arrivals()?, 1);
+    assert_eq!(step(&back)?, TransferProgress::Waiting);
+    assert!(!back.watch_plan()?.polled);
+    settle(&mut [&mut bob, &mut back, &mut tablet])?;
+    assert_eq!((back.returning()?, tablet.arrivals()?), (0, 0));
+    assert!(back.snapshot()?.transfers.is_empty());
+    assert!(!back.watch_plan()?.polled && !tablet.watch_plan()?.polled);
+    let own = named_chat(&tablet, "Bob")?;
+    // the three texts are of an epoch before the return
+    assert_eq!(said(&own), ["one", "two"]);
+    assert_eq!(said(&own), said(&named_chat(&back, "Bob")?));
+    both_talk((&mut bob, &b), (&mut tablet, &own.id))
+}
+
+#[test]
+fn a_loss_before_the_package_ends_the_transfer() -> Result<()> {
+    a_loss_after_the_offer(true)
+}
+
+#[test]
+fn a_loss_before_the_leaf_ends_the_transfer() -> Result<()> {
+    a_loss_after_the_offer(false)
+}
+
 #[test]
 fn a_false_group_that_hides_the_manager_stays_unproved() -> Result<()> {
     wait(0);

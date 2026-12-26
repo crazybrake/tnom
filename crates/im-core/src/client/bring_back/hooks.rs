@@ -312,7 +312,7 @@ fn false_answer(
     let answer = Answer {
         welcome: Blob::new(welcome)?,
         access: WelcomeAccess { write: log.write, manage: None },
-        caps: Vec::new(),
+        caps: told_caps(chat, &request.root),
     };
     let plain = serde_json::to_vec(&answer)?;
     let leaf = &request.leaf;

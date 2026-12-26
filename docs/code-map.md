@@ -594,6 +594,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - `samples/<version>/`: data of each release (a server vault, profiles, the
   request frames) that `crates/im-evidence/tests/samples.rs` opens with
   each build ([release.md](release.md), "release steps").
+- `samples/archive-1.tnombackup`: a backup file of version 1 with a key for
+  tests; each later client must read it.
 
 ## links and references
 

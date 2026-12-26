@@ -136,8 +136,8 @@ not treat an incomplete staged profile as an initialized identity. never
 overwrite an existing profile during creation or failed unlock.
 
 the first version has no password-reset or key-recovery service. a lost
-password can mean loss of the profile. encrypted backup design is later
-work and must not be implied by the presence of server ciphertext.
+password can mean loss of the profile. an [archive](#archive-of-a-profile)
+gives back the history only; server ciphertext is no backup.
 
 the non-secret device-local `gui.json` also stores `theme`: `system`
 (default), `light`, or `dark`. for example, `"theme":"dark"` selects the
@@ -164,8 +164,10 @@ no step. the server tables of `tnomd` have a version of their own (see
 
 ## archive of a profile
 
-status: the core and the worker write and restore archives; no screen makes
-a recovery key, picks a folder, or restores yet.
+status: all clients make a recovery key, write archives, and restore the
+history. a return into the chats does not exist yet. on iOS the share sheet
+takes the file: the client writes it to a temporary directory and removes
+it after the sheet closes or the profile closes.
 
 the vault record `backup` (`client/backup_state.rs`) holds the archive key,
 the key ID, on the primary also the key of the roots, the folder, the times

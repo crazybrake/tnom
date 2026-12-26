@@ -145,11 +145,21 @@ proposals), `commit_proposals`, `join_group`, `seal_to_member`,
 `seal_to_leaf`. in `self_group.rs`: `create_self`, `add_self_device`,
 `join_self`.
 
+a restored chat is not a chat of this model: `restore`
+(`client/restore.rs`) puts the history of an
+[archive](storage.md#archive-of-a-profile) into the vault, only to read. it
+has no members to send to, no tokens, and no MLS group. when a chat with
+the same group ID gets ready in the profile, the old entries move into it
+and the restored chat goes.
+
 ## what does not exist yet
 
-- the recovery key: a primary that took the role from a removed primary
-  holds no roots, so it cannot link a new device
-  (`DeviceProblem::NoRoots`).
+- the return of a person with no own device left into the chats: part 2 of
+  the [backup](superpowers/specs/2026-12-25-profile-backup-design.md).
+- a copy of the roots under the recovery key: a primary that took the role
+  from a removed primary holds no roots, so it cannot link a new device
+  (`DeviceProblem::NoRoots`). the recovery key exists, but it protects only
+  the history so far.
 - a join of a new device to a chat with no work of the primary (for example
   an MLS external commit): today the primary must run each step of the
   move.

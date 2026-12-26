@@ -169,6 +169,18 @@ when the iPhone app keeps an unlocked profile in the background, returning
 to it restarts the old Tor connection automatically and keeps your bridge
 choice.
 
+## a backup of your messages
+
+a backup is one encrypted file with your chats and saved messages. first
+make a recovery key on your main device: tnom shows 24 words one time, and
+you write them on paper. on a computer, choose a folder, and tnom writes a
+new file each week while it runs. on iPhone, tnom reminds you once a week,
+and you save the file where you want.
+
+to read the messages on a new device, choose "Restore from a backup" at the
+first start, pick the file, and enter the words. it works with no server.
+the old chats are only to read; they stay beside your new chats.
+
 ## reaching a server through Tor
 
 a server can have an onion address. the Mac app, the terminal app, and the
@@ -185,9 +197,16 @@ privacy also depends on how you use tnom:
 
 - keep invitation and device-link codes private. compare verification codes
   before relying on the identity of a contact.
-- protect your password and devices. there is no backup and no recovery
-  yet: if you lose all your devices or forget the password, the profile and
-  its chats are gone. a second linked device is the only copy.
+- protect your password and devices, and make a backup. with no backup, a
+  lost last device or a forgotten password means that the profile and its
+  chats are gone. a copy of your phone in iCloud or on a computer does not
+  help: it holds no tnom profile.
+- a backup brings back your old messages, only to read. it does not bring
+  you back into the chats yet: for that you need a second linked device or
+  a new invitation. keep the 24 words of the recovery key on paper, apart
+  from the file. who has both can read all your messages, and with no words
+  nobody can open the file. a message that you delete later stays in the
+  backups made before.
 - remember that a server can see traffic times and which chats a connection
   accesses, so its operator can link all your chats on that server, even
   through Tor. choose an operator that you trust with this. a server that

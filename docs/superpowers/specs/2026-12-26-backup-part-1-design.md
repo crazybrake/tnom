@@ -3,8 +3,9 @@
 ## status
 
 detailed design of part 1 of the
-[profile backup](2026-12-25-profile-backup-design.md), 2026-12-26. no code
-exists. the plan: [backup part 1](../plans/2026-12-26-backup-part-1.md).
+[profile backup](2026-12-25-profile-backup-design.md), 2026-12-26.
+implemented on `feat/backup-1`. the plan:
+[backup part 1](../plans/2026-12-26-backup-part-1.md).
 
 ## goal
 

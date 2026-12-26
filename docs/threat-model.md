@@ -178,6 +178,28 @@ authenticity in that case.
 
 ## disclosure threats
 
+### backup file and recovery key
+
+- attack: a person finds or steals a backup file, from a disk, a cloud, or
+  a computer that got it from the share sheet.
+- control: the file is sealed with a key from 32 random bytes, so there is
+  no password to guess. a part cannot move in the file or to another file,
+  and a cut file is refused.
+- control: the client shows the 24 words one time and keeps neither the
+  words nor the recovery key; no log or error has them.
+- control: the file holds no identity key, MLS state, token, or server
+  address, so an open file gives no power to act as the person.
+- limit: who has the file and the words reads the whole history. the words
+  can be seen on the screen, in a picture of it, or in the text field of a
+  restore.
+- limit: a removed own device knows the archive key and can open each file
+  made before a new recovery key. the client offers a new key after the
+  removal.
+- limit: a deleted message stays in the files made before. the name, date,
+  and size of a file tell that the person uses tnom and about how much they
+  write.
+- limit: an unlocked, compromised device holds the archive key.
+
 ### i1: database, journal, temporary file, or log disclosure
 
 - attack: an offline reader finds message text, identities, credentials, or
@@ -882,11 +904,11 @@ verification, identity replacement handling, SQLCipher, and visible
 standard MLS header metadata. group rights depend on honest clients, and an
 access record uses the member signature key for X25519 as well.
 
-password loss, device loss, safe backup restore, and full profile rollback
-need a recovery policy before backup features ship. authenticated database
-pages do not by themselves detect restoration of an older valid profile.
-there is no trusted monotonic storage or complete backup-restore guarantee
-in the current version. do not describe ordinary crash recovery as
+a backup gives back the history only. password loss, the return into the
+chats after the loss of all devices, and full profile rollback have no
+complete policy yet. authenticated database pages do not by themselves
+detect restoration of an older valid profile. there is no trusted monotonic
+storage in the current version. do not describe ordinary crash recovery as
 protection against hostile rollback of a valid whole-profile snapshot.
 
 a development build of `tnom-gui` that `cargo run` starts runs from an app

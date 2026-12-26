@@ -13,9 +13,9 @@ server database and the profiles have a schema version with steps, a newer
 one is refused unchanged, and `samples/` keeps data of each release that
 the tests open.
 
-a profile has no backup: if you lose all your devices, the profile and its
-chats are gone. the first start of `tnom`, `tnom-gui`, and the iOS app says
-so.
+make a [backup](#backup-and-restore): with no backup, a lost last device is
+a lost profile. the first start of `tnom`, `tnom-gui`, and the iOS app says
+so. a copy of a phone in iCloud or in Finder holds no tnom profile.
 
 ## start the programs
 
@@ -434,8 +434,9 @@ the client moves the whole older history of each chat to a new own device
 through a transfer log of the server; the old device can go offline after
 the upload. saved messages ("New" menu of `tnom-gui`, or `/saved`) keep
 notes to self on each own device and move with the history. the removal of
-a device is in (see above); recovery of a profile with no device left is
-not.
+a device is in (see above). with no device left, a
+[backup](#backup-and-restore) gives the history, but not the membership in
+the chats.
 
 each own device can remove another own device of the profile, after the
 password: Remove in Settings of `tnom-gui`, or `/device remove NAME` in
@@ -616,6 +617,10 @@ the path of the file and the 24 words. it needs no server. the chats show
 with "from a backup, only to read"; `/leave` removes one from this device.
 `/setup` goes on to a server, a voucher, or a link. when you link this
 profile to a device that you still have, each old chat joins its live chat.
+
+limits: a message that you delete later stays in each file made before. a
+device that you link later does not get the restored chats. a very long
+text is in the file as a short note.
 
 ## the terminal client
 

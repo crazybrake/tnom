@@ -35,6 +35,19 @@ change. the state is of 2026-11-21. the file of each module is in the
   `cached_get_with`, `get_shared_with`). tests: `history.rs` (unit),
   `im-evidence/tests/history_store.rs`, `sync_cost.rs`
   `a_new_message_writes_one_chunk`.
+- backup of the history: the words and keys `im-core/src/backup/words.rs`,
+  the file `backup/file.rs`, the content `client/backup.rs`, the state
+  `client/backup_state.rs`, the restore and the read-only chats
+  `client/restore.rs`; the writer `im-app/src/backup.rs`, the check of the
+  words `im-app/src/recovery.rs`; screens: `im-tui` (`/backup`, `restore`
+  at the first start), `im-gui/src/model/backup.rs` and `views/backup.rs`,
+  `apps/ios/native/Backup.m`. rules: the recovery key and its words never
+  go to the vault, a log, or an error; the archive holds no key, token, or
+  server address. tests: `im-evidence/tests/backup.rs`,
+  `the_sample_archive_of_version_1_reads` (`samples.rs`),
+  `a_cancelled_share_does_not_count_as_a_backup`, the unit tests of these
+  modules, and the native Settings contract tests. format:
+  [storage.md](storage.md#archive-of-a-profile).
 - the client state is one JSON record in the vault (`State` in
   `client/state.rs`). new fields use `#[serde(default)]`, so old profiles
   read; `deny_unknown_fields` is on the structs that only the vault stores.
@@ -1804,7 +1817,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `UnlockFailure::Newer` in `im-app/src/worker.rs`. an unknown operation:
   `handle_frame` and `net.rs` `parse`.
 - the samples: `samples/<version>/` and `im-evidence/tests/samples.rs`
-  (`make_samples`, `samples_exist`, `each_sample_opens_and_syncs`,
+  (`make_samples`, `make_archive`, `samples_exist`,
+  `each_sample_opens_and_syncs`,
   `each_stored_frame_parses_and_gets_a_reply`); the fixture
   `Fixture::open_server`, `set_server_clock_at`, `Client::set_clock_at`.
 - tests: `im-server/tests/schema.rs`, the unit tests of `schema.rs` and

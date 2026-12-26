@@ -6,7 +6,8 @@ mod common;
 use anyhow::{ensure, Context, Result};
 use common::devices::{from_link, group_of, settle, texts};
 use common::{named, set_server_clock_at, Fixture, PASSWORD};
-use im_core::client::Client;
+use im_core::backup::RecoveryKey;
+use im_core::client::{restore, restored_views, Client};
 use im_core::vault::Vault;
 use im_server::QueueService;
 use im_wire::{Code, Operation, Outcome, Request};
@@ -190,6 +191,67 @@ fn make_samples() -> Result<()> {
         "tables": tables,
     });
     fs::write(out.join("sample.json"), serde_json::to_vec_pretty(&made)?)?;
+    Ok(())
+}
+
+/// The recovery key of the stored archives: a value for tests only.
+fn archive_key() -> RecoveryKey {
+    RecoveryKey::from_bytes([7; 32])
+}
+
+/// Writes a stored archive to the file `TNOM_ARCHIVE_OUT`. Run when the
+/// version of the archive changes (docs/release.md).
+#[test]
+#[ignore]
+fn make_archive() -> Result<()> {
+    let out = PathBuf::from(
+        std::env::var("TNOM_ARCHIVE_OUT").context("TNOM_ARCHIVE_OUT")?,
+    );
+    ensure!(!out.exists(), "{} exists", out.display());
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact(&named("Bob"))?;
+    let b_chat = bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    alice.send(chat_named(&alice, "Bob")?, "hello bob")?;
+    alice.sync()?;
+    bob.sync()?;
+    bob.send(b_chat, "hi alice")?;
+    let groups = group_of(&mut [&mut alice, &mut bob])?;
+    bob.set_own_name(groups[1].clone(), Some("Bob himself"))?;
+    bob.send(groups[1].clone(), "hello team")?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let saved = alice.saved_chat()?;
+    alice.send(saved, "a saved note")?;
+    let job = alice.archive_job(archive_key().keys())?;
+    fs::write(out, job.write(Vec::new())?)?;
+    Ok(())
+}
+
+// Each later client reads an archive of version 1, with no server.
+#[test]
+fn the_sample_archive_of_version_1_reads() -> Result<()> {
+    let file = fs::read(samples_dir().join("archive-1.tnombackup"))?;
+    let root = tempfile::tempdir()?;
+    let mut vault = Vault::create(&root.path().join("new"), PASSWORD)?;
+    assert_eq!(restore(&mut vault, &file[..], &archive_key())?, 3);
+    let chats = restored_views(&vault)?;
+    let lines = |label: &str| -> Vec<(String, Option<String>)> {
+        let chat = chats.iter().find(|chat| chat.label == label);
+        let texts = chat.unwrap().messages.iter();
+        texts
+            .filter(|line| line.event.is_none())
+            .map(|line| (line.text.clone(), line.sender_own_name.clone()))
+            .collect()
+    };
+    let texts = |label: &str| -> Vec<String> {
+        lines(label).into_iter().map(|line| line.0).collect()
+    };
+    assert_eq!(texts("Bob"), ["hello bob", "hi alice"]);
+    assert_eq!(texts("Saved messages"), ["a saved note"]);
+    assert_eq!(texts("Team"), ["hello team"]);
+    assert_eq!(lines("Team")[0].1.as_deref(), Some("Bob himself"));
     Ok(())
 }
 

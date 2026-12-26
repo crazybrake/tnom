@@ -99,10 +99,10 @@ the owner decided on 2026-11-21:
   runs behind a standard `tor` program. an async client core stays out.
 - backup (2026-12-25): a backup of a profile and its restore as a new
   device of the same person are in 0.1
-  ([design](superpowers/specs/2026-12-25-profile-backup-design.md), a
-  draft). it does not exist yet, so until its merge the documents and the
-  first start tell the users: a profile lives only on its devices; a lost
-  device with no second own device is a lost profile.
+  ([design](superpowers/specs/2026-12-25-profile-backup-design.md)). part 1
+  is done: a recovery key, an archive file, and the history only to read.
+  part 2, the return into the chats, does not exist yet; the documents say
+  so.
 
 out of 0.1: "remove this device and sign out" ([backlog](backlog.md)), the
 iOS client in the App Store, servers of other operators as a main path,
@@ -143,9 +143,10 @@ values: yes, part (a part of the scenario is covered), no.
 | 10 | a profile opens again after a restart, with Touch ID on macOS; a crash loses no sent message | GUI, first chat | yes (core; Enter keys: GUI at `2d6095f`) | part: Enter in the login window, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 11 | the server is down for a time, and the clients go on when it comes back | first chat, B | yes (core, terminal; per-server state: app, GUI, terminal at `2d6095f`) | pass: one server off and on, GUI, macOS (2026-11-21, `ec5c8e3`) | — |
 | 12 | a new client version opens the profile of the old one; a new server version keeps the data of the old one | release data | yes (`samples.rs`, `schema.rs`, vault tests) | no | the sample of 0.1.0 at the release |
-| 13 | a new user learns that a profile has no backup, at the first start and in the documents | release data | yes (`the_first_start_says_what_a_backup_is_for` in `im-gui` and `im-tui`; README.md) | no | the owner's look at the first start |
+| 13 | a new user learns at the first start and in the documents that with no backup a lost device is a lost profile | release data, backup | yes (`the_first_start_says_what_a_backup_is_for` in `im-gui` and `im-tui`; README.md) | no | the owner's look at the first start |
 | 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`) | no | the frames of 0.1.0 at the release |
 | 15 | a friend in a network that blocks Tor reaches the onion server of the owner with Snowflake or own bridges (terminal, macOS); the server host stays hidden | Tor | yes (onion path: `im-net`, `im-app` worker, `server_process.rs`; live onion and Snowflake: `crates/im-tor/tests/live.rs`, ignored) | part: onion `tnomd` on Linux behind `tor`, macOS GUI, direct Tor, setup by voucher and a chat (2026-12-11, `c8927a3`) | Snowflake in a network that blocks Tor; the terminal client |
+| 16 | a person who lost all own devices reads the old chats on a new device with a backup file and 24 words, with no server | backup, part 1 | yes (`im-evidence` `backup.rs`, `the_sample_archive_of_version_1_reads`) | no | a key on the primary, an archive on the Mac, a restore into a new profile with the network off, the same file on the iPhone |
 
 ## live check reports of 2026-12-12
 
@@ -363,6 +364,10 @@ compatibility fixtures remain in scope.
    each later build must open it.
 3. run `cargo test -q -p im-evidence --test samples`.
 
+a new version of the backup file gets a stored file too:
+`TNOM_ARCHIVE_OUT=$PWD/samples/archive-VERSION.tnombackup cargo test -q -p im-evidence --test samples make_archive -- --ignored`.
+never change an old one.
+
 a new schema step of the server or of a vault comes with its test on the
 samples ([storage.md](storage.md)). `samples/0.1.0-pre` is made from the
 code of 2026-12-03, before the release, so that the tests run from the
@@ -395,8 +400,8 @@ found on 2026-11-21:
    of each released profile and database, with tests that the new build
    opens them (the same idea as "protocol rules for the release" in the
    [backlog](backlog.md)).
-1. scenario 13: there is no backup of a profile, and the owner decided that
-   0.1 says so to its users. no text says it yet.
+1. scenario 16: the return into the chats (part 2 of the backup) does not
+   exist yet.
 1. scenario 14: version 4 of the protocol has `hello`, named features, and
    the code `upgrade`, so a new feature can ask for an update. no test
    keeps the frames of a released client and checks that a new server takes
@@ -424,9 +429,9 @@ are merged. the order of the work up to the release:
 5. Tor: onion servers and bridges in `tnom` and `tnom-gui`
    ([design](superpowers/specs/2026-12-10-tor-design.md)).
 6. the backup of a profile and its restore
-   ([design](superpowers/specs/2026-12-25-profile-backup-design.md)): the
-   open points, a plan, then the work. it changes the group rules and the
-   threat model.
+   ([design](superpowers/specs/2026-12-25-profile-backup-design.md)): part
+   1 (the history) is done; part 2 (the return into the chats) needs a
+   design and a plan. it changes the group rules and the threat model.
 7. the live checks of the owner, scenario by scenario (a list of steps for
    each).
 8. the release steps below.

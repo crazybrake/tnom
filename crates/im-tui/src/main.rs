@@ -41,6 +41,10 @@ struct Cli {
     /// webtunnel line each, # starts a comment; the profile keeps them
     #[arg(long, value_name = "FILE")]
     bridges: Option<std::path::PathBuf>,
+    /// Read the old chats of a backup FILE in a new profile; the program
+    /// then asks for the 24 recovery words
+    #[arg(long, value_name = "FILE")]
+    restore: Option<std::path::PathBuf>,
     #[command(flatten)]
     common: CommonArgs,
 }
@@ -91,6 +95,13 @@ fn run() -> Exit {
     } else {
         None
     };
+    let unread = |file: &std::path::PathBuf| {
+        !file.is_file() || std::fs::File::open(file).is_err()
+    };
+    if cli.restore.as_ref().is_some_and(unread) {
+        eprintln!("The backup file could not be read");
+        return Exit::Usage;
+    }
     let profile = match client_profile(cli.profile.as_deref(), &env) {
         Ok(profile) => profile,
         Err(ProfileError::MissingHome) => {
@@ -159,8 +170,14 @@ fn run() -> Exit {
         std::env::var_os("NO_COLOR").is_some(),
     );
     let presets = if cli.debug { presets() } else { Default::default() };
-    let options =
-        RunOptions { debug: cli.debug, color, password, presets, bridges };
+    let options = RunOptions {
+        debug: cli.debug,
+        color,
+        password,
+        presets,
+        bridges,
+        restore: cli.restore,
+    };
     match app::run(profile, options) {
         Ok(()) => Exit::Ok,
         Err(_) => {

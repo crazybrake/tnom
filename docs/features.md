@@ -39,8 +39,10 @@ change. the state is of 2026-11-21. the file of each module is in the
   the file `backup/file.rs`, the content `client/backup.rs`, the state
   `client/backup_state.rs`, the restore and the read-only chats
   `client/restore.rs`; the writer `im-app/src/backup.rs`, the check of the
-  words `im-app/src/recovery.rs`; screens: `im-tui` (`/backup`, `restore`
-  at the first start), `im-gui/src/model/backup.rs` and `views/backup.rs`,
+  words `im-app/src/recovery.rs`; screens: `im-tui` (`/backup`,
+  `--restore FILE` or `restore` at the first start, test
+  `the_restore_option_asks_only_the_password_and_the_words`),
+  `im-gui/src/model/backup.rs` and `views/backup.rs`,
   `apps/ios/native/Backup.m`. rules: the recovery key and its words never
   go to the vault, a log, or an error; the archive holds no key, token, or
   server address. tests: `im-evidence/tests/backup.rs`,

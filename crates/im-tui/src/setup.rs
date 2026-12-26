@@ -1,3 +1,5 @@
+use crate::composer::Composer;
+use crate::keys::ComposerEdit;
 use im_app::action::Action;
 use im_app::commands::typed_path;
 use im_app::onboard;
@@ -70,6 +72,8 @@ pub struct Wizard {
     file: PathBuf,
     /// The form sent its action and waits: it takes no input.
     working: bool,
+    /// The bytes of the input after the cursor.
+    after: usize,
 }
 
 impl Wizard {
@@ -93,6 +97,7 @@ impl Wizard {
             chats: false,
             file: PathBuf::new(),
             working: false,
+            after: 0,
         }
     }
 
@@ -159,6 +164,20 @@ impl Wizard {
         let mut wizard = Self::incomplete();
         wizard.stage = Stage::RestoreFile;
         wizard
+    }
+
+    /// The words are the first question: the file is known.
+    pub fn restore_from(file: PathBuf) -> Self {
+        let mut wizard = Self::restore();
+        wizard.file = file;
+        wizard.stage = Stage::RestoreWords;
+        wizard
+    }
+
+    /// A new profile opens after its password, with no server question.
+    pub fn for_restore(mut self, restore: bool) -> Self {
+        self.restore = restore;
+        self
     }
 
     pub fn wants_restore(&self) -> bool {
@@ -339,6 +358,7 @@ impl Wizard {
             return Ok(None);
         }
         let result = self.submit_stage();
+        self.after = 0;
         if matches!(result, Ok(Some(_))) {
             self.working = true;
         }
@@ -363,22 +383,55 @@ impl Wizard {
         self.input.clear();
     }
 
-    pub fn insert(&mut self, character: char) {
-        if !self.working {
-            self.input.push(character);
-        }
+    /// The byte of the input where the cursor stands.
+    pub fn cursor(&self) -> usize {
+        self.input.len().saturating_sub(self.after)
     }
 
-    pub fn erase(&mut self) {
-        if !self.working {
-            self.input.pop();
-        }
+    pub fn edit(&mut self, edit: ComposerEdit) {
+        self.change(|line| match edit {
+            ComposerEdit::Insert(character) => line.insert_char(character),
+            ComposerEdit::Backspace => line.backspace(),
+            ComposerEdit::Delete => line.delete(),
+            ComposerEdit::DeleteWord => line.delete_word(),
+            ComposerEdit::DeleteToStart => line.delete_to_start(),
+            ComposerEdit::DeleteToEnd => line.delete_to_end(),
+            ComposerEdit::Home => line.home(),
+            ComposerEdit::End => line.end(),
+            ComposerEdit::Left => line.left(),
+            ComposerEdit::Right => line.right(),
+            // a form has one line
+            ComposerEdit::Newline
+            | ComposerEdit::Up
+            | ComposerEdit::Down
+            | ComposerEdit::Clear => {}
+        });
     }
 
     pub fn paste(&mut self, text: &str) {
-        if !self.working {
-            self.input.push_str(text);
+        self.change(|line| line.insert(text));
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Composer)) {
+        if self.working {
+            return;
         }
+        let cursor = self.cursor();
+        let text = std::mem::take(&mut self.input);
+        let mut line = Composer::of(text, cursor);
+        change(&mut line);
+        (self.input, self.after) = line.into_line();
+    }
+
+    /// A text that needs more than one line shows in full.
+    pub fn wraps(&self) -> bool {
+        self.restores()
+    }
+
+    // A profile with no server: the restore needs none.
+    fn open_only(&mut self) -> Action {
+        let password = std::mem::take(&mut self.password);
+        Action::Unlock { password, setup: None }
     }
 
     fn submit_stage(&mut self) -> Result<Option<Action>, &'static str> {
@@ -420,6 +473,9 @@ impl Wizard {
                     return Err("Passwords do not match");
                 }
                 self.input.clear();
+                if self.restore {
+                    return Ok(Some(self.open_only()));
+                }
                 self.stage = Stage::Endpoint;
             }
             Stage::KeyWords => {
@@ -440,6 +496,8 @@ impl Wizard {
                 }
                 self.file = typed_path(&path);
                 if !self.file.is_file() {
+                    // the person mends the path
+                    self.input = Zeroizing::new(path);
                     return Err("This file is not there");
                 }
                 self.stage = Stage::RestoreWords;
@@ -467,13 +525,7 @@ impl Wizard {
                     "restore" => {
                         self.input.clear();
                         self.restore = true;
-                        return Ok(Some(Action::Unlock {
-                            password: std::mem::replace(
-                                &mut self.password,
-                                Zeroizing::new(String::new()),
-                            ),
-                            setup: None,
-                        }));
+                        return Ok(Some(self.open_only()));
                     }
                     _ => {}
                 }
@@ -634,6 +686,27 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_a_form_can_be_edited_in_the_middle() {
+        let mut wizard = Wizard::restore();
+        wizard.paste("one tree two");
+        for _ in 0..4 {
+            wizard.edit(ComposerEdit::Left);
+        }
+        wizard.edit(ComposerEdit::Backspace);
+        assert_eq!(wizard.input.as_str(), "one tre two");
+        wizard.edit(ComposerEdit::DeleteWord);
+        wizard.paste("пять");
+        assert_eq!(wizard.input.as_str(), "one пять two");
+        wizard.edit(ComposerEdit::Delete);
+        wizard.edit(ComposerEdit::Home);
+        wizard.edit(ComposerEdit::Delete);
+        assert_eq!(wizard.input.as_str(), "ne пятьtwo");
+        assert_eq!(wizard.cursor(), 0);
+        wizard.edit(ComposerEdit::DeleteToEnd);
+        assert!(wizard.input.is_empty());
+    }
+
+    #[test]
     fn a_sent_form_takes_no_more_input() {
         let mut wizard = Wizard::new(false);
         wizard.paste("a long password");
@@ -642,13 +715,13 @@ mod tests {
             Ok(Some(Action::Unlock { .. }))
         ));
         assert!(wizard.is_working());
-        wizard.insert('x');
+        wizard.edit(ComposerEdit::Insert('x'));
         wizard.paste("more");
         assert!(wizard.input.is_empty());
         assert!(matches!(wizard.submit(), Ok(None)));
         assert_eq!(wizard.label(), "Working...");
         wizard.resume();
-        wizard.insert('x');
+        wizard.edit(ComposerEdit::Insert('x'));
         assert_eq!(wizard.input.as_str(), "x");
     }
 

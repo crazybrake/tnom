@@ -612,11 +612,15 @@ does not open the old files: keep the old words as long as you keep them.
 after you remove a device, make a new key, as the removed device knows the
 old one.
 
-to restore, start a new profile, type `restore` at the server prompt, then
-the path of the file and the 24 words. it needs no server. the chats show
-with "from a backup, only to read"; `/leave` removes one from this device.
-`/setup` goes on to a server, a voucher, or a link. when you link this
-profile to a device that you still have, each old chat joins its live chat.
+to restore in the terminal, start a new profile with the file:
+`tnom -p new --restore ~/Backups/FILE.tnombackup`. it asks for a new
+password and the 24 words. with no option, type `restore` at the server
+prompt, then the path of the file and the words. the arrows, Home, End,
+Delete, and the keys Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, and Ctrl-K edit a line
+of each form. it needs no server. the chats show with "from a backup, only
+to read"; `/leave` removes one from this device. `/setup` goes on to a
+server, a voucher, or a link. when you link this profile to a device that
+you still have, each old chat joins its live chat.
 
 limits: a message that you delete later stays in each file made before. a
 restore shows it again, also when the restored chat joins its live chat. a
@@ -833,6 +837,7 @@ removes the box characters and line breaks from such a selection.
 | `--password-file PATH`, env `TNOMD_PASSWORD_FILE` | `tnomd` | read the password from a file (no default); for systemd, launchd, Docker, see [tnomd as a service](server-service.md); example: `tnomd --password-file /etc/tnomd/password` |
 | `--snowflake` | `tnom` | reach onion servers through the built-in Snowflake bridge; the profile keeps it (default: no bridge) |
 | `--bridges FILE` | `tnom` | reach onion servers through the bridge lines of FILE (default: none); example: `tnom --bridges bridges.txt` |
+| `--restore FILE` | `tnom` | read the old chats of a backup file in a new profile; the program asks for the 24 words (default: no restore); example: `tnom -p new --restore old.tnombackup` |
 | env `TNOM_PT_DIR` | `tnom`, `tnom-gui` | folder of the bridge programs (default: the folder of the executable); example: `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` |
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |

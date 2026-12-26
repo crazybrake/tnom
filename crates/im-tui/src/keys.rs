@@ -8,6 +8,8 @@ pub enum ComposerEdit {
     Insert(char),
     Newline,
     Backspace,
+    /// The character after the cursor.
+    Delete,
     DeleteWord,
     DeleteToStart,
     DeleteToEnd,
@@ -31,8 +33,7 @@ pub enum LocalEdit {
     CopyInvitation,
     ConfirmVerify,
     CycleVerifyView,
-    FormInsert(char),
-    FormErase,
+    Form(ComposerEdit),
     SubmitForm,
     SubmitComposer,
     Complete,
@@ -92,13 +93,33 @@ fn map_form(key: KeyEvent, control: bool, enroll: bool) -> UiEvent {
         KeyCode::Char('c' | 'd') if control => {
             UiEvent::Action(Action::Quit)
         }
-        KeyCode::Char(character) if !control => {
-            local(LocalEdit::FormInsert(character))
-        }
-        KeyCode::Backspace => local(LocalEdit::FormErase),
         KeyCode::Enter => local(LocalEdit::SubmitForm),
-        _ => UiEvent::None,
+        _ => match line_edit(key.code, control) {
+            Some(edit) => local(LocalEdit::Form(edit)),
+            None => UiEvent::None,
+        },
     }
+}
+
+/// The keys that edit one line.
+fn line_edit(code: KeyCode, control: bool) -> Option<ComposerEdit> {
+    Some(match code {
+        KeyCode::Char('a') if control => ComposerEdit::Home,
+        KeyCode::Char('e') if control => ComposerEdit::End,
+        KeyCode::Char('w') if control => ComposerEdit::DeleteWord,
+        KeyCode::Char('u') if control => ComposerEdit::DeleteToStart,
+        KeyCode::Char('k') if control => ComposerEdit::DeleteToEnd,
+        KeyCode::Char(character) if !control => {
+            ComposerEdit::Insert(character)
+        }
+        KeyCode::Backspace => ComposerEdit::Backspace,
+        KeyCode::Delete => ComposerEdit::Delete,
+        KeyCode::Left => ComposerEdit::Left,
+        KeyCode::Right => ComposerEdit::Right,
+        KeyCode::Home => ComposerEdit::Home,
+        KeyCode::End => ComposerEdit::End,
+        _ => return None,
+    })
 }
 
 fn map_panel(
@@ -218,6 +239,7 @@ pub fn map_key(key: KeyEvent, context: &KeyContext) -> UiEvent {
         }
         KeyCode::Tab => local(LocalEdit::Complete),
         KeyCode::Backspace => composer(ComposerEdit::Backspace),
+        KeyCode::Delete => composer(ComposerEdit::Delete),
         KeyCode::Left => composer(ComposerEdit::Left),
         KeyCode::Right => composer(ComposerEdit::Right),
         KeyCode::Up => composer(ComposerEdit::Up),

@@ -440,6 +440,34 @@ fn form_masks_secret_fields() {
 }
 
 #[test]
+fn all_typed_recovery_words_show() {
+    let state = im_app::state::AppState::new(
+        false,
+        std::path::PathBuf::from("/p"),
+        false,
+    );
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("a.tnombackup");
+    std::fs::write(&file, "x").unwrap();
+    let mut ui = im_tui::view::UiState::new(true);
+    let mut wizard = im_tui::setup::Wizard::restore();
+    wizard.paste(file.to_str().unwrap());
+    assert!(matches!(wizard.submit(), Ok(None)));
+    let words: Vec<String> =
+        (1..=24).map(|n| format!("word{n:04}")).collect();
+    wizard.paste(&words.join(" "));
+    wizard.edit(im_tui::keys::ComposerEdit::Home);
+    ui.form = Some(wizard);
+    let lines = screen(80, 20, &state, &mut ui);
+    let text: String = lines
+        .iter()
+        .flat_map(|line| line.chars())
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    assert!(text.contains(&words.concat()), "{}", lines.join("\n"));
+}
+
+#[test]
 fn a_sent_password_form_shows_no_input() {
     let state = im_app::state::AppState::new(
         false,
@@ -450,7 +478,7 @@ fn a_sent_password_form_shows_no_input() {
     let mut wizard = im_tui::setup::Wizard::new(false);
     wizard.paste("a long password");
     assert!(wizard.submit().unwrap().is_some());
-    wizard.insert('x');
+    wizard.edit(im_tui::keys::ComposerEdit::Insert('x'));
     ui.form = Some(wizard);
     let text = screen(80, 20, &state, &mut ui).join("\n");
     assert!(text.contains("Working..."), "{text}");

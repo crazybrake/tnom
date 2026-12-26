@@ -40,6 +40,8 @@ pub struct RunOptions {
     /// The Tor bridges of `--snowflake` or `--bridges`, set before the
     /// profile opens.
     pub bridges: Option<im_core::client::Bridges>,
+    /// The backup file of `--restore`.
+    pub restore: Option<PathBuf>,
 }
 
 /// Prints only the source location. A panic message can hold user data.
@@ -81,6 +83,8 @@ struct App {
     /// The backup view of the last notice, and the last asked request.
     backup: BackupView,
     asked: Option<&'static str>,
+    /// The file of `--restore`, until its form gives an action.
+    restore: Option<PathBuf>,
 }
 
 impl App {
@@ -354,6 +358,9 @@ impl App {
             Action::Unlock { setup: Some(Start::Link(_)), .. }
                 | Action::Setup(Start::Link(_))
         );
+        if !matches!(action, Action::Unlock { .. }) {
+            self.restore = None;
+        }
         self.perform(action);
         // A refusal at once leaves the form open: it takes input again.
         let refused =
@@ -393,6 +400,10 @@ impl App {
             }
             ComposerEdit::Backspace => {
                 composer.backspace();
+                true
+            }
+            ComposerEdit::Delete => {
+                composer.delete();
                 true
             }
             ComposerEdit::DeleteWord => {
@@ -515,14 +526,9 @@ impl App {
             LocalEdit::CycleVerifyView => {
                 self.ui.verify_view = self.ui.verify_view.next();
             }
-            LocalEdit::FormInsert(character) => {
+            LocalEdit::Form(edit) => {
                 if let Some(form) = self.ui.form.as_mut() {
-                    form.insert(character);
-                }
-            }
-            LocalEdit::FormErase => {
-                if let Some(form) = self.ui.form.as_mut() {
-                    form.erase();
+                    form.edit(edit);
                 }
             }
             LocalEdit::SubmitForm => self.submit_form(),
@@ -695,11 +701,15 @@ impl App {
                 form.resume();
             }
         }
+        self.place_restore();
         let state = &self.session.state;
         match state.phase {
             Phase::Locked { first } => {
                 if failed || self.ui.form.is_none() {
-                    self.ui.form = Some(Wizard::new(first));
+                    self.ui.form = Some(
+                        Wizard::new(first)
+                            .for_restore(self.restore.is_some()),
+                    );
                 }
             }
             Phase::NeedsSetup => {
@@ -715,11 +725,14 @@ impl App {
                         .as_ref()
                         .is_some_and(Wizard::wants_restore);
                     let chats = !state.snapshot.chats.is_empty();
-                    self.ui.form = Some(if restore {
-                        Wizard::restore()
-                    } else {
-                        Wizard::incomplete().with_chats(chats)
-                    });
+                    self.ui.form =
+                        Some(if let Some(file) = &self.restore {
+                            Wizard::restore_from(file.clone())
+                        } else if restore {
+                            Wizard::restore()
+                        } else {
+                            Wizard::incomplete().with_chats(chats)
+                        });
                 }
             }
             Phase::Open if matches!(state.view().panel, Panel::Enroll) => {
@@ -774,6 +787,28 @@ impl App {
         changed
     }
 
+    // `--restore` in a profile that opened: old chats of another file
+    // give way to the form, and a profile with a server takes no file.
+    fn place_restore(&mut self) {
+        if self.restore.is_none() {
+            return;
+        }
+        match self.session.state.phase {
+            Phase::Reading => {
+                self.session.perform(Action::ShowSetup);
+                self.session.state.notice = None;
+            }
+            Phase::Open => {
+                self.restore = None;
+                self.notice(
+                    "Restore works in a new profile only".to_owned(),
+                    true,
+                );
+            }
+            _ => {}
+        }
+    }
+
     // A password from a descriptor fills the password steps of the form.
     fn feed_password(&mut self, password: &str) {
         let Some(form) = self.ui.form.as_mut() else {
@@ -824,6 +859,7 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         presets: options.presets,
         backup: BackupView::default(),
         asked: None,
+        restore: options.restore,
     };
     app.sync();
     if let Some(bridges) = options.bridges {
@@ -956,6 +992,7 @@ mod tests {
             presets: SetupPresets::default(),
             backup: BackupView::default(),
             asked: None,
+            restore: None,
         };
         app.apply_composer_update();
         app
@@ -1185,7 +1222,7 @@ mod tests {
         app.session.state.notice = None;
         // it stays, so that the person can mend it
         for _ in "abandon".chars() {
-            app.ui.form.as_mut().unwrap().erase();
+            app.ui.form.as_mut().unwrap().edit(ComposerEdit::Backspace);
         }
         let reading =
             |app: &App| matches!(app.session.state.phase, Phase::Reading);
@@ -1198,6 +1235,62 @@ mod tests {
         app.sync();
         type_line(&mut app, "read", reading);
         app.perform(Action::Quit);
+    }
+
+    #[test]
+    fn the_restore_option_asks_only_the_password_and_the_words() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("old.tnombackup");
+        let words = backup_file(&file);
+        let mut app = app(&root);
+        let label =
+            |app: &App| app.ui.form.as_ref().unwrap().label().to_string();
+        let asks = |app: &App| {
+            app.ui.form.as_ref().is_some_and(|form| {
+                form.label() == "The 24 recovery words:"
+            })
+        };
+        let reading =
+            |app: &App| matches!(app.session.state.phase, Phase::Reading);
+        let now = |_: &App| true;
+        // a new profile, then the same profile with its restored chats
+        for first in [true, false] {
+            app.session =
+                Session::new(root.path().join("new"), false).unwrap();
+            app.ui.form = None;
+            app.restore = Some(file.clone());
+            app.sync();
+            if first {
+                type_line(&mut app, "a long password", now);
+            }
+            type_line(&mut app, "a long password", asks);
+            for _ in 0..5 {
+                std::thread::sleep(POLL);
+                app.sync();
+            }
+            assert_eq!(label(&app), "The 24 recovery words:");
+            type_line(&mut app, &words, reading);
+            assert!(app.ui.form.is_none());
+            app.sync();
+            assert!(reading(&app));
+            app.perform(Action::Quit);
+            while !matches!(app.session.state.phase, Phase::Stopped) {
+                std::thread::sleep(POLL);
+                app.sync();
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_with_a_server_takes_no_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.session.state.notice = None;
+        app.restore = Some(root.path().join("old.tnombackup"));
+        app.place_restore();
+        let notice = app.session.state.notice.as_ref().unwrap();
+        assert_eq!(notice.text, "Restore works in a new profile only");
+        assert!(app.restore.is_none());
     }
 
     #[test]
@@ -1237,7 +1330,13 @@ mod tests {
         type_line(&mut app, &format!("{}x", *words), failed);
         let notice = app.session.state.notice.take().unwrap();
         assert_eq!(notice.text, "Word 24 is not in the word list");
-        app.ui.form.as_mut().unwrap().erase();
+        // a word in the middle can be mended too
+        let form = app.ui.form.as_mut().unwrap();
+        form.edit(ComposerEdit::Backspace);
+        form.edit(ComposerEdit::Home);
+        form.edit(ComposerEdit::Right);
+        form.edit(ComposerEdit::Insert('x'));
+        form.edit(ComposerEdit::Backspace);
         type_line(&mut app, "", |app| {
             matches!(app.session.state.phase, Phase::Reading)
         });

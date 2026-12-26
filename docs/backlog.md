@@ -2022,6 +2022,21 @@ clearing"):
   is not wanted (it needs the right to delete each message of the peers).
 - the terminal client: a command to clear a chat, if it costs little.
 
+## a profile that came to another phone as a copy
+
+the iOS client keeps the profile out of the iCloud and Finder backups
+(`NSURLIsExcludedFromBackupKey`, `apps/ios/native/Background.m`), so a
+phone restored from such a backup starts with no profile. not known:
+whether the direct move from iPhone to iPhone copies the directory. if it
+does, two phones have the same leaf key and disturb each other in each
+group.
+
+- check the direct move with a disposable profile.
+- if the profile comes with it: keep a random mark in the Keychain (this
+  device only) and in the vault. when the mark of the Keychain is missing
+  or differs, do not connect; tell the person to link this phone as a new
+  device or to restore the history from a backup.
+
 ## a backup of a profile and its restore
 
 request of 2026-12-03, again on 2026-12-10 (a full backup of the data of a

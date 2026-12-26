@@ -221,6 +221,8 @@ pub struct AppState {
     pub bridges: Bridges,
     /// The backups of the profile, as the worker last told.
     pub backup: im_core::client::BackupView,
+    /// Why the last restore did not work, until the client takes it.
+    pub restore_error: Option<&'static str>,
     /// The new recovery key while `Panel::RecoveryKey` is open.
     pub key_form: Option<crate::recovery::KeyForm>,
     /// The largest time of a return that a notice showed.
@@ -396,6 +398,7 @@ impl AppState {
             bridges: Bridges::Off,
             backup: Default::default(),
             key_form: None,
+            restore_error: None,
             path,
             notice: None,
             notice_chat: None,
@@ -2005,7 +2008,10 @@ impl AppState {
                 self.say(back);
                 self.hint(SETUP_HINT);
             }
-            Event::RestoreFailed(problem) => self.fail(problem),
+            Event::RestoreFailed(problem) => {
+                self.restore_error = Some(problem);
+                self.fail(problem);
+            }
         }
     }
 

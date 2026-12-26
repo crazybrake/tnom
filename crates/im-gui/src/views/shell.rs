@@ -2,6 +2,7 @@
 //! list and the open chat, side by side or one at a time, as the
 //! layout model says. A secondary window shows one chat.
 use super::about::AboutSheet;
+use super::backup::KeySheet;
 use super::chat_menu::OpenWindow;
 use super::composer::{ComposerView, InvitationPasted};
 use super::devices::DevicesSheet;
@@ -99,6 +100,7 @@ pub struct Shell {
     pub(crate) composer: Entity<ComposerView>,
     pub(crate) new_chat: Entity<NewChat>,
     pub(crate) devices: Entity<DevicesSheet>,
+    pub(crate) recovery: Entity<KeySheet>,
     pub(crate) about: Entity<AboutSheet>,
     pub(crate) search: Entity<SearchBar>,
     pub(crate) info: Entity<InfoPanel>,
@@ -136,6 +138,7 @@ impl Shell {
         let new_chat = cx.new(|cx| NewChat::new(b(), view, window, cx));
         let devices =
             cx.new(|cx| DevicesSheet::new(b(), view, window, cx));
+        let recovery = cx.new(|cx| KeySheet::new(b(), view, window, cx));
         let about = cx.new(|_| AboutSheet::new());
         let search = cx.new(|cx| SearchBar::new(b(), view, window, cx));
         let info = cx.new(|cx| InfoPanel::new(b(), view, window, cx));
@@ -394,6 +397,7 @@ impl Shell {
             composer,
             new_chat,
             devices,
+            recovery,
             about,
             search,
             info,
@@ -1428,6 +1432,7 @@ impl Render for Shell {
         screen
             .child(self.new_chat.clone())
             .child(self.devices.clone())
+            .child(self.recovery.clone())
             .child(self.about.clone())
     }
 }

@@ -881,6 +881,15 @@ window, and each function works with the keyboard alone. `tnom-gui` and
 client; close it first". the log server prints a server code (`ims1:`) that
 holds the endpoint, the pin, and the enrollment secret, and both clients
 accept it at first start.
+
+backups are in Settings, part "Backup": make a recovery key, choose a
+folder, and "Back up now". after the first chat a bar above the chats
+offers the key one time; "Later" brings one reminder after a week. the
+sheet with the 24 words also shows them as a QR code; it has no copy
+button, as the clipboard of a Mac can go to other devices. "Restore from a
+backup" at the first start asks for the file and the words. see
+[backup and restore](#backup-and-restore).
+
 [`docs/evidence/gui-manual-check.md`](evidence/gui-manual-check.md)
 lists the checks that need a person, a window, and a finger.
 

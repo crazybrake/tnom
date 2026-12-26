@@ -306,7 +306,9 @@ impl Root {
                 }
             },
         ));
-        for field in [&fields.main, &fields.name, &fields.enrollment] {
+        for field in
+            [&fields.main, &fields.name, &fields.words, &fields.enrollment]
+        {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
@@ -787,6 +789,12 @@ impl Root {
                 (state.startup_failures, failure, seen(&state.phase))
             });
         self.failures = count;
+        let error = self.bridge.update(cx, |bridge, _| {
+            bridge.session.state.restore_error.take()
+        });
+        if let Some(error) = error {
+            self.flow.restore_failed(error);
+        }
         if let Some(failure) = failure {
             let failure = failure.unwrap_or(UnlockFailure::Other);
             let step = self.flow.failed(failure);
@@ -948,6 +956,10 @@ impl Root {
         } else if self.flow.screen == Screen::LinkName {
             let input = Fields::take(&fields.name, window, cx);
             self.flow.submit(input)
+        } else if self.flow.screen == Screen::Restore {
+            // the words stay: one of them can be wrong
+            let input = Fields::peek(&fields.words, cx);
+            self.flow.submit(input)
         } else {
             let input = Fields::take(&fields.main, window, cx);
             self.flow.submit(input)
@@ -976,6 +988,30 @@ impl Root {
     pub(crate) fn begin_link(&mut self, cx: &mut Context<Self>) {
         self.flow.begin_link();
         cx.notify();
+    }
+
+    pub(crate) fn begin_restore(&mut self, cx: &mut Context<Self>) {
+        let step = self.flow.begin_restore();
+        self.run(step, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn choose_backup(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let file = super::backup::choose_path(false, cx).await;
+            let _ = this.update(cx, |root, cx| {
+                if let Some(file) = file {
+                    root.flow.choose_file(file);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn read_restored(&mut self, cx: &mut Context<Self>) {
+        let action = im_app::action::Action::ReadRestored;
+        super::perform_in(&self.bridge, ViewId::MAIN, action, cx);
     }
 
     pub(crate) fn link_seen(&mut self, cx: &mut Context<Self>) {
@@ -1008,6 +1044,11 @@ impl Render for Root {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.deliver_url(window, cx);
+        if !matches!(self.flow.screen, Screen::Restore | Screen::Working)
+            && !self.fields.words.read(cx).value().is_empty()
+        {
+            Fields::take(&self.fields.words, window, cx);
+        }
         let open = matches!(self.phase, Seen::Open);
         crate::mobile::password_input(
             (open
@@ -1035,6 +1076,7 @@ impl Render for Root {
                 Screen::ServerCode
                     | Screen::LinkCode
                     | Screen::LinkName
+                    | Screen::Restore
                     | Screen::NewPassword
                     | Screen::Confirm
                     | Screen::Password
@@ -1043,6 +1085,8 @@ impl Render for Root {
                 self.focused = Some(screen);
                 let main = if screen == Screen::LinkName {
                     self.fields.name.clone()
+                } else if screen == Screen::Restore {
+                    self.fields.words.clone()
                 } else {
                     self.fields.main.clone()
                 };

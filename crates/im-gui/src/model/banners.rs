@@ -30,6 +30,8 @@ pub enum Banner {
     /// welcome of a one-time code.
     WaitingForApproval,
     ReadOnly,
+    /// The chat came from a backup.
+    Restored,
     /// The request code of a waiting group join; the joiner and the
     /// approver compare it. The view adds the symbols to the text.
     RequestCode([usize; 12]),
@@ -55,6 +57,7 @@ impl Banner {
                 "Waiting to join; a link needs approval by an owner or admin"
             }
             Self::ReadOnly => "Read only",
+            Self::Restored => im_app::state::ONLY_TO_READ,
             Self::RequestCode(_) => "Your request code:",
             Self::Ask(..) => "Access",
         }
@@ -110,6 +113,9 @@ fn ask_banners(chat: &ChatView) -> Vec<Banner> {
 /// access gets no bar: the no-access text shows only at the actions
 /// that are off.
 pub fn banners(chat: &ChatView) -> Vec<Banner> {
+    if chat.restored {
+        return vec![Banner::Restored, Banner::ReadOnly];
+    }
     let mut out = Vec::new();
     let direct = chat.kind == GroupKind::Direct;
     if chat.verification == Verification::KeyChanged {
@@ -171,6 +177,15 @@ mod tests {
         let mut pending = chat("d", "Peer");
         pending.setup = Setup::Pending;
         assert_eq!(banners(&pending), [Banner::SetupPending]);
+    }
+
+    #[test]
+    fn a_restored_chat_has_no_composer() {
+        let mut chat = group("g", "Team", 0);
+        chat.restored = true;
+        chat.history_differs = true;
+        let shown = [Banner::Restored, Banner::ReadOnly];
+        assert_eq!(banners(&chat), shown);
     }
 
     #[test]

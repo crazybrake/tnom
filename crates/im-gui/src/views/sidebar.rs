@@ -1322,11 +1322,17 @@ impl Render for Sidebar {
                 cx,
             ))
             .when(!phone || !self.search_open, |list| {
-                list.child(header).child(super::sync_status::strip(
-                    &self.bridge,
-                    self.view,
-                    cx,
-                ))
+                list.child(header)
+                    .child(super::sync_status::strip(
+                        &self.bridge,
+                        self.view,
+                        cx,
+                    ))
+                    .children(super::backup::chats_bar(
+                        &self.bridge,
+                        self.view,
+                        cx,
+                    ))
             })
             .when(!phone || self.search_open, |list| {
                 let row = div()

@@ -918,6 +918,10 @@ impl DevicesSheet {
             card = card
                 .child(self.code_warning_switch(snapshot.code_warning));
         }
+        if !new_profile {
+            card =
+                card.child(super::backup::section(&self.bridge, view, cx));
+        }
         card = card.child(div().pt_2().child(super::tor::section(
             &self.bridge,
             self.view,

@@ -362,6 +362,10 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   content, the main window, its keys, the secondary windows.
 - [`views/onboarding.rs`](../crates/im-gui/src/views/onboarding.rs): draws
   the first start and unlock.
+- [`views/backup.rs`](../crates/im-gui/src/views/backup.rs),
+  [`model/backup.rs`](../crates/im-gui/src/model/backup.rs): the part
+  "Backup" of Settings, the bar above the chats, the sheet with the words
+  of a recovery key
 - [`views/appearance.rs`](../crates/im-gui/src/views/appearance.rs):
   the iOS app and chat color choices.
 - [`views/sidebar.rs`](../crates/im-gui/src/views/sidebar.rs),

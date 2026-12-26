@@ -6,7 +6,8 @@
 history only to read, is implemented on `feat/backup-1`, not merged; the
 live check is open ([design](2026-12-26-backup-part-1-design.md),
 [plan](../plans/2026-12-26-backup-part-1.md)). part 2, the return into the
-chats, has no detailed design and no code. both parts are in the scope of
+chats, has a [draft design](2026-12-26-backup-part-2-design.md) and no
+code. both parts are in the scope of
 [release 0.1](../../release.md).
 
 ## goal
@@ -80,9 +81,9 @@ each chat, as the same person. the peers do not invite the person again.
 1. the archive and the history: the recovery key, the file, and a restore
    that gives the history read-only. it changes no protocol and no server,
    and it is of use alone.
-2. the return into the chats: the copy of the roots, the waiting time, the
-   return request, and the rule for groups. it changes the protocol, the
-   server, and all clients.
+2. the return into the chats: the copy of the roots, the return request,
+   and the rule for groups. it changes the protocol, the server, and all
+   clients.
 
 both come before 0.1: a chat can use the return only when each person in it
 has a client that knows the rule.
@@ -114,24 +115,19 @@ has a client that knows the rule.
 4. restore: the new device reads the archive, gets the copy of the roots,
    and asks each chat to take it in. the request has a link signed by the
    root. the join also removes the lost leaves of the person.
-5. waiting time: the server gives the copy of the roots only after a delay
-   of 48 hours from the request (the first value; a change stays possible).
-   each live own device shows the request at once and can refuse it. this
-   is the protection when the archive and the key are stolen together while
-   the person still has a device.
+5. no waiting time: who has the file and the words is almost always the
+   owner. the return starts at once.
 6. notice: each chat shows that the person came back with a recovery key.
 7. a new recovery key makes a new copy of the roots and ends the old one.
 
 ## limits to tell the person
 
-- the archive and the recovery key together open the history. the waiting
-  time does not protect the history, only the identity.
-- with no live device, nobody can refuse a request of a thief.
+- the archive and the recovery key together open the history and give the
+  identity, at once. nobody can refuse the return of a thief.
 - a person who saw the roots keeps them: a new recovery key does not take
   them back. a stolen root needs a new identity (scenario C of the
   multi-device design).
-- a server that does not keep the waiting time gives the copy at once. it
-  cannot open it without the recovery key.
+- the server cannot open the copy of the roots without the recovery key.
 - a message deleted later stays in each archive made before.
 
 ## a lost primary with another device alive
@@ -145,32 +141,11 @@ has a client that knows the rule.
 - with no copy, a new recovery key protects the history and the chats made
   from then on.
 
-## proposed answers
-
-these belong to part 2; the decisions are open.
-
-- the copy of the roots holds, for each chat: the root, the server, the log
-  and its tokens. it is renewed when one of them changes. a reader has no
-  write token, so its return request needs another way (a join box).
-- the self group: a restore makes a new one. the copy names the old one
-  only to end it.
-- server access: the new device uses the tokens of the copy for the chats
-  that exist. for new chats it needs a voucher or an invitation, as now.
-- the server of the self group is gone: the restore gives the history only,
-  and the person needs new invitations. the client says this at the setup
-  of the backup.
-
 ## open points
 
-- the decision on each proposed answer above.
-- the proof of the recovery key for the server: how the server knows the
-  key without a way to link it to the person.
-- the form and the version of the archive: each later client must read it.
-- the server request that starts, shows, and refuses the waiting time, and
-  the limits against many requests.
-- a live device that never comes online cannot refuse: what the person sees
-  when it comes back after a return.
-- files and pictures, when they come.
+- the details of part 2 are in its
+  [design](2026-12-26-backup-part-2-design.md).
+- files and pictures in the archive, when they come.
 
 ## links and references
 

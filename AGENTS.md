@@ -170,6 +170,7 @@ do not read whole directories. read only the lines that the task needs.
 | verification code, symbols | [`crates/im-core/src/identity/`](crates/im-core/src/identity/) |
 | MLS and chat crypto | [`crates/im-core/src/mls.rs`](crates/im-core/src/mls.rs), [`chat_crypto/`](crates/im-core/src/chat_crypto/) |
 | group MLS: commits, leave | [`crates/im-core/src/chat_crypto/group.rs`](crates/im-core/src/chat_crypto/group.rs) |
+| return of a person: the commit and its check | [`crates/im-core/src/chat_crypto/bring_back.rs`](crates/im-core/src/chat_crypto/bring_back.rs) |
 | client API | [`crates/im-core/src/client.rs`](crates/im-core/src/client.rs), [`state.rs`](crates/im-core/src/client/state.rs), [`sync.rs`](crates/im-core/src/client/sync.rs) |
 | client groups, invitations | [`crates/im-core/src/client/group.rs`](crates/im-core/src/client/group.rs) |
 | group join attempt | [`crates/im-core/src/client/join.rs`](crates/im-core/src/client/join.rs) |

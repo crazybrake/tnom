@@ -2,7 +2,7 @@ use super::state::*;
 use super::{gateway::GatewayId, gateways::is_down};
 use super::{Client, Delivery, Problem};
 use crate::{
-    chat_crypto::{self, KeyChange},
+    chat_crypto::{self, KeyChange, OpenedDirect},
     group::{
         contact::{open_refusal, open_request, RefusalReason},
         load_signer, LogRef, MemberId,
@@ -1326,9 +1326,9 @@ fn receive(
         payload.data(),
     );
     let (plaintext, sender, leaf) = match opened {
-        Ok((Some((plaintext, from, leaf)), _)) => (plaintext, from, leaf),
+        Ok(OpenedDirect { text: Some(text), .. }) => text,
         // MLS drops an own pending commit when another commit merges.
-        Ok((None, devices)) => {
+        Ok(OpenedDirect { text: None, devices, .. }) => {
             chat.pending_commit = None;
             chat.note_devices(&devices, (record.seq, record.stored_at), 0);
             chat.refresh_devices(conn)?;
@@ -1345,6 +1345,9 @@ fn receive(
                 super::transfer::lost(state, index)?;
             }
             return Ok(());
+        }
+        Err(error) if error.is::<chat_crypto::ReplacedByReturn>() => {
+            return super::transfer::replaced(conn, chat);
         }
         Err(error) => {
             if let Some(change) = error.downcast_ref::<KeyChange>() {

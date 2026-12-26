@@ -2192,6 +2192,15 @@ protocol, stored state, or live acceptance marks.
   `im-evidence/tests/backup.rs`.
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device change
   needs the root of the leaf.
+- return of a person, the commit only (no client uses it yet): `return_of`
+  in `group/device.rs`, `comes_back` in `group/rules.rs`
+  (`RuleError::Return`), `bring_back` and `judge_return` in
+  `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an old leaf, which
+  `replaced` in `client/transfer.rs` skips. tests: unit tests in
+  `group/rules.rs`, `chat_crypto/tests/returns.rs` (also the link and the
+  number at an update and a rekey, `keeps_link`), and
+  `a_return_drops_the_own_commit_in_a_group` in
+  `client/sync/own_device.rs`.
 - MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),
   `chat_crypto/group.rs` (commit, open, welcome); the first device adds
   `0xF0A4` to `RequiredCapabilities` (`extension::context_extensions`). a

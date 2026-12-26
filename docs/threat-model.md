@@ -194,6 +194,15 @@ authenticity in that case.
 - limit: who has the file and the words reads the whole history and has the
   root key and the log tokens of each chat. the words can be seen on the
   screen, in a picture of it, or in the text field of a restore.
+- control: a member can replace the leaves of another person only by the
+  leaf of a [return](protocol.md#return-of-a-person): the root of that
+  person signed it for this group, with a number that is higher than each
+  number in the present leaves. each member checks it, so a member cannot
+  use a request two times, keep an old device in, or change something else
+  in the same commit.
+- limit: who has the root key of a chat (the file and the words, or an
+  unlocked primary) can make a valid return. it can also sign the highest
+  number, and then no later return of that person works in the chat.
 - limit: a removed own device knows the archive key and can open each file
   made before a new recovery key. the client offers a new key after the
   removal.

@@ -2,7 +2,7 @@
 //! The check is pure: the same change gives the same result on each
 //! member, so members do not split on a decision.
 
-use super::device::{DeviceChange, MAX_DEVICES, MAX_LEAVES};
+use super::device::{DeviceChange, Return, MAX_DEVICES, MAX_LEAVES};
 use super::{
     valid_title, GroupKind, GroupState, InviteKind, InviteRecord,
     MemberId, Rights, Role,
@@ -33,6 +33,8 @@ pub struct Change<'a> {
     pub most_devices: usize,
     /// The leaves of the group after the commit.
     pub leaves: usize,
+    /// The commit adds a leaf with a return link.
+    pub returned: Option<&'a Return>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +48,8 @@ pub enum RuleError {
     Direct,
     Size,
     Devices,
+    /// A return link in a commit that is no valid return.
+    Return,
     /// A commit that changes nothing. It needs no right, so a member
     /// could use it to win each epoch before a manager.
     Empty,
@@ -81,6 +85,9 @@ pub fn may_approve(state: &GroupState, member: &MemberId) -> bool {
 
 pub fn check(change: &Change) -> Rule {
     let (old, new) = (change.old, change.new);
+    if let Some(back) = change.returned {
+        return comes_back(change, back);
+    }
     if old.kind == GroupKind::Direct {
         // A direct state names no members, so MLS membership is the
         // committer check there.
@@ -130,6 +137,39 @@ pub fn check(change: &Change) -> Rule {
     }
     require(new.roles.len() <= MAX_MEMBERS, RuleError::Size)?;
     require(new.validate().is_ok(), RuleError::Fixed)
+}
+
+/// The one commit that changes the leaves of another person: a member,
+/// with no right, replaces all leaves of a present person by one new
+/// leaf with a return link, and changes nothing else. The number of the
+/// link must be higher than each number of the old leaves, so an old
+/// request does not work again.
+fn comes_back(change: &Change, back: &Return) -> Rule {
+    let old = change.old;
+    if old.kind == GroupKind::Group {
+        require(
+            old.roles.contains_key(change.committer),
+            RuleError::NotMember,
+        )?;
+        require(old.roles.contains_key(&back.root), RuleError::Return)?;
+    }
+    let adds = change.devices.iter().filter(|device| device.added).count();
+    // A direct state names no members: there the removal of an old leaf
+    // shows that the person is present.
+    let removes = change.devices.len() - adds;
+    let one = change.devices.iter().all(|d| d.root == back.root);
+    require(
+        back.root != *change.committer
+            && back.number > back.last
+            && back.staying == 0
+            && (one && adds == 1 && removes >= 1)
+            && change.added.is_empty()
+            && change.removed.is_empty()
+            && change.leaving.is_empty()
+            && !change.renamed
+            && change.new == old,
+        RuleError::Return,
+    )
 }
 
 fn direct(change: &Change) -> Rule {
@@ -351,4 +391,200 @@ fn invitations(change: &Change, rights: Rights) -> Rule {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::InviteRecord;
+    use im_wire::Fixed;
+
+    const OWNER: u8 = 10;
+    const MEMBER: u8 = 12;
+    const READER: u8 = 13;
+    const LOST: u8 = 14;
+
+    fn id(byte: u8) -> MemberId {
+        MemberId(Fixed([byte; 32]))
+    }
+
+    fn group() -> GroupState {
+        let (log, read) = (Fixed([1; 32]), Fixed([2; 32]));
+        let mut state =
+            GroupState::group(log, read, "team", id(OWNER)).unwrap();
+        state.roles.insert(id(MEMBER), Role::Member);
+        state.roles.insert(id(READER), Role::Reader);
+        state.roles.insert(id(LOST), Role::Admin);
+        state
+    }
+
+    fn pair() -> GroupState {
+        let [log, read, write] = [1, 2, 3].map(|byte| Fixed([byte; 32]));
+        GroupState::direct(log, read, write)
+    }
+
+    /// A commit of a return, with owned parts.
+    struct Case {
+        old: GroupState,
+        new: GroupState,
+        committer: MemberId,
+        added: Vec<MemberId>,
+        removed: Vec<MemberId>,
+        leaving: Vec<MemberId>,
+        renamed: bool,
+        devices: Vec<DeviceChange>,
+        returned: Option<Return>,
+    }
+
+    fn device(root: u8, added: bool) -> DeviceChange {
+        DeviceChange { root: id(root), added, own_proposal: false }
+    }
+
+    /// The valid return of `LOST`, which had two leaves.
+    fn case(state: GroupState, committer: u8) -> Case {
+        Case {
+            new: state.clone(),
+            old: state,
+            committer: id(committer),
+            added: Vec::new(),
+            removed: Vec::new(),
+            leaving: Vec::new(),
+            renamed: false,
+            devices: vec![
+                device(LOST, true),
+                device(LOST, false),
+                device(LOST, false),
+            ],
+            returned: Some(Return {
+                root: id(LOST),
+                number: 8,
+                last: 7,
+                staying: 0,
+            }),
+        }
+    }
+
+    impl Case {
+        fn back(&mut self) -> &mut Return {
+            self.returned.as_mut().unwrap()
+        }
+
+        fn run(&self) -> Rule {
+            check(&Change {
+                old: &self.old,
+                new: &self.new,
+                committer: &self.committer,
+                added: &self.added,
+                removed: &self.removed,
+                leaving: &self.leaving,
+                renamed: self.renamed,
+                devices: &self.devices,
+                most_devices: 1,
+                leaves: 4,
+                returned: self.returned.as_ref(),
+            })
+        }
+    }
+
+    /// The result of the valid return after `change`, which must be the
+    /// same in a group and in a direct chat.
+    fn after(change: impl Fn(&mut Case)) -> Rule {
+        let [group, direct] = [group(), pair()].map(|state| {
+            let mut case = case(state, MEMBER);
+            change(&mut case);
+            case.run()
+        });
+        assert_eq!(group, direct);
+        group
+    }
+
+    #[test]
+    fn a_member_with_no_right_brings_a_person_back() {
+        assert_eq!(after(|_| ()), Ok(()));
+        assert_eq!(case(group(), READER).run(), Ok(()));
+        let mut stranger = case(group(), MEMBER);
+        stranger.committer = id(99);
+        assert_eq!(stranger.run(), Err(RuleError::NotMember));
+    }
+
+    #[test]
+    fn a_return_needs_a_higher_number() {
+        for number in [7, 6, 0] {
+            let found = after(|case| case.back().number = number);
+            assert_eq!(found, Err(RuleError::Return));
+        }
+    }
+
+    #[test]
+    fn a_return_leaves_no_old_leaf() {
+        let found = after(|case| {
+            case.back().staying = 1;
+            case.devices.pop();
+        });
+        assert_eq!(found, Err(RuleError::Return));
+    }
+
+    #[test]
+    fn a_return_changes_nothing_else() {
+        let changes: [fn(&mut Case); 10] = [
+            |case| case.new.title = "other".into(),
+            |case| case.new.read = Fixed([9; 32]),
+            |case| case.new.members_invite = true,
+            |case| {
+                case.new.roles.insert(id(LOST), Role::Owner);
+            },
+            |case| {
+                case.new.invites.push(InviteRecord {
+                    id: Fixed([7; 32]),
+                    kind: InviteKind::Once,
+                    uses_left: 1,
+                    expires_at: 1,
+                    approval: false,
+                    join_box: Fixed([8; 32]),
+                    creator: id(MEMBER),
+                });
+            },
+            |case| case.added.push(id(20)),
+            |case| case.removed.push(id(READER)),
+            |case| case.leaving.push(id(READER)),
+            |case| case.renamed = true,
+            |case| case.devices.push(device(LOST, true)),
+        ];
+        for change in changes {
+            assert_eq!(after(change), Err(RuleError::Return));
+        }
+        for added in [true, false] {
+            for root in [READER, MEMBER] {
+                let found =
+                    after(|case| case.devices.push(device(root, added)));
+                assert_eq!(found, Err(RuleError::Return));
+            }
+        }
+    }
+
+    #[test]
+    fn a_removed_person_does_not_return() {
+        // no old leaf goes
+        let found = after(|case| {
+            case.devices.truncate(1);
+            case.back().last = 0;
+        });
+        assert_eq!(found, Err(RuleError::Return));
+        let mut case = case(group(), MEMBER);
+        case.old.roles.remove(&id(LOST));
+        case.new = case.old.clone();
+        assert_eq!(case.run(), Err(RuleError::Return));
+    }
+
+    #[test]
+    fn a_device_of_another_person_needs_a_return_link() {
+        let found = after(|case| case.returned = None);
+        assert_eq!(found, Err(RuleError::Devices));
+    }
+
+    #[test]
+    fn the_own_root_does_not_return_by_its_own_leaf() {
+        let found = after(|case| case.committer = id(LOST));
+        assert_eq!(found, Err(RuleError::Return));
+    }
 }

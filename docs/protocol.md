@@ -747,9 +747,10 @@ must name the displayed code; a changed code rejects it.
 the credential of each member is a `BasicCredential` that holds the
 signature key of that chat. in a direct chat only a leaf of the creator
 commits updates and group changes. a leaf of the joiner may only add and
-remove leaves of the joiner; see [devices](#devices). an authenticated key
-replacement blocks the chat and needs a new contact code and a new
-comparison. a log number never authorizes a membership decision.
+remove leaves of the joiner; see [devices](#devices). one more commit is
+open to each person: the [return](#return-of-a-person) of the other one. an
+authenticated key replacement blocks the chat and needs a new contact code
+and a new comparison. a log number never authorizes a membership decision.
 
 ## groups
 
@@ -778,7 +779,8 @@ result. in this order:
 
 1. the committer is in the roles.
 2. the version, kind, and log do not change.
-3. a direct chat takes only the one add of its setup.
+3. a direct chat takes only the one add of its setup, and the changes of
+   its [device leaves](#rules-of-device-leaves).
 4. an add needs invite. an added member is a `member`. the uses of the
    invitations go down by the number of adds, and no invitation with zero
    uses remains.
@@ -802,6 +804,9 @@ result. in this order:
 13. at most 300 members, with any number of devices of each member.
 14. a commit changes something. an empty commit needs no right, so a member
     could use it to win each epoch before a manager.
+
+a commit with a return link has its own rule in place of all of these: the
+[return of a person](#return-of-a-person).
 
 a commit that breaks a rule is not merged, and the group stays in its
 epoch.
@@ -1148,8 +1153,11 @@ the group ID, the leaf key, the number in 8 bytes (big endian), and one
 byte for the kind: 0 for `device`, 1 for `return`. the number of a new link
 is the time in seconds, or the highest number of the present leaves of the
 person in this chat plus one, if that is higher. a leaf with no link or
-with version 1 has the number 0. `return` is for a person that lost all
-devices; no client makes such a link yet.
+with version 1 has the number 0. two device links that the root signs in
+the same second can have the same number. `return` is for a person that
+lost all devices; it is legal only in the commit of a
+[return](#return-of-a-person). no client makes a request with such a link
+yet.
 
 a client signs version 2 when each other writer of the chat named
 `return-v1` ([caps record](#caps-record)), or when a leaf of the person has
@@ -1172,8 +1180,10 @@ names the leaf as its own root, or has an invalid signature.
 
 ### rules of device leaves
 
-1. a device add needs a valid link, and a leaf of the same root makes the
-   commit. a device has no rights of its own; a role is by root.
+1. a device add needs a valid link of the kind `device`, and a leaf of the
+   same root makes the commit. the one exception is the
+   [return](#return-of-a-person). a device has no rights of its own; a role
+   is by root.
 1. in a group the root must be a person of the group. the rules let a
    reader add and remove its own leaves, but a reader has no write token,
    so it cannot append the commit.
@@ -1189,6 +1199,11 @@ names the leaf as its own root, or has an invalid signature.
    does not need the right to remove. a commit that changes the own leaf
    key to a new key of the same root is the rekey and is one add and one
    remove of that root (see "rekey of a leaf").
+1. a commit does not add a leaf with a key that is in the tree before it,
+   also when it removes that leaf. the device lost the secrets of its used
+   key package, so such a commit would put the device out, and the devices
+   would look the same.
+1. the new leaf of a committer keeps its link. only a rekey changes it.
 
 in a direct chat the old check "leaf 0 is the creator" is replaced. the
 creator is one of the two persons, and the roots of the chat are exactly
@@ -1200,6 +1215,51 @@ two first leaves.
 
 a record is sealed to a root also when the root leaf has gone and a device
 stays.
+
+### return of a person
+
+a member brings a person back that lost all devices (`bring_back`). one
+commit replaces all leaves of that person by one new leaf. it works the
+same in a direct chat and in a group, and it needs no right. the author and
+each member use the same check (`judge_return`), which reads only the group
+and the commit:
+
+1. the new leaf has a valid link of the kind `return`.
+1. the committer is another person, and in a group a member of it.
+1. the person is present: it has a leaf before the commit, and in a group a
+   role. a person that left or was removed does not come back.
+1. the number of the link is higher than the number of each present leaf of
+   the person. so a used or an older request does not work again. a leaf
+   with no link, such as the first leaf of the person, has the number 0.
+1. all old leaves of the person go. the commit adds one leaf only, and no
+   leaf of another person goes.
+1. the group state does not change: the role, the title, the tokens, and
+   the invitations stay. an owner is the owner again.
+1. the commit has only proposals of the committer, by value: the add, the
+   removals, and the context change of the next point. it takes no waiting
+   leave proposal, and no pre-shared key or other proposal.
+1. when no leaf of the group has had a link yet, the commit must turn on
+   the [device capability](#capabilities-of-the-group), and this is its
+   only context change. when the capability is on, the commit has no
+   context proposal. MLS refuses the change while a present leaf, also an
+   old leaf of the lost person, does not list `im.device.v1`.
+1. the leaf of the committer gets only a new encryption key: its signature
+   key, name, link, and capabilities stay.
+
+a commit with a return link that breaks a point is skipped as any bad
+commit, also when the own root made it. the mark matters only in the commit
+that adds the leaf. later the leaf is a normal leaf, and a join takes a
+tree with it.
+
+an old leaf of the person gets `ReplacedByReturn`, not the loss of a
+removed device. it skips the record, drops its own waiting commit, and does
+not ask the primary to bring it back. MLS does not let a removed leaf check
+the secrets of the new epoch, so this leaf knows only that a member signed
+the commit and that its own root signed the link.
+
+no client asks for a return yet: the request, the answer, and the lines in
+the chat are the next steps of the
+[plan](superpowers/plans/2026-12-26-backup-part-2.md).
 
 ### removal of a device
 
@@ -1543,13 +1603,15 @@ drops the arrival and the root and makes no leaf.
 the commit `rekey_leaf` is an update commit that changes the signature key
 of the own leaf to a new key that is bound to the same root by a new
 `im.device.v1` link of the kind `device`, with a number that is not lower
-than the number of the old leaf. it has no proposals. a receiver accepts it
-only as one device add and one remove of the same root, with the same
-capabilities and extensions, apart from the link. it shows no device line
-in the chat. a peer that commits in the same epoch wins; M keeps the root
-and makes the rekey again. M erases the root at the merge, so a restart
-before the merge still has the root. a rekey is refused while proposals
-wait.
+than the number of the old leaf. each receiver checks the kind and the
+number. so a leaf that came by a [return](#return-of-a-person) is a normal
+device leaf after its rekey, and the used request stays without effect. the
+commit has no proposals. a receiver accepts it only as one device add and
+one remove of the same root, with the same capabilities and extensions,
+apart from the link. it shows no device line in the chat. a peer that
+commits in the same epoch wins; M keeps the root and makes the rekey again.
+M erases the root at the merge, so a restart before the merge still has the
+root. a rekey is refused while proposals wait.
 
 ### leave as a person
 

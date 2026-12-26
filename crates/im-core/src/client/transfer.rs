@@ -845,6 +845,21 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     Ok(())
 }
 
+/// A return of the own person took this device from a chat. The record
+/// is skipped, so MLS stays in its epoch. A pending own commit goes:
+/// its record can come later in the log, and its merge would move this
+/// device to an epoch that no other leaf has. A departing chat is at
+/// its end, as the leaf is gone.
+pub(super) fn replaced(conn: &Connection, chat: &mut Chat) -> Result<()> {
+    let gid = chat.group.as_ref().ok_or_else(invalid)?;
+    chat_crypto::clear_pending(conn, gid)?;
+    chat.pending_commit = None;
+    if chat.departing {
+        chat.stage = Stage::Closed;
+    }
+    Ok(())
+}
+
 /// The problem of a lost chat: the primary does not come back.
 pub(super) fn lost_problem(state: &State) -> super::Problem {
     let own = state.own.as_ref();

@@ -630,7 +630,7 @@ pub(crate) fn device_package(
 
 /// A key package of a new device with the link that `link` makes for
 /// its leaf.
-fn device_package_with(
+pub(crate) fn device_package_with(
     link: impl FnOnce(&MemberId) -> Result<Option<device::DeviceLink>>,
 ) -> Result<(Device, KeyPackage)> {
     let home = tempfile::tempdir()?;
@@ -1100,13 +1100,26 @@ fn forged_rekey(
     name: Option<&str>,
     removes: &[Token],
 ) -> Result<Vec<u8>> {
+    let link = |id: &MemberId| device::sign_link(root, gid, id);
+    forged_rekey_with(vault, gid, leaf, link, name, removes)
+}
+
+/// Like `forged_rekey`, with the link that `link` makes for the leaf.
+fn forged_rekey_with(
+    vault: &mut Vault,
+    gid: &[u8],
+    leaf: &Token,
+    link: impl FnOnce(&MemberId) -> Result<device::DeviceLink>,
+    name: Option<&str>,
+    removes: &[Token],
+) -> Result<Vec<u8>> {
     vault.transaction(|conn| {
         let provider = Provider::new(conn);
         let signer = signer_of(conn, leaf);
         let mut group = load(conn, gid)?;
         let (new, credential, id) = new_identity(conn)?;
-        let link = device::sign_link(root, gid, &id)?;
-        let extensions = extension::member_extensions(name, Some(&link))?;
+        let extensions =
+            extension::member_extensions(name, Some(&link(&id)?))?;
         let indexes: Vec<_> = group
             .members()
             .filter(|member| {
@@ -1358,25 +1371,18 @@ fn a_rekey_that_changes_the_name_is_refused() -> Result<()> {
 #[test]
 fn a_rekey_makes_a_device_link_with_no_lower_number() -> Result<()> {
     use device::{sign_numbered, LinkKind, Numbered};
-    let Pair { directory: _d, mut a, gid, a_key, b_key, .. } = pair()?;
+    let Pair { directory: _d, mut a, mut b, gid, a_key, b_key } = pair()?;
     let root = a.transaction(|conn| Ok(signer_of(conn, &a_key)))?;
+    // the leaf comes by a return; its rekey makes a device link
     let back = Numbered { number: 9, kind: LinkKind::Return };
     let (mut a2, package) = device_package_with(|id| {
         sign_numbered(&root, &gid, id, back).map(Some)
     })?;
-    let welcome = a.transaction(|conn| {
-        let own = signer_of(conn, &a_key);
-        let made = change_devices(
-            conn,
-            &gid,
-            &own,
-            &a_key,
-            &b_key,
-            &[package],
-            &[],
-        )?;
+    let welcome = b.transaction(|conn| {
+        let own = signer_of(conn, &b_key);
+        let made = bring_back(conn, &gid, &own, package, usize::MAX)?;
         merge_pending(conn, &gid)?;
-        Ok(made.1.expect("welcome"))
+        Ok(made.welcome.expect("welcome"))
     })?;
     a2.vault.transaction(|conn| {
         join_device(conn, &welcome, &a2.key, &a_key, &b_key)?;
@@ -1486,3 +1492,5 @@ fn a_rekey_waits_for_a_pending_leave() -> Result<()> {
     assert_eq!(pending, (1, false));
     Ok(())
 }
+
+mod returns;

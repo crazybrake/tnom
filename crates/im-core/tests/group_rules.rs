@@ -125,6 +125,7 @@ impl Case {
             devices: &self.devices,
             most_devices: self.most_devices,
             leaves: self.leaves,
+            returned: None,
         })
     }
 }

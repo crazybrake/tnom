@@ -89,6 +89,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   direct chats.
 - [`chat_crypto/group.rs`](../crates/im-core/src/chat_crypto/group.rs):
   group commits, removals, leave proposals.
+- [`chat_crypto/bring_back.rs`](../crates/im-core/src/chat_crypto/bring_back.rs):
+  the commit that brings a person back, and its check.
 - [`chat_crypto/self_group.rs`](../crates/im-core/src/chat_crypto/self_group.rs):
   the self group of the own devices.
 - [`group/mod.rs`](../crates/im-core/src/group/mod.rs): an identity and a

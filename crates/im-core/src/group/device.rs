@@ -294,6 +294,41 @@ pub fn root_of(leaf: &LeafNode, gid: &[u8]) -> Result<MemberId> {
     Ok(link_of(leaf, gid)?.root)
 }
 
+/// A commit that adds a leaf with a return link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Return {
+    /// The person that comes back.
+    pub root: MemberId,
+    /// The number of the return link.
+    pub number: u64,
+    /// The highest number of the leaves of the root before the commit.
+    pub last: u64,
+    /// The old leaves of the root that stay after the commit.
+    pub staying: usize,
+}
+
+/// The return in a commit: the added leaf whose link has the kind
+/// `return`. The maps go from leaf to link. With more than one, it is
+/// the first by leaf key, and the rule refuses the second as one more
+/// added device.
+pub fn return_of(
+    before: &BTreeMap<MemberId, LeafLink>,
+    after: &BTreeMap<MemberId, LeafLink>,
+) -> Option<Return> {
+    let (_, added) = after
+        .iter()
+        .find(|(leaf, link)| link.returns && !before.contains_key(leaf))?;
+    let old = || before.iter().filter(|(_, link)| link.root == added.root);
+    Some(Return {
+        root: added.root.clone(),
+        number: added.number,
+        last: old().map(|(_, link)| link.number).max().unwrap_or(0),
+        staying: old()
+            .filter(|(leaf, _)| after.contains_key(leaf))
+            .count(),
+    })
+}
+
 /// One change of the leaves of a person, not of the person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceChange {
@@ -635,6 +670,37 @@ mod tests {
 
     fn set(leaves: &[u8]) -> BTreeSet<MemberId> {
         leaves.iter().map(|l| id(*l)).collect()
+    }
+
+    fn links(
+        leaves: &[(u8, u8, u64, bool)],
+    ) -> BTreeMap<MemberId, LeafLink> {
+        let link =
+            |&(leaf, root, number, returns): &(u8, u8, u64, bool)| {
+                (id(leaf), LeafLink { root: id(root), number, returns })
+            };
+        leaves.iter().map(link).collect()
+    }
+
+    #[test]
+    fn a_return_is_the_added_leaf_with_the_mark() {
+        let before =
+            links(&[(1, 1, 0, false), (2, 2, 0, false), (3, 2, 7, true)]);
+        let mut after = before.clone();
+        // a mark that is in the tree already is no return
+        assert_eq!(return_of(&before, &after), None);
+        after.extend(links(&[(4, 2, 8, false)]));
+        assert_eq!(return_of(&before, &after), None);
+        after.extend(links(&[(5, 2, 9, true)]));
+        after.remove(&id(3));
+        let found = return_of(&before, &after);
+        let wanted =
+            Return { root: id(2), number: 9, last: 7, staying: 1 };
+        assert_eq!(found, Some(wanted));
+        let after = links(&[(1, 1, 0, false), (6, 9, 9, true)]);
+        let wanted =
+            Return { root: id(9), number: 9, last: 0, staying: 0 };
+        assert_eq!(return_of(&before, &after), Some(wanted));
     }
 
     #[test]

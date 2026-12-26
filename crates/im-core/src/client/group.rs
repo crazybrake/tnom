@@ -1234,6 +1234,9 @@ pub(super) fn receive_group(
         Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
             super::transfer::lost(state, index)
         }
+        Err(error) if error.is::<chat_crypto::ReplacedByReturn>() => {
+            super::transfer::replaced(conn, chat)
+        }
         Err(error) if error.is::<rusqlite::Error>() => Err(error),
         Err(_) => Ok(()),
     }
@@ -2023,6 +2026,7 @@ impl Client {
                 // checks the device counts.
                 most_devices: 1,
                 leaves: 0,
+                returned: None,
             })
             .map_err(|_| GroupProblem::NotAllowed)?;
             let loses = current.roles.keys().any(|member| {

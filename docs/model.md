@@ -111,6 +111,7 @@ from `rules.rs`:
 | remove a person | a member with `REMOVE`; never an owner |
 | leave | each member; an owner only when it is the last member |
 | add a device leaf | only the same person (the root of the committer), with no right; in a group, a person that is a member |
+| bring a person back: one new leaf with a return link takes the place of all leaves of that person | each other member, with no right; the person is present, the number of the link is higher than the number of each of its leaves, and the commit changes nothing else; the role stays |
 | remove a device leaf | only the same person, with no right, or the leaf itself by its own proposal |
 | roles, admin rights, invitations | the rights of `roles`, `admin_rights`, `invitations` in `rules.rs` |
 
@@ -142,8 +143,10 @@ the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
 in `crates/im-core/src/chat_crypto/group.rs`: `commit` (a `Plan` of adds,
 removes, and a new group state), `leave` and `leave_all` (remove
 proposals), `commit_proposals`, `join_group`, `seal_to_member`,
-`seal_to_leaf`. in `self_group.rs`: `create_self`, `add_self_device`,
-`join_self`.
+`seal_to_leaf`. in `bring_back.rs`: `bring_back`, the commit that brings a
+person back in a direct chat or a group
+([rule](protocol.md#return-of-a-person)); no client operation uses it yet.
+in `self_group.rs`: `create_self`, `add_self_device`, `join_self`.
 
 a restored chat is not a chat of this model: `restore`
 (`client/restore.rs`) puts the history of an
@@ -155,7 +158,8 @@ and the restored chat goes.
 ## what does not exist yet
 
 - the return of a person with no own device left into the chats: part 2 of
-  the [backup](superpowers/specs/2026-12-25-profile-backup-design.md).
+  the [backup](superpowers/specs/2026-12-25-profile-backup-design.md). the
+  commit and its rule exist, the request and the answer do not.
 - a copy of the roots under the recovery key: a primary that took the role
   from a removed primary holds no roots, so it cannot link a new device
   (`DeviceProblem::NoRoots`). the recovery key exists, but it protects only

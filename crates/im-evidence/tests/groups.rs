@@ -2200,8 +2200,19 @@ fn join_request_code_is_the_same_on_both_sides() -> Result<()> {
 }
 
 #[test]
+fn a_join_note_of_64_bytes_reaches_the_approver() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, group, code) = link_group(&fixture)?;
+    let note = "a".repeat(64);
+    bob.join_with_note(&code, Some(&note))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(view(&alice, &group).requests[0].note, Some(note));
+    Ok(())
+}
+
+#[test]
 fn join_note_that_is_invalid_shows_as_no_note() -> Result<()> {
-    for note in ["a".repeat(1000), "bob\u{202e}evil".to_owned()] {
+    for note in ["a".repeat(65), "bob\u{202e}evil".to_owned()] {
         let fixture = Fixture::new()?;
         let (mut alice, mut bob, group, code) = link_group(&fixture)?;
         bob.join_with_note_unchecked(&code, Some(&note))?;
@@ -2218,7 +2229,7 @@ fn join_note_is_refused_locally_when_invalid() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob, group, code) = link_group(&fixture)?;
     let posts = fixture.shared.appends.lock().unwrap().len();
-    for note in ["", "  ", "a\u{202e}b", &"a".repeat(1000)] {
+    for note in ["", "  ", "a\u{202e}b", &"a".repeat(65)] {
         let error = bob.join_with_note(&code, Some(note)).unwrap_err();
         assert!(error.to_string().contains("invalid note"), "{error}");
     }

@@ -2,6 +2,7 @@
 //! the switch of the code warning (a setting of the profile).
 //! The link code, password, and pasted code are secrets: zeroized
 //! memory, masked fields; they go away when the window closes.
+use super::limited::{limited, MAX_FIELD};
 use super::new_chat::qr_code;
 use super::onboarding::{is_new_profile, Fields};
 use super::{buttons, layer, nothing, perform_in, sheet};
@@ -23,6 +24,7 @@ use im_app::state::Panel;
 use im_app::text::clean_text;
 use im_app::view::ViewId;
 use im_core::client::{Snapshot, TransferState};
+use im_core::group::extension::MAX_OWN_NAME;
 use std::rc::Rc;
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -108,17 +110,18 @@ impl DevicesSheet {
         cx: &mut Context<Self>,
     ) -> Self {
         let password = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_FIELD, window, cx)
                 .masked(true)
                 .placeholder("Password")
         });
         let code = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_FIELD, window, cx)
                 .masked(true)
                 .placeholder(format!("{}...", im_wire::envelope::PREFIX))
         });
         let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Name of this device")
+            limited(MAX_OWN_NAME, window, cx)
+                .placeholder("Name of this device")
         });
         let tor_line = super::tor::line_field(window, cx);
         let subscriptions = vec![
@@ -621,7 +624,7 @@ impl DevicesSheet {
                  this device.",
             ))
             .child(super::form_input(&self.code, cx))
-            .child(super::form_input(&self.name, cx))
+            .child(super::name_input(&self.name, MAX_OWN_NAME, cx))
             .child(
                 buttons(cx)
                     .when(!crate::mobile::is_phone(cx), |row| {

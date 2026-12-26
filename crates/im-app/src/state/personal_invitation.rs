@@ -39,7 +39,7 @@ impl AppState {
             );
         let valid = im_core::group::valid_title(new.name.trim())
             && new.note.as_ref().is_none_or(|note| {
-                im_core::group::extension::valid_own_name(note.trim())
+                im_core::group::extension::valid_note(note.trim())
             });
         let problem =
             problem.or((!valid).then_some("Check the name and note"));

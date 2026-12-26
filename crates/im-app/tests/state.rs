@@ -2923,3 +2923,27 @@ fn a_group_result_belongs_to_its_view_even_after_navigation() {
         Some(Ok(id)) if id == "made"));
     assert_ne!(state.view_in(owner).active.as_deref(), Some("made"));
 }
+
+#[test]
+fn a_long_note_is_refused_with_its_length() {
+    use im_core::client::NewDirect;
+    let mut state = open(vec![chat("one", "Ann")]);
+    let new =
+        |note: String| NewDirect { name: "Bob".into(), note: Some(note) };
+    // 33 Cyrillic letters are 66 bytes
+    let long = "я".repeat(33);
+    for action in [
+        Action::Contact(new(long.clone())),
+        Action::Join(secret("tnom:abc"), Some(long)),
+    ] {
+        assert!(state.dispatch(action).is_empty());
+        assert_eq!(notice(&state), "The note is too long: 66 of 64 bytes");
+        assert!(errored(&state));
+    }
+    let bad = Action::Contact(new("a\u{202e}b".into()));
+    assert!(state.dispatch(bad).is_empty());
+    assert_eq!(
+        notice(&state),
+        "The note has a character that is not allowed"
+    );
+}

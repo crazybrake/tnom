@@ -101,7 +101,7 @@ pub(crate) fn line_field(
 ) -> Entity<InputState> {
     use gpui::AppContext;
     cx.new(|cx| {
-        InputState::new(window, cx)
+        super::limited::limited(super::limited::MAX_FIELD, window, cx)
             .placeholder("obfs4 ... or webtunnel ...")
     })
 }

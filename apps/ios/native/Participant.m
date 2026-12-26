@@ -1,4 +1,5 @@
 #import "Participant.h"
+#import "LimitedField.h"
 #import "GroupCreation.h"
 #import "GroupInfo.h"
 #import "InviteSomeone.h"
@@ -356,6 +357,11 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         self.saving = YES;
         [self goBack];
     }
+}
+- (BOOL)textField:(UITextField *)field
+    shouldChangeCharactersInRange:(NSRange)range
+                replacementString:(NSString *)string {
+    return ImLimitEdit(field, range, string, 32);
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     [self saveAlias];

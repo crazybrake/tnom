@@ -609,11 +609,12 @@ the body (the bytes inside the [code envelope](#code-envelope)) is:
 
 9. a direct code (`IMINV008`, or `IMINV010` with a right) ends with the
    note of its creator: one length byte, then that many UTF-8 bytes. length
-   0 is no note. the note has the rules of an own name (1 to 64 bytes, no
-   line break). the encoder refuses an invalid note; the reader takes an
-   invalid note as no note and keeps the code usable. a group code has no
-   note. the note is a hint for the receiver: it is not authenticated and
-   it never goes to the server.
+   0 is no note. the note has the rules of a title (1 to 64 bytes, no line
+   break; a build before 2026-12-25 reads a note above 32 bytes as none).
+   the encoder refuses an invalid note; the reader takes an invalid note as
+   no note and keeps the code usable. a group code has no note. the note is
+   a hint for the receiver: it is not authenticated and it never goes to
+   the server.
 
 a person with access and an invitation left makes the code with
 `Client::create_invitation_on`: one `MakeRight` of 24 hours pays one
@@ -844,13 +845,14 @@ closed box.
 the note and the request code. a note goes only with a link code: a
 one-time code admits with no approval, so the client refuses a note for it
 (`JoinProblem::NoNoteAtOnce`) and posts nothing. the optional `note` of a
-join request follows the rules of an own name (1 to 32 bytes, the character
-rules of "own names"); the joiner checks it before any post, and the
-approver stores only a valid one. a note is not part of the group state.
-the request code is the first 72 bits of SHA-256 over `im-request-code-v1`,
-one zero byte, the group ID, and the signature key of the leaf in the key
-package; it is shown as 12 symbols of the verification code. the joiner and
-the approver both know its inputs, so they compare it on another channel.
+join request follows the rules of a title (1 to 64 bytes, the character
+rules of "own names"; a build before 2026-12-25 stores one above 32 bytes
+as none); the joiner checks it before any post, and the approver stores
+only a valid one. a note is not part of the group state. the request code
+is the first 72 bits of SHA-256 over `im-request-code-v1`, one zero byte,
+the group ID, and the signature key of the leaf in the key package; it is
+shown as 12 symbols of the verification code. the joiner and the approver
+both know its inputs, so they compare it on another channel.
 
 the refusal. a manager that rejects a request writes a sealed refusal
 through `Answer` into the answer slot of the request, with its `manage`

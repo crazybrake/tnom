@@ -448,8 +448,16 @@ fn a_note_round_trips_in_a_personal_code() {
 }
 
 #[test]
+fn a_note_has_the_limit_of_a_title() {
+    let mut direct = code();
+    direct.note = Some("я".repeat(32));
+    let read = ContactCode::decode(&direct.encode().unwrap(), NOW);
+    assert_eq!(read.unwrap().note, direct.note);
+}
+
+#[test]
 fn a_bad_note_is_refused_on_encode_and_reads_as_none() {
-    for bad in ["", "   ", "a\nb", &"x".repeat(200)] {
+    for bad in ["", "   ", "a\nb", &"x".repeat(65)] {
         let mut direct = code();
         direct.note = Some(bad.to_owned());
         assert!(direct.encode().is_err(), "{bad:?}");

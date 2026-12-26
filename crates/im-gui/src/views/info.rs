@@ -2,9 +2,10 @@
 //! verification state. Also the Status sheet of the profile.
 use super::group_info::GroupUi;
 use super::{
-    buttons, field_row, form_button, form_input, layer, perform_in, sheet,
+    buttons, field_row, form_button, layer, perform_in, sheet,
     window_layer,
 };
+use super::{limited::limited, name_input};
 use crate::bridge::Bridge;
 use crate::model::chat_menu::group_title_block;
 use crate::model::members::sections;
@@ -27,6 +28,7 @@ use im_app::text::{
 };
 use im_app::view::ViewId;
 use im_core::client::{ChatId, Setup, Verification};
+use im_core::group::extension::{MAX_OWN_NAME, MAX_TITLE};
 use im_core::group::GroupKind;
 
 pub struct InfoPanel {
@@ -82,18 +84,21 @@ impl InfoPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Chat name")
+            limited(MAX_TITLE, window, cx).placeholder("Chat name")
         });
-        let own = cx
-            .new(|cx| InputState::new(window, cx).placeholder("No name"));
-        let alias =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Alias"));
-        let link_uses = cx.new(|cx| InputState::new(window, cx));
-        let link_days = cx.new(|cx| InputState::new(window, cx));
-        let title = cx
-            .new(|cx| InputState::new(window, cx).placeholder("No title"));
+        let own = cx.new(|cx| {
+            limited(MAX_OWN_NAME, window, cx).placeholder("No name")
+        });
+        let alias = cx.new(|cx| {
+            limited(MAX_OWN_NAME, window, cx).placeholder("Alias")
+        });
+        let link_uses = cx.new(|cx| limited(8, window, cx));
+        let link_days = cx.new(|cx| limited(8, window, cx));
+        let title = cx.new(|cx| {
+            limited(MAX_TITLE, window, cx).placeholder("No title")
+        });
         let rename_field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Chat name")
+            limited(MAX_TITLE, window, cx).placeholder("Chat name")
         });
         let subscriptions = vec![
             cx.subscribe(
@@ -324,7 +329,7 @@ impl InfoPanel {
                     .child("Only on this device; empty resets"),
             )
             .child(field_row(
-                form_input(&self.rename_field, cx),
+                name_input(&self.rename_field, MAX_TITLE, cx),
                 form_button("rename-yes", cx)
                     .primary()
                     .label("Rename")
@@ -358,7 +363,7 @@ impl InfoPanel {
             .child(field_row(
                 div()
                     .debug_selector(|| "name-field".into())
-                    .child(form_input(&self.name, cx)),
+                    .child(name_input(&self.name, MAX_TITLE, cx)),
                 form_button("rename", cx)
                     .debug_selector(|| "rename".into())
                     .label("Rename")
@@ -525,7 +530,7 @@ impl Render for InfoPanel {
                 panel.child(field_row(
                     div()
                         .debug_selector(|| "title-field".into())
-                        .child(form_input(&self.title, cx)),
+                        .child(name_input(&self.title, MAX_TITLE, cx)),
                     form_button("set-title", cx)
                         .debug_selector(|| "set-title".into())
                         .label("Set title")
@@ -541,7 +546,7 @@ impl Render for InfoPanel {
                 .child(field_row(
                     div()
                         .debug_selector(|| "own-field".into())
-                        .child(form_input(&self.own, cx)),
+                        .child(name_input(&self.own, MAX_OWN_NAME, cx)),
                     form_button("own-name", cx)
                         .debug_selector(|| "own-name".into())
                         .label("Set name")

@@ -14,7 +14,7 @@ use crate::{
             RefusalReason, LIFETIME, MAX_LINK_LIFE,
         },
         device,
-        extension::valid_own_name,
+        extension::valid_note,
         load_signer, new_identity, Change, GroupKind, GroupState,
         InviteKind, InviteRecord, LogRef, MemberId, Rights, Role,
     },
@@ -855,7 +855,7 @@ impl Client {
                                 auto: auto_admits(record),
                                 note: request
                                     .note
-                                    .filter(|note| valid_own_name(note)),
+                                    .filter(|note| valid_note(note)),
                             });
                         }
                     }

@@ -1,5 +1,6 @@
 //! The first start and unlock screens. The model is `UnlockFlow`; this
 //! file only draws it and sends the clicks to `Root`.
+use super::limited::{limited, MAX_FIELD};
 use super::root::Root;
 use super::theme;
 use crate::model::unlock::{strength, Screen, UnlockFlow};
@@ -14,6 +15,7 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Sizable, Size};
 use im_app::onboard;
 use im_core::client::Snapshot;
+use im_core::group::extension::MAX_OWN_NAME;
 use std::sync::{Arc, LazyLock};
 use zeroize::Zeroizing;
 
@@ -42,15 +44,17 @@ pub struct Fields {
 impl Fields {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         let masked = |window: &mut Window, cx: &mut App| {
-            cx.new(|cx| InputState::new(window, cx).masked(true))
+            cx.new(|cx| limited(MAX_FIELD, window, cx).masked(true))
         };
         let plain = |window: &mut Window, cx: &mut App, hint: &str| {
             let hint = hint.to_owned();
-            cx.new(|cx| InputState::new(window, cx).placeholder(hint))
+            cx.new(|cx| limited(MAX_FIELD, window, cx).placeholder(hint))
         };
         Self {
             main: masked(window, cx),
-            name: plain(window, cx, "Phone"),
+            name: cx.new(|cx| {
+                limited(MAX_OWN_NAME, window, cx).placeholder("Phone")
+            }),
             endpoint: plain(window, cx, "host:port"),
             pin: plain(window, cx, "TLS pin"),
             enrollment: masked(window, cx),
@@ -212,7 +216,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         }
         Screen::LinkName => {
             column = column
-                .child(super::form_input(&root.fields.name, cx))
+                .child(super::name_input(
+                    &root.fields.name,
+                    MAX_OWN_NAME,
+                    cx,
+                ))
                 .child(submit_button(cx));
         }
         Screen::LinkSas => {

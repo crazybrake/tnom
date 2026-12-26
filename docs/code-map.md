@@ -359,6 +359,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   [`group_info.rs`](../crates/im-gui/src/views/group_info.rs),
   [`verify.rs`](../crates/im-gui/src/views/verify.rs): the Info panel, its
   group part, the verification sheet.
+- [`views/limited.rs`](../crates/im-gui/src/views/limited.rs): text fields
+  with a limit, and the cut of a paste.
 - [`views/new_chat.rs`](../crates/im-gui/src/views/new_chat.rs): the "+
   New" menu, the contact code and its QR code.
 - [`views/new_chat/servers.rs`](../crates/im-gui/src/views/new_chat/servers.rs):
@@ -452,6 +454,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   token/view-bound group creation, alias actions, and invitation output.
 - [native personal invitation](../crates/im-gui/src/views/root/participant/invitation.rs):
   view/token-bound personal code output and pinned server validation.
+- [limit of a native field](../apps/ios/native/LimitedField.h): stops keys
+  and cuts a paste at the limit.
 - [native Invite someone](../apps/ios/native/InviteSomeone.m) and
   [interface](../apps/ios/native/InviteSomeone.h): full-screen invitation
   form, server choice, retained fields, kind, and QR/Copy/Share navigation.

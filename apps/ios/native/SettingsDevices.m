@@ -320,6 +320,9 @@ static NSString *Registration(NSDictionary *device) {
     if ([self.owner run:@{@"op":@"begin_remove",@"leaf":leaf}])
         [self.owner show:@"authorize"];
 }
+- (NSUInteger)limitOf:(UITextField *)field {
+    return field == self.deviceName ? 32 : [super limitOf:field];
+}
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     if (field == self.password) [self submitPassword];
     else if (field == self.code || field == self.deviceName)

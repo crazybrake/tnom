@@ -348,8 +348,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `create_invitation(_on)`; the name (`valid_title`, not empty) is the
   `label` of the chat of the creator, checked before anything is made on
   the server. `ContactCode.note` (`group/contact.rs`) ends the body of
-  `IMINV008` and `IMINV010` (u8 length, UTF-8; `valid_own_name`; an invalid
-  note reads as none). `preview_code` gives it in
+  `IMINV008` and `IMINV010` (u8 length, UTF-8; `valid_note`, at most 64
+  bytes; an invalid note reads as none). `preview_code` gives it in
   `CodePreview::Direct.note`; `Client::join` makes the label of the
   receiver chat from it, else no label. the "new chat" fallback is for old
   profiles only. terminal: `/contact [access] NAME [| NOTE]`
@@ -362,7 +362,20 @@ change. the state is of 2026-11-21. the file of each module is in the
   `a_note_round_trips_in_a_direct_code`,
   `a_note_round_trips_in_a_personal_code`; `im-app/tests/commands.rs`
   `contact_takes_a_name_and_a_note`; `im-gui`
-  `new_chat_asks_for_a_name_first`.
+  `new_chat_asks_for_a_name_first`. a field takes no text above its limit:
+  `limited` stops keys and `cut_paste` cuts a paste at a whole character
+  (`im-gui/src/views/limited.rs`, used through `name_input`); a field with
+  no smaller limit has 64 KiB. native iOS fields use `ImLimitEdit`
+  (`apps/ios/native/LimitedField.h`). a paste that makes a message above
+  32768 bytes is refused with a reason (`Composer::too_long`, not in the
+  native iOS composer). `typed_problem` (`im-app/src/text.rs`) gives the
+  reason for a character that is not allowed, and in the terminal also for
+  the length. tests: `a_field_takes_no_more_than_its_limit`,
+  `a_bad_join_note_keeps_the_sheet_and_the_text`,
+  `a_paste_above_the_limit_of_a_message_is_refused`,
+  `a_long_note_is_refused_with_its_length` (`im-app/tests/state.rs`),
+  `testLimitedFieldCutsAPasteAtAWholeCharacter`, and
+  `testInvitationNoteStopsAtItsLimit`.
 - screens of a personal invitation: `/contact access`
   (`Action::ContactAccess`, `Command::CreateInvitation`,
   `Client::create_invitation_on` on the selected server,
@@ -1064,6 +1077,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `the_match_of_the_line_stays_in_the_list`), `im-tui/tests/keys.rs`
   (`tab_and_shift_tab_complete`), and `im-tui/src/app.rs`
   (`tab_goes_through_the_matches_of_each_argument`).
+- the own name of a sender goes on in the next line of the bubble and is
+  never cut: its end can hold the mark "!" of a name that another member
+  uses (`views/feed.rs`, `a_long_own_name_stays_in_the_bubble`).
 - a sent text shows at once: `AppState::send` clears the composer and adds
   the text to its chat as a queued own message (`WaitingSend`, ID
   `waiting-N`); each new snapshot keeps it until `Event::Sent` comes, and

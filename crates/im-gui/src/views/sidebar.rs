@@ -145,8 +145,10 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search = cx.new(|cx| {
+            super::limited::limited(super::limited::MAX_FIELD, window, cx)
+                .placeholder("Search")
+        });
         let subscriptions = vec![
             cx.observe(&bridge, |this, _, cx| this.refresh(false, cx)),
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {

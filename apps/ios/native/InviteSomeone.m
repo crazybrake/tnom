@@ -1,5 +1,6 @@
 #import <CoreImage/CoreImage.h>
 #import "InviteSomeone.h"
+#import "LimitedField.h"
 
 @interface ImInviteField : UITextField
 @property(nonatomic, weak) UIViewController *page;
@@ -410,7 +411,7 @@
                                               max:64] &&
                                      [self valid:self.noteInput.text
                                          required:NO
-                                              max:32] &&
+                                              max:64] &&
                                      ![self problem:self.selected]));
     self.nameInput.enabled = !self.busy && !self.code;
     self.noteInput.enabled = !self.busy && !self.code;
@@ -501,6 +502,11 @@
     CGRect rect = [field convertRect:field.bounds toView:self.table];
     [self.table scrollRectToVisible:CGRectInset(rect, 0, -8) animated:YES];
 }
+- (BOOL)textField:(UITextField *)field
+    shouldChangeCharactersInRange:(NSRange)range
+                replacementString:(NSString *)string {
+    return ImLimitEdit(field, range, string, 64);
+}
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [self primary];
     return NO;
@@ -536,8 +542,8 @@
         return reason;
     if (![self valid:self.nameInput.text required:YES max:64])
         return @"Enter a short name for the recipient.";
-    if (![self valid:self.noteInput.text required:NO max:32])
-        return @"Use a shorter recipient note.";
+    if (![self valid:self.noteInput.text required:NO max:64])
+        return @"The note is too long: at most 64 bytes.";
     return self.withAccess ? @"Gives the recipient server access and a "
                              @"private chat. Uses one server invitation."
                            : @"Creates a private chat. Does not give the "

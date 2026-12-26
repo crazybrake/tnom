@@ -10,12 +10,14 @@ use std::collections::BTreeMap;
 /// The private-range MLS extension type of `im.group.v2`.
 pub const EXTENSION_TYPE: u16 = 0xF0A2;
 const VERSION: u16 = 2;
-const MAX_TITLE: usize = 64;
+/// The limit of a title and of a note, in UTF-8 bytes.
+pub const MAX_TITLE: usize = 64;
 /// The private-range MLS leaf extension type of `im.member.v1`.
 pub const MEMBER_EXTENSION_TYPE: u16 = 0xF0A3;
 // Version two remains reserved for the experimental revisioned writer.
 const MEMBER_VERSION: u16 = 1;
-const MAX_OWN_NAME: usize = 32;
+/// The limit of an own name, an alias, and a device name.
+pub const MAX_OWN_NAME: usize = 32;
 
 /// A name readable by deployed clients, with optional device ordering.
 /// Another person cannot rewrite this leaf and drop its revision.
@@ -228,6 +230,12 @@ impl GroupState {
 /// rules of a title and is shorter.
 pub fn valid_own_name(name: &str) -> bool {
     valid_title(name) && name.len() <= MAX_OWN_NAME
+}
+
+/// The note of a direct code or of a join request: the rules of a
+/// title. Builds before 2026-12-25 read a note above 32 bytes as none.
+pub fn valid_note(note: &str) -> bool {
+    valid_title(note)
 }
 
 /// The leaf extensions for an own name; none removes it.

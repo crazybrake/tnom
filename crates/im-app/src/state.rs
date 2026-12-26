@@ -1131,6 +1131,10 @@ impl AppState {
         new: im_core::client::NewDirect,
         invitation: bool,
     ) -> Vec<Command> {
+        if let Some(problem) = crate::text::new_direct_problem(&new) {
+            self.fail(problem);
+            return Vec::new();
+        }
         if !self.selected_creation_server(id, invitation) {
             return Vec::new();
         }
@@ -2289,6 +2293,12 @@ impl AppState {
                 return self.create_direct_on(id, new, true);
             }
             Action::Contact(new) => {
+                if let Some(problem) =
+                    crate::text::new_direct_problem(&new)
+                {
+                    self.fail(problem);
+                    return Vec::new();
+                }
                 if self.ambiguous_creation_server() || self.no_access() {
                     return Vec::new();
                 }
@@ -2299,6 +2309,12 @@ impl AppState {
                 return vec![Command::CreateContact(new)];
             }
             Action::ContactAccess(new) => {
+                if let Some(problem) =
+                    crate::text::new_direct_problem(&new)
+                {
+                    self.fail(problem);
+                    return Vec::new();
+                }
                 if self.ambiguous_creation_server()
                     || self.no_access()
                     || self.no_invitation()
@@ -2312,6 +2328,12 @@ impl AppState {
                 return vec![Command::CreateInvitation(new)];
             }
             Action::Join(code, note) => {
+                if let Some(problem) = note.as_deref().and_then(|note| {
+                    crate::text::typed_problem("note", note)
+                }) {
+                    self.fail(problem);
+                    return Vec::new();
+                }
                 self.action_pending = true;
                 // a voucher in the code field gives access to its server;
                 // it has no note.

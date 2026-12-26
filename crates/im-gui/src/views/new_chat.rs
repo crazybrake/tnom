@@ -1,6 +1,8 @@
 //! The chat list's plus menu, its forms, and the generated invitation.
 //! Codes stay in zeroized memory here.
 mod servers;
+use super::limited::{limited, MAX_FIELD};
+use super::name_input;
 use super::onboarding::Fields;
 use super::{
     buttons, form_button, form_input, layer, nothing, perform_in,
@@ -27,11 +29,12 @@ use im_app::action::Action;
 use im_app::commands::invitation_code;
 use im_app::state::Panel;
 use im_app::text::preview_line;
+use im_app::text::typed_problem;
 use im_app::view::ViewId;
 use im_core::client::{
     preview_code, AccessProblem, CodePreview, NewDirect,
 };
-use im_core::group::extension::valid_own_name;
+use im_core::group::extension::{valid_note, MAX_TITLE};
 use im_core::group::valid_title;
 use std::rc::Rc;
 use zeroize::Zeroizing;
@@ -96,23 +99,23 @@ impl NewChat {
         cx: &mut Context<Self>,
     ) -> Self {
         let field = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_FIELD, window, cx)
                 .masked(true)
                 .placeholder(format!("{}...", im_wire::envelope::PREFIX))
         });
         let title = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Group title")
+            limited(MAX_TITLE, window, cx).placeholder("Group title")
         });
         let note = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_TITLE, window, cx)
                 .placeholder("Note for the approver (optional)")
         });
         let chat_name = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_TITLE, window, cx)
                 .placeholder("Chat name, only on this device")
         });
         let chat_note = cx.new(|cx| {
-            InputState::new(window, cx)
+            limited(MAX_TITLE, window, cx)
                 .placeholder("Note for the receiver (optional)")
         });
         let subscriptions = vec![
@@ -166,10 +169,12 @@ impl NewChat {
             cx.subscribe_in(
                 &note,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
                         this.accept(window, cx)
                     }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 },
             ),
         ];
@@ -551,13 +556,28 @@ impl NewChat {
         cx.notify();
     }
 
+    /// The problem of the shown note of a join; the text stays in its
+    /// field.
+    fn join_note_problem(&self, cx: &App) -> Option<String> {
+        let typed;
+        let code = if crate::mobile::is_phone(cx) {
+            self.phone_join_code.as_deref().map_or("", String::as_str)
+        } else {
+            typed = invitation_code(&Fields::peek(&self.field, cx));
+            typed.as_str()
+        };
+        note_shown(code)
+            .then(|| typed_problem("note", &self.note.read(cx).value()))
+            .flatten()
+    }
+
     /// The name and the note of the sheet, or None while Create is off.
     fn new_chat_input(&self, cx: &App) -> Option<NewDirect> {
         self.creation_server(cx).ok()?;
         let name = self.chat_name.read(cx).value().trim().to_owned();
         let note = self.chat_note.read(cx).value().trim().to_owned();
-        let ok = valid_title(&name)
-            && (note.is_empty() || valid_own_name(&note));
+        let ok =
+            valid_title(&name) && (note.is_empty() || valid_note(&note));
         ok.then(|| NewDirect {
             name,
             note: (!note.is_empty()).then_some(note),
@@ -677,7 +697,7 @@ impl NewChat {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.joining {
+        if !self.joining || self.join_note_problem(cx).is_some() {
             return;
         }
         let code = if crate::mobile::is_phone(cx) {
@@ -962,7 +982,9 @@ impl NewChat {
             typed_code = invitation_code(&Fields::peek(&self.field, cx));
             typed_code.as_str()
         };
-        let valid = !phone || preview_code(code).is_ok();
+        let note_problem = self.join_note_problem(cx);
+        let valid = (!phone || preview_code(code).is_ok())
+            && note_problem.is_none();
         let group = note_shown(code);
         let line = preview_line(code);
         let title =
@@ -987,8 +1009,13 @@ impl NewChat {
             .children(group.then(|| {
                 div()
                     .debug_selector(|| "join-note".into())
-                    .child(form_input(&self.note, cx))
+                    .child(name_input(&self.note, MAX_TITLE, cx))
             }))
+            .children(
+                note_problem.map(|text| {
+                    field_problem("join-note-problem", text, cx)
+                }),
+            )
             .child(
                 buttons(cx)
                     .when(!phone, |row| {
@@ -1028,6 +1055,19 @@ impl NewChat {
     }
 }
 
+/// The reason under the fields of a sheet whose button is off.
+fn field_problem(
+    name: &'static str,
+    text: String,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .debug_selector(move || name.into())
+        .text_sm()
+        .text_color(cx.theme().danger)
+        .child(text)
+}
+
 impl NewChat {
     fn chat_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -1035,9 +1075,15 @@ impl NewChat {
         let server = " on the selected server";
         let ready = self.new_chat_input(cx).is_some();
         let title = if phone { "Invite someone" } else { "New chat" };
+        let name_problem =
+            typed_problem("chat name", &self.chat_name.read(cx).value())
+                .map(|text| field_problem("chat-name-problem", text, cx));
+        let note_problem =
+            typed_problem("note", &self.chat_note.read(cx).value())
+                .map(|text| field_problem("chat-note-problem", text, cx));
         let card = sheet(title, cx).when(phone, |card| {
-            card.child(form_input(&self.chat_name, cx))
-                .child(form_input(&self.chat_note, cx))
+            card.child(name_input(&self.chat_name, MAX_TITLE, cx))
+                .child(name_input(&self.chat_note, MAX_TITLE, cx))
                 .child(self.invitation_choice(cx))
         });
         let card = card
@@ -1049,12 +1095,18 @@ impl NewChat {
                  note before the chat starts. The code is made{server}."
             ),
                 ))
-                .child(form_input(&self.chat_name, cx))
-                .child(form_input(&self.chat_note, cx))
+                .child(name_input(&self.chat_name, MAX_TITLE, cx))
+                .child(name_input(
+                    &self.chat_note,
+                    MAX_TITLE,
+                    cx,
+                ))
             })
+            .children(name_problem)
+            .children(note_problem)
             .child(
                 buttons(cx)
-                    .when(!crate::mobile::is_phone(cx), |row| {
+                    .when(!phone, |row| {
                         row.child(
                             form_button("chat-cancel", cx)
                                 .label("Cancel")
@@ -1163,7 +1215,7 @@ impl NewChat {
         let title = if phone { "Create group" } else { "New group" };
         let field = div()
             .debug_selector(|| "group-title-input".into())
-            .child(form_input(&self.title, cx));
+            .child(name_input(&self.title, MAX_TITLE, cx));
         let create = |cx: &Context<Self>| {
             form_button("group-create", cx)
                 .debug_selector(|| "group-create".into())
@@ -1207,7 +1259,11 @@ impl NewChat {
                 .child(field);
         }
         card = card.child(self.server_picker(compact, cx));
-        if let Some(error) = self.title_error {
+        let title_problem =
+            typed_problem("title", &self.title.read(cx).value());
+        if let Some(error) =
+            title_problem.or(self.title_error.map(str::to_owned))
+        {
             card = card.child(
                 div()
                     .debug_selector(|| "group-title-error".into())
@@ -1838,6 +1894,66 @@ mod tests {
             bridge.read_with(cx, |bridge, _| bridge.performed.clone()),
             ["ContactAccessOn 1 Ann note from work", "ContactOn 1 Bob"]
         );
+    }
+
+    #[gpui::test]
+    fn a_field_takes_no_more_than_its_limit(cx: &mut TestAppContext) {
+        use gpui_component::input::Paste;
+        let (view, _, cx) = phone_view(cx, true);
+        choose_new_item(&view, "actions-invite", cx);
+        let note = view.read_with(cx, |view, _| view.chat_note.clone());
+        let paste = |text: String, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                note.update(cx, |field, cx| field.focus(window, cx));
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                    text,
+                ));
+                window.dispatch_action(Box::new(Paste), cx);
+            });
+            cx.run_until_parked();
+            note.read_with(cx, |field, _| field.value().to_string())
+        };
+        // a paste of megabytes puts in the part that fits
+        assert_eq!(paste("я".repeat(2_000_000), cx), "я".repeat(32));
+        // a full field takes no more, from a paste or a key
+        assert_eq!(paste("abc".into(), cx), "я".repeat(32));
+        cx.simulate_input("x");
+        let now = note.read_with(cx, |field, _| field.value().to_string());
+        assert_eq!(now, "я".repeat(32));
+        cx.simulate_keystrokes("backspace");
+        cx.simulate_input("xyz");
+        let now = note.read_with(cx, |field, _| field.value().to_string());
+        assert_eq!(now, format!("{}xy", "я".repeat(31)));
+        assert!(cx.debug_bounds("chat-note-problem").is_none());
+    }
+
+    #[gpui::test]
+    fn a_bad_join_note_keeps_the_sheet_and_the_text(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, bridge, cx) = phone_view(cx, false);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.enter_code(
+                    Some(group_code(im_core::group::InviteKind::Link)),
+                    window,
+                    cx,
+                );
+                view.note.update(cx, |f, cx| {
+                    f.set_value("a\u{202e}b", window, cx)
+                });
+                view.accept(window, cx);
+                assert!(view.joining);
+                assert_eq!(view.note.read(cx).value(), "a\u{202e}b");
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("join-note-problem").is_some());
+        assert!(bridge.read_with(cx, |b, _| b.performed.is_empty()));
     }
 
     #[gpui::test]

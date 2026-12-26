@@ -10,6 +10,7 @@ mod group_info;
 mod header;
 mod header_menu;
 mod info;
+mod limited;
 mod member_menu;
 mod new_chat;
 mod onboarding;
@@ -560,6 +561,15 @@ pub(crate) fn form_input(input: &Entity<InputState>, cx: &App) -> Input {
     Input::new(input).when(crate::mobile::is_phone(cx), |input| {
         phone_input_style(input, cx)
     })
+}
+
+/// The input of a name, a title, or a note: a paste is cut at `max`.
+pub(crate) fn name_input(
+    input: &Entity<InputState>,
+    max: usize,
+    cx: &App,
+) -> Input {
+    limited::cut_paste(form_input(input, cx), input, max)
 }
 
 fn phone_input_style<T: Styled>(input: T, cx: &App) -> T {

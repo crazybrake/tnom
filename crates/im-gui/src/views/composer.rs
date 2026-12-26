@@ -472,6 +472,12 @@ impl ComposerView {
     /// True when the paste is done here and the field must not insert
     /// the text.
     fn pasted(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let field = self.input.read(cx);
+        let kept = field.text().len() - field.selected_range().len();
+        if self.model.too_long(kept + text.len()) {
+            cx.notify();
+            return true;
+        }
         let consumed = match self.model.paste(text) {
             PasteResult::Inserted => false,
             PasteResult::LinkCode => true,

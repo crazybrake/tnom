@@ -10,7 +10,8 @@ use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
         device::{
-            sign_device, sign_link, verify_link, DeviceChange, DeviceLink,
+            link_of, sign_device, sign_link, verify_link, DeviceChange,
+            DeviceLink,
         },
         forget_signer,
         link_code::{GatewayGrant, GRANT_VERSION},
@@ -1645,6 +1646,46 @@ fn commit_group_add(
     Ok(true)
 }
 
+/// Whether the link in a package has version 2 and the chat has no own
+/// link of version 2 yet. The caps can change after the root signed the
+/// link, so the add must ask for `return-v1` again.
+fn needs_return_cap(chat: &Chat, package: Option<&Blob>) -> bool {
+    let (Some(gid), Some(package)) = (&chat.group, package) else {
+        return false;
+    };
+    chat.link_number == 0
+        && valid_package(package.data()).is_ok_and(|package| {
+            link_of(package.leaf_node(), gid)
+                .is_ok_and(|link| link.number > 0)
+        })
+}
+
+/// Whether each client of the chat reads the add of a device.
+fn add_ready(
+    conn: &Connection,
+    chat: &Chat,
+    package: Option<&Blob>,
+) -> Result<bool> {
+    Ok(devices_ready(conn, chat)?
+        && (!needs_return_cap(chat, package)
+            || chat_has(conn, chat, RETURN_V1)?))
+}
+
+/// The persons that the add of a device waits for.
+fn late_for(
+    conn: &Connection,
+    chat: &Chat,
+    package: Option<&Blob>,
+) -> Result<Vec<MemberId>> {
+    let mut late = unready_members(conn, chat)?;
+    if needs_return_cap(chat, package) {
+        late.extend(unready_for(conn, chat, RETURN_V1)?);
+        late.sort();
+        late.dedup();
+    }
+    Ok(late)
+}
+
 /// Moves each transfer of the primary one step, if it can go on now.
 /// At most one add commit waits at a time, and each add starts a
 /// pause for the others.
@@ -1675,17 +1716,18 @@ fn advance(
     for transfer in &mut transfers {
         let index = chat_of(state, &transfer.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
+        let package = transfer.package.as_ref();
         match transfer.step {
             Step::Waiting(_) if reads_only(chat) => {
                 transfer.step = Step::Waiting(WaitReason::Reader);
             }
             Step::Waiting(WaitReason::Reader)
-                if !devices_ready(conn, chat)? =>
+                if !add_ready(conn, chat, package)? =>
             {
                 transfer.step = Step::Waiting(WaitReason::OldPeer);
-                transfer.late = unready_members(conn, chat)?;
+                transfer.late = late_for(conn, chat, package)?;
             }
-            Step::Waiting(_) if devices_ready(conn, chat)? => {
+            Step::Waiting(_) if add_ready(conn, chat, package)? => {
                 if transfer.package.is_some() {
                     transfer.step = Step::Linked;
                 } else {
@@ -1699,7 +1741,7 @@ fn advance(
                 }
             }
             Step::Waiting(WaitReason::OldPeer) => {
-                transfer.late = unready_members(conn, chat)?;
+                transfer.late = late_for(conn, chat, package)?;
             }
             // Another commit took the epoch, so the add goes again.
             Step::Committing
@@ -1725,9 +1767,9 @@ fn advance(
                 };
                 if reads_only(chat) {
                     transfer.step = Step::Waiting(WaitReason::Reader);
-                } else if !devices_ready(conn, chat)? {
+                } else if !add_ready(conn, chat, Some(&package))? {
                     transfer.step = Step::Waiting(WaitReason::OldPeer);
-                    transfer.late = unready_members(conn, chat)?;
+                    transfer.late = late_for(conn, chat, Some(&package))?;
                 } else if commit_add(
                     conn,
                     &mut state.chats[index],

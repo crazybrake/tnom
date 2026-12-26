@@ -1158,6 +1158,12 @@ version 1. the root signs a leaf in two places: the `link` event for a new
 device, and the rekey of a leaf. the primary does not know the caps of a
 chat that another device made, so its own leaf there gets version 1.
 
+the caps can change between the link and the add, when a person on an older
+client joins. so the primary looks again before it commits a package with a
+link of version 2: the add waits until each other writer named `return-v1`,
+unless a leaf of the person has a number already. a rekey chooses the
+version and makes its commit in one step.
+
 a leaf without the extension is its own root, so a chat that exists does
 not change. a bad `im.device.v1` on any leaf refuses the whole commit or
 welcome. a link is bad when it does not parse, has a version other than 1

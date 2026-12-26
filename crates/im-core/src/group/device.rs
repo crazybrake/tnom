@@ -35,7 +35,9 @@ pub struct DeviceLink {
 /// What the root also signs in version 2 of a link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Numbered {
-    /// A later link of a person in a group has a higher number.
+    /// The time of the link in seconds, or more (`next_number`). Two
+    /// links that the root signs before the first add merges can have
+    /// the same number.
     pub number: u64,
     pub kind: LinkKind,
 }
@@ -92,7 +94,7 @@ impl DeviceLink {
         let wire: WireLink = serde_json::from_slice(bytes)?;
         let numbered = match (wire.version, wire.number, wire.kind) {
             (1, None, None) => None,
-            (2, Some(number), Some(kind)) => {
+            (2, Some(number), Some(kind)) if reads_numbered() => {
                 Some(Numbered { number, kind })
             }
             _ => bail!("invalid device link"),
@@ -218,6 +220,28 @@ pub fn next_number(present: u64, now: u64) -> Result<u64> {
 thread_local! {
     static ROOT_CHECKS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static OLD_LINKS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Makes the clients of this thread read links of version 1 only and
+/// name no `return-v1`, as a client of before version 2 does.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn make_old_links(on: bool) {
+    OLD_LINKS.with(|old| old.set(on));
+}
+
+/// Whether this build reads a link of version 2; false only in a test.
+pub(crate) fn reads_numbered() -> bool {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if OLD_LINKS.with(std::cell::Cell::get) {
+        return false;
+    }
+    true
 }
 
 /// The count of `link_of` calls in this thread.

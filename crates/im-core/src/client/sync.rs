@@ -481,10 +481,7 @@ impl Client {
             }
             let caps = App::Caps {
                 version: 1,
-                caps: OWN_CAPS
-                    .iter()
-                    .map(|name| (*name).to_owned())
-                    .collect(),
+                caps: own_caps().map(str::to_owned).collect(),
             };
             // A stored proposal stops a seal until its commit; a later
             // sync tries again.
@@ -506,8 +503,7 @@ impl Client {
             });
             let chat = &mut state.chats[index];
             chat.caps_sent = true;
-            chat.caps_names =
-                OWN_CAPS.iter().map(|name| (*name).to_owned()).collect();
+            chat.caps_names = own_caps().map(str::to_owned).collect();
             state.save(conn)
         })
     }
@@ -1212,7 +1208,7 @@ fn may_send(chat: &Chat) -> bool {
 fn wants_caps(state: &State, index: usize) -> bool {
     let chat = &state.chats[index];
     let sent = chat.caps_sent
-        && OWN_CAPS.iter().all(|name| chat.caps_names.contains(*name));
+        && own_caps().all(|name| chat.caps_names.contains(name));
     may_send(chat) && !sent && state.outbox.len() < MAX_OUTBOX
 }
 

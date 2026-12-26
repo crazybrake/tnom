@@ -1002,8 +1002,15 @@ pub(super) const DIRECT_ACCESS_V1: &str = "direct-access-v1";
 /// The name that says that a client reads a device link of version 2.
 pub(super) const RETURN_V1: &str = "return-v1";
 /// The names of the caps record of this build.
-pub(super) const OWN_CAPS: [&str; 4] =
+const OWN_CAPS: [&str; 4] =
     [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1, RETURN_V1];
+
+/// The names that this client gives in its caps record: `OWN_CAPS`,
+/// but a test can have a client of before `return-v1`.
+pub(super) fn own_caps() -> impl Iterator<Item = &'static str> {
+    let all = device::reads_numbered();
+    OWN_CAPS.into_iter().filter(move |name| all || *name != RETURN_V1)
+}
 
 /// The stored form of `Chat.caps`: a list of pairs, because a JSON map
 /// needs text keys. The old form, a list of persons, loads as
@@ -1059,7 +1066,7 @@ pub(super) fn caps_support(
 /// feature: a writer whose caps do not name it. For `devices-v1` also
 /// a leaf with no devices. A reader sends no caps, so only its leaf
 /// counts.
-fn unready_for(
+pub(super) fn unready_for(
     conn: &Connection,
     chat: &Chat,
     feature: &str,

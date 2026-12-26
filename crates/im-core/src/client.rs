@@ -1899,6 +1899,13 @@ impl Client {
         crate::chat_crypto::make_old_leaves(on);
     }
 
+    /// Makes the clients of this thread refuse a device link of version
+    /// 2 and name no `return-v1`, as an older client does.
+    #[cfg(feature = "test-hooks")]
+    pub fn make_old_links(on: bool) {
+        crate::group::device::make_old_links(on);
+    }
+
     /// Moves the client clock of this thread forward.
     #[cfg(feature = "test-hooks")]
     pub fn advance_clock(seconds: u64) {

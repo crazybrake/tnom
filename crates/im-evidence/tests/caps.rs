@@ -1,9 +1,11 @@
 mod common;
 
 use anyhow::Result;
-use common::devices::{contact, link, only_chat, settle};
-use common::{Fixture, Lie};
-use im_core::client::{ChatView, Client, InviteOptions};
+use common::devices::{contact, group_of, link, only_chat, settle};
+use common::{Fixture, Lie, PASSWORD};
+use im_core::client::{
+    ChatView, Client, InviteOptions, TransferProgress, TransferState,
+};
 use im_core::group::{InviteKind, MemberId, Role};
 use std::time::Duration;
 
@@ -292,5 +294,102 @@ fn a_rekey_gets_a_number() -> Result<()> {
     settle(&mut [&mut alice, &mut phone, &mut tablet, &mut bob])?;
     let last = numbers[1];
     assert_eq!(phone.link_numbers(&chat)?, [0, last, last + 1]);
+    Ok(())
+}
+
+/// Runs `work` with clients of before `return-v1`.
+fn as_old<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    Client::make_old_links(true);
+    let done = work();
+    Client::make_old_links(false);
+    done
+}
+
+#[test]
+fn a_rekey_gets_no_number_with_an_old_client() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("a2")?;
+    link(&mut alice, &mut phone, &mut [], "Phone")?;
+    let (mut bob, b) = as_old(|| contact(&fixture, &mut phone, "b"))?;
+    for _ in 0..8 {
+        sync_all(&mut [&mut alice, &mut phone])?;
+        as_old(|| bob.sync())?;
+    }
+    let chat = only_chat(&phone)?;
+    assert!(!phone.holds_root(&chat)?, "the phone changed its key");
+    assert_eq!(phone.link_numbers(&chat)?, [0, 0]);
+    phone.send(chat, "after the rekey")?;
+    phone.sync()?;
+    as_old(|| bob.sync())?;
+    assert_eq!(incoming(&bob, &b), ["after the rekey"]);
+    Ok(())
+}
+
+#[test]
+fn an_old_client_that_joins_after_the_link_stops_the_add() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    alice.set_link_pause(Duration::ZERO);
+    let mut bob = fixture.client("b")?;
+    let group = group_of(&mut [&mut alice, &mut bob])?.remove(0);
+    let mut phone = fixture.client("a2")?;
+    let code = alice.link_device(PASSWORD)?;
+    phone.join_device(&code, "Phone")?;
+    alice.sync()?;
+    alice.confirm_link(true)?;
+    let progress = |alice: &Client| -> Result<Option<TransferProgress>> {
+        let transfers = alice.snapshot()?.transfers;
+        Ok(transfers.first().map(|transfer| transfer.progress))
+    };
+    for _ in 0..8 {
+        alice.sync()?;
+        if progress(&alice)? == Some(TransferProgress::Linked) {
+            break;
+        }
+        phone.sync()?;
+    }
+    assert_eq!(progress(&alice)?, Some(TransferProgress::Linked));
+
+    // the root signed version 2; now carol joins with an old client
+    let mut carol = fixture.client("c")?;
+    let code = alice.create_invite(group.clone(), once())?;
+    let c_group = as_old(|| carol.join(&code))?;
+    let rounds = |alice: &mut Client,
+                  phone: &mut Client,
+                  bob: &mut Client,
+                  carol: &mut Client| {
+        for _ in 0..8 {
+            sync_all(&mut [&mut *alice, &mut *phone, &mut *bob])?;
+            as_old(|| carol.sync())?;
+        }
+        anyhow::Ok(())
+    };
+    rounds(&mut alice, &mut phone, &mut bob, &mut carol)?;
+    assert!(alice.chat_has(&group, "devices-v1")?);
+    assert!(!alice.chat_has(&group, "return-v1")?);
+    alice.send(group.clone(), "to all")?;
+    rounds(&mut alice, &mut phone, &mut bob, &mut carol)?;
+    assert_eq!(incoming(&carol, &c_group), ["to all"]);
+    assert_eq!(alice.link_numbers(&group)?, [0]);
+    let transfers = alice.snapshot()?.transfers;
+    let carol_id = carol.root_of_chat(&c_group)?;
+    let members = chat(&alice, &group).members;
+    let member = members.iter().find(|one| one.id == carol_id).unwrap();
+    assert_eq!(
+        transfers[0].state,
+        TransferState::OldPeer(member.name.clone())
+    );
+
+    // carol updates: its caps record goes again, and the add goes on
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    assert!(alice.chat_has(&group, "return-v1")?);
+    assert!(alice.snapshot()?.transfers.is_empty());
+    assert_eq!(alice.link_numbers(&group)?.len(), 2);
+    phone.send(only_chat(&phone)?, "from the phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    let texts = incoming(&carol, &c_group);
+    assert_eq!(texts, ["to all", "from the phone"]);
     Ok(())
 }

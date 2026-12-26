@@ -2184,7 +2184,10 @@ protocol, stored state, or live acceptance marks.
   highest own number. tests: `group/device.rs`,
   `a_rekey_makes_a_device_link_with_no_lower_number` in
   `chat_crypto/tests.rs`, `a_chat_with_an_old_client_gets_old_links` and
-  `a_rekey_gets_a_number` in `im-evidence/tests/caps.rs`,
+  `a_rekey_gets_a_number`, `a_rekey_gets_no_number_with_an_old_client`, and
+  `an_old_client_that_joins_after_the_link_stops_the_add` in
+  `im-evidence/tests/caps.rs` (`Client::make_old_links` makes a client of
+  before version 2; `add_ready` in `client/transfer.rs` holds the add),
   `the_copy_has_the_highest_number_of_the_own_links` in
   `im-evidence/tests/backup.rs`.
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device change

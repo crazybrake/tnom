@@ -2,9 +2,10 @@
 
 ## status
 
-detailed design of part 2 of the
-[profile backup](2026-12-25-profile-backup-design.md), 2026-12-26. a draft
-for review: no plan and no code.
+design of part 2 of the
+[profile backup](2026-12-25-profile-backup-design.md), 2026-12-26,
+accepted. the [plan](../plans/2026-12-26-backup-part-2.md) waits for its
+review; no code.
 
 ## goal
 

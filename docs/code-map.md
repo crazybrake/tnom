@@ -55,6 +55,9 @@ iOS). `im-app` uses `im-server` only in its tests.
   the client and the server.
 - [`client/backup.rs`](../crates/im-core/src/client/backup.rs): the content
   of an archive, and the chats of an earlier backup in the vault
+- [`client/backup_state.rs`](../crates/im-core/src/client/backup_state.rs):
+  the backup keys and folder of a device, the reminders, and the events
+  between own devices
 - [`backup/file.rs`](../crates/im-core/src/backup/file.rs): the format of
   an archive file: the header and the sealed parts
 - [`backup/words.rs`](../crates/im-core/src/backup/words.rs): the recovery
@@ -227,6 +230,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   terminal types.
 - [`state.rs`](../crates/im-app/src/state.rs): `State`, phases, panels,
   notices, and caller-bound asynchronous invitation output.
+- [`backup.rs`](../crates/im-app/src/backup.rs): writes the archives in a
+  thread and keeps the last two files
 - [`action.rs`](../crates/im-app/src/action.rs): `Action`, each user
   operation.
 - [`commands.rs`](../crates/im-app/src/commands.rs): slash commands, their

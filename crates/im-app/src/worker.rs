@@ -1,7 +1,10 @@
+use crate::backup::Backups;
 use crate::tor::{SleepWatch, Tor, TorFactory};
 use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
-use im_core::client::{Appearance, AppearanceField, WatchPlan};
+use im_core::client::{
+    Appearance, AppearanceField, BackupView, WatchPlan,
+};
 use im_core::vault::{profile_exists, NotAProfile};
 use im_core::{
     client::{check_bridges, vault_bridges, Bridges},
@@ -225,6 +228,12 @@ pub enum Command {
     /// The Tor bridges of the profile. Before a profile opens they are
     /// kept for it and its first connection.
     SetBridges(Bridges),
+    /// A recovery key that the person wrote down.
+    RecoveryKey(im_core::backup::RecoveryKey),
+    BackupFolder(PathBuf),
+    BackupNow,
+    /// The person does not want a recovery key or an archive now.
+    BackupLater,
 }
 
 pub enum Event {
@@ -300,6 +309,8 @@ pub enum Event {
     Tor(TorStatus),
     /// The Tor bridges of the profile, after an unlock or a change.
     Bridges(Bridges),
+    /// The state of the backups, after an unlock and when it changed.
+    Backup(BackupView),
     Stopped,
 }
 
@@ -1336,6 +1347,19 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.ask_history()?;
             Event::Changed("Older messages asked for", client.snapshot()?)
         }
+        Command::RecoveryKey(key) => {
+            client.set_recovery_key(&key)?;
+            return Ok(None);
+        }
+        Command::BackupFolder(folder) => {
+            client.set_backup_folder(&folder)?;
+            return Ok(None);
+        }
+        Command::BackupLater => {
+            client.backup_later()?;
+            return Ok(None);
+        }
+        Command::BackupNow => return Ok(None),
         Command::Quit => return Ok(Some(Event::Stopped)),
         // the run loop keeps the bridges; it needs the Tor of the worker
         Command::SetBridges(_) => return Ok(None),
@@ -1509,6 +1533,7 @@ fn run(
     let mut down_retry: Option<Instant> = None;
     let mut failed = false;
     let mut asked = true;
+    let mut backups = Backups::default();
     loop {
         // Finish local commands already in the channel before starting
         // network work for a batch of outgoing messages.
@@ -1524,6 +1549,14 @@ fn run(
         }
         let idle = matches!(received, Err(RecvTimeoutError::Timeout));
         asked |= received.is_ok();
+        let mut look = received.is_ok();
+        match &received {
+            Ok(Command::RecoveryKey(_) | Command::BackupFolder(_)) => {
+                backups.check_now();
+            }
+            Ok(Command::BackupNow) => backups.write_now(),
+            _ => {}
+        }
         let mut woken = false;
         let wakes: Vec<Wake> = watchers.wakes().try_iter().collect();
         for wake in wakes {
@@ -1733,6 +1766,7 @@ fn run(
             }
             Ok(Command::Lock) => {
                 reconnecting = None;
+                backups.stop();
                 tor.close();
                 network_active = true;
                 watchers.stop();
@@ -1752,6 +1786,7 @@ fn run(
                     send_reads(client);
                 }
                 tracing::info!("stop");
+                backups.stop();
                 tor.close();
                 let _ = events.send(Event::Stopped);
                 return;
@@ -1883,6 +1918,7 @@ fn run(
         {
             send_waiting_for_sync = false;
             asked = false;
+            look = true;
             if let Some(client) = client.as_mut() {
                 let _ = client.background_connections(true);
                 let started = Instant::now();
@@ -1992,11 +2028,20 @@ fn run(
             }
             last_sync = Instant::now();
         }
+        if let Some(client) = client.as_mut() {
+            look |= backups.step(client);
+            let news = if look { backups.news(client) } else { None };
+            if let Some(view) = news {
+                if events.send(Event::Backup(view)).is_err() {
+                    return;
+                }
+            }
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use im_core::{client::Bridges, mailbox::TorNotReady};
     use im_core::{
@@ -2009,6 +2054,47 @@ mod tests {
     use std::sync::{atomic::Ordering::SeqCst, Arc, Mutex};
 
     const PASSWORD: &[u8] = b"synthetic worker password";
+
+    #[test]
+    fn a_new_key_and_a_folder_give_an_archive() {
+        let (root, alice, _bob, _) = pair();
+        drop(alice);
+        let folder = tempfile::tempdir().unwrap();
+        let (commands, events) = spawn().unwrap();
+        let next = |wanted: &dyn Fn(&BackupView) -> bool| loop {
+            let event = events.recv_timeout(Duration::from_secs(15));
+            if let Event::Backup(view) = event.unwrap() {
+                if wanted(&view) {
+                    break view;
+                }
+            }
+        };
+        commands
+            .send(Command::Unlock {
+                path: root.path().join("a"),
+                password: String::from_utf8(PASSWORD.to_vec())
+                    .unwrap()
+                    .into(),
+                setup: None,
+            })
+            .unwrap();
+        next(&|view| view.offer && !view.key);
+        let key = im_core::backup::RecoveryKey::generate().unwrap();
+        commands.send(Command::RecoveryKey(key)).unwrap();
+        next(&|view| view.key && !view.offer);
+        let path = folder.path().to_owned();
+        commands.send(Command::BackupFolder(path)).unwrap();
+        next(&|view| view.last.is_some() && !view.due);
+        let files = || std::fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!(files(), 1);
+        commands.send(Command::BackupNow).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while files() < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(files(), 2);
+        commands.send(Command::Quit).unwrap();
+    }
 
     #[test]
     fn lock_releases_the_vault_and_keeps_the_last_draft() {
@@ -3540,7 +3626,7 @@ mod tests {
         }
     }
 
-    fn pair() -> (tempfile::TempDir, Client, Client, ChatId) {
+    pub(crate) fn pair() -> (tempfile::TempDir, Client, Client, ChatId) {
         pair_at("127.0.0.1:1")
     }
 

@@ -2,6 +2,7 @@ mod adopt;
 mod appearance;
 mod asks;
 mod backup;
+mod backup_state;
 mod chain;
 mod delete;
 mod devices;
@@ -30,6 +31,7 @@ pub use appearance::{
 };
 pub use asks::{AccessFailure, AskEnd, AskView, ASK_LIFE};
 pub use backup::ArchiveJob;
+pub use backup_state::{BackupProblem, BackupView};
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{
     AccessProblem, GatewayId, GatewayProblem, ServerKey,

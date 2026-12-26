@@ -122,6 +122,11 @@ pub struct ArchiveJob {
 }
 
 impl ArchiveJob {
+    /// The time of the state in the archive.
+    pub fn made_at(&self) -> u64 {
+        self.made_at
+    }
+
     /// Writes the whole file and gives the output back.
     pub fn write<W: Write>(self, out: W) -> Result<W> {
         let state = &self.state;

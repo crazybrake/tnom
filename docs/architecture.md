@@ -334,6 +334,14 @@ for each open profile:
   client hears news within about a second after a restart of its server. at
   lock the worker stops the watchers; a stop waits at most one `watch`, in
   the watcher thread.
+- the archives (`Backups`, `crates/im-app/src/backup.rs`): after an unlock,
+  each hour, and after a new key or folder, the worker looks if an archive
+  is due (7 days). it takes a shared copy of the state
+  (`Client::archive_job`), and a thread `backup` writes the file, so the
+  worker and the sync go on. at most one is written at a time. a lock sets
+  a stop flag and waits at most 2 s for the thread to remove its unfinished
+  file. a failure stands in `Event::Backup`, and the next try comes after
+  an hour.
 - two profile notices travel in the `Snapshot`: `self_log_closed` (the self
   log refuses this device on 3 reads in a row; `OwnDevices::self_refusals`
   counts at most once for each read of the self log, and a good append or
@@ -655,6 +663,7 @@ before `watch-v1`, within about one second plus the round trips.
 | the sync pass | on a wake; 1 s after a command; 300 s heartbeat | `HEARTBEAT`, `POLL_EVERY`, `worker.rs` |
 | the sync pass with no `watch-v1` | each 1 s | `POLL_EVERY`, `worker.rs` |
 | the pause of a watcher | 1 s, doubled up to 5 s, and up to a fifth more | `FIRST_BACKOFF`, `MAX_BACKOFF`, `watcher.rs` |
+| an archive of the profile | each 7 days, looked at each hour | `WEEK`, `backup_state.rs`; `CHECK_EVERY`, `im-app/src/backup.rs` |
 | the stop of a Tor | waits for its tasks at most 5 s | `STOP_WAIT`, `im-tor/src/lib.rs` |
 
 the access limits (chat budget, invitations, daily registrations, token

@@ -164,8 +164,22 @@ no step. the server tables of `tnomd` have a version of their own (see
 
 ## archive of a profile
 
-status: the recovery key and the file format exist
-(`crates/im-core/src/backup/`); no client writes an archive yet.
+status: the core and the worker write archives; no screen makes a recovery
+key or picks a folder yet, and no client restores one.
+
+the vault record `backup` (`client/backup_state.rs`) holds the archive key,
+the key ID, on the primary also the key of the roots, the folder, the times
+of the last archives, the answer "later", and the names of the files that
+this device wrote. it never holds the recovery key or its words.
+
+a device writes an archive when its last one in the folder is 7 days old.
+the name is `tnom-YYYY-MM-DD-KEYID.tnombackup`, with `-2` before the
+extension for a second file of a day. the file is written under a temporary
+name (`.NAME-PID.part`, mode 0600), synced, read back in full, and then
+renamed. the device then keeps its last two files of this key and removes
+its older ones; it never removes a file that it did not write. it does not
+make a folder that is not there. a process that ends by force can leave a
+`.part` file.
 
 the recovery key is 32 random bytes `R`, shown as 24 words of the BIP 39
 English list (256 bits and 8 bits of their SHA-256, 11 bits for each word).

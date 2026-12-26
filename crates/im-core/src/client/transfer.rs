@@ -112,6 +112,11 @@ pub(super) enum SelfApp {
     /// A commit took this device from the chat while it stays an own
     /// device: the primary can add it again.
     Lost { version: u16, gid: Blob },
+    /// The primary gives the key of the archives, never the recovery
+    /// key or the key of the roots.
+    BackupKey { version: u16, archive: Secret, id: Blob },
+    /// An own device wrote an archive with this key at this time.
+    BackupMade { version: u16, id: Blob, at: u64 },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -252,6 +257,8 @@ impl SelfApp {
             | Self::NoteDeleted { version, .. }
             | Self::History { version, .. }
             | Self::Tokens { version, .. }
+            | Self::BackupKey { version, .. }
+            | Self::BackupMade { version, .. }
             | Self::Lost { version, .. } => *version,
         }
     }
@@ -290,7 +297,9 @@ fn accepts(
         | SelfApp::Gateway { .. }
         | SelfApp::Data { .. }
         | SelfApp::Note { .. }
-        | SelfApp::NoteDeleted { .. } => from != own,
+        | SelfApp::NoteDeleted { .. }
+        | SelfApp::BackupMade { .. } => from != own,
+        SelfApp::BackupKey { .. } => from == primary && own != primary,
         // The primary sends it; a device that removed another may too.
         SelfApp::Tokens { .. } => from != own,
         SelfApp::HistoryAsk { .. } => own == primary && from != own,
@@ -540,6 +549,12 @@ pub(super) fn receive(
                 chats,
             );
             Ok(())
+        }
+        SelfApp::BackupKey { archive, id, .. } => {
+            super::backup_state::took_key(conn, &archive, id.data())
+        }
+        SelfApp::BackupMade { id, at, .. } => {
+            super::backup_state::made(conn, id.data(), at)
         }
         SelfApp::Lost { gid, .. } => {
             brought_back(conn, state, from, gid.data())
@@ -2620,6 +2635,27 @@ pub(super) mod tests {
         state.own.as_mut().unwrap().leaf = id(3);
         assert!(!detects_loss(&state, 0));
         Ok(())
+    }
+
+    #[test]
+    fn a_backup_key_of_another_device_is_ignored() {
+        let [primary, own, other] = [1, 2, 3].map(id);
+        let key = SelfApp::BackupKey {
+            version: EVENT_VERSION,
+            archive: Secret::new(Zeroizing::new(vec![5; 32])),
+            id: Blob::new(vec![6; 8]).unwrap(),
+        };
+        assert!(accepts(&key, &primary, &own, &primary));
+        assert!(!accepts(&key, &other, &own, &primary));
+        assert!(!accepts(&key, &other, &primary, &primary));
+        assert!(!accepts(&key, &primary, &primary, &primary));
+        let made = SelfApp::BackupMade {
+            version: EVENT_VERSION,
+            id: Blob::new(vec![6; 8]).unwrap(),
+            at: 1,
+        };
+        assert!(accepts(&made, &other, &own, &primary));
+        assert!(!accepts(&made, &own, &own, &primary));
     }
 
     #[test]

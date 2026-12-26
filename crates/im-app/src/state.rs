@@ -190,6 +190,8 @@ pub struct AppState {
     pub tor: TorStatus,
     /// The Tor bridges of the profile, as the worker last told.
     pub bridges: Bridges,
+    /// The backups of the profile, as the worker last told.
+    pub backup: im_core::client::BackupView,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
     /// The self log notice showed while `self_log_closed` is on.
@@ -338,6 +340,7 @@ impl AppState {
             connection_pending: false,
             tor: TorStatus::Off,
             bridges: Bridges::Off,
+            backup: Default::default(),
             path,
             notice: None,
             notice_chat: None,
@@ -1913,6 +1916,7 @@ impl AppState {
             }
             Event::Tor(status) => self.tor = status,
             Event::Bridges(bridges) => self.bridges = bridges,
+            Event::Backup(view) => self.backup = view,
         }
     }
 

@@ -852,6 +852,7 @@ impl Client {
             if give {
                 give_tokens(&mut state);
             }
+            super::backup_state::follow_devices(conn, &mut state)?;
             let Some(own) = state.own.clone() else {
                 return state.save(conn);
             };

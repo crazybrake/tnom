@@ -1419,6 +1419,16 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    `read`, and `manage` (the transfer log and its tokens; the device gets
    no write token), `key` (32 random bytes), and `chats` (pairs of group ID
    and the count of entries that move).
+1. `backup_key`, from the primary to each other own device: `archive` (the
+   archive key, 32 bytes) and `id` (the key ID, 8 bytes) of the
+   [archive of a profile](storage.md#archive-of-a-profile). it goes once to
+   each listed device, after the self group commit that added it, and again
+   after a new recovery key. it never holds the recovery key or the key of
+   the roots. an old build ignores it.
+1. `backup_made`, from any device: `id` (the key ID) and `at` (the time in
+   seconds). this device wrote an archive; the others do not remind the
+   person for a week. a record of another key ID is skipped, and a time in
+   the future counts as now.
 
 the primary uploads the history to the transfer log in parts. a record is
 the part number (8 bytes, big endian, from 1) and the sealed part: a random

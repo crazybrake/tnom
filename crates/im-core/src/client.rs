@@ -1,6 +1,7 @@
 mod adopt;
 mod appearance;
 mod asks;
+mod backup;
 mod chain;
 mod delete;
 mod devices;
@@ -28,6 +29,7 @@ pub use appearance::{
     Appearance, AppearanceField, Colors, CHAT_CIRCLE_COUNT,
 };
 pub use asks::{AccessFailure, AskEnd, AskView, ASK_LIFE};
+pub use backup::ArchiveJob;
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{
     AccessProblem, GatewayId, GatewayProblem, ServerKey,
@@ -2304,10 +2306,7 @@ impl Client {
                 Verification::Verified
             } else if chat.candidate.is_some() {
                 Verification::KeyChanged
-            } else if chat.verified.as_ref().is_some_and(|record| {
-                Some(&record.peer) == chat.peer.as_ref()
-                    && record.own == chat.own
-            }) {
+            } else if names::compared(chat) {
                 Verification::Verified
             } else {
                 Verification::Unverified
@@ -2323,7 +2322,6 @@ impl Client {
                 Some(peer) => code(&chat.own, peer)?,
                 None => String::new(),
             };
-            let short = |member: &MemberId| hex::encode(&member.0 .0[..4]);
             let group = chat.group_state.as_ref();
             let members = group
                 .map(|group| {
@@ -2361,19 +2359,10 @@ impl Client {
                 })
                 .transpose()?
                 .unwrap_or_default();
-            let title = group
-                .filter(|group| group.kind == GroupKind::Group)
-                .map(|group| {
-                    chat.pending_commit
-                        .as_ref()
-                        .and_then(|pending| pending.title.as_ref())
-                        .unwrap_or(&group.title)
-                        .clone()
-                });
             chats.push(ChatView {
                 saved: chat.saved,
                 id: chat.id.clone(),
-                title: title.clone().unwrap_or_default(),
+                title: names::title(chat).unwrap_or_default(),
                 role: group
                     .and_then(|group| group.roles.get(&chat.own).copied()),
                 rights: group
@@ -2397,16 +2386,7 @@ impl Client {
                             names.contains(ACCESS_V1)
                         }),
                     }),
-                label: if chat.saved {
-                    saved::SAVED_LABEL.to_owned()
-                } else {
-                    chat.label.clone().or(title).unwrap_or_else(|| {
-                        chat.peer.as_ref().map_or_else(
-                            || "new chat".to_owned(),
-                            |peer| format!("peer {}", short(peer)),
-                        )
-                    })
-                },
+                label: names::shown_label(chat),
                 setup,
                 verification,
                 verification_code,

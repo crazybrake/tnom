@@ -189,6 +189,29 @@ associated data is `tnom-backup-part-v1`, the SHA-256 of the header, and
 the number of the part from 0 (8 bytes). the first plain byte is 0, or 1
 for the last part, which is empty.
 
+each other part is JSON with one key, its kind (`client/backup.rs`,
+`ArchivePart`):
+
+- `manifest`, always first: the time, the name of the device, and the
+  number of chats.
+- `chat`: the group ID, the kind, the shown name, the title, the own member
+  and the peer, the local names, own names, and aliases, and the verified
+  marks. each chat has a part of its own, so that many large groups fit.
+- `history`: a group ID and entries of its chat, the oldest first, about
+  120 KiB in one part. an entry too large for a part has a short note in
+  place of its text, as in the history move.
+
+an archive holds no root, no leaf key, no MLS state, no token (the delete
+token of an entry goes out), no server address (also not the line "You have
+access to ..."), no draft, and no deleted message. it also holds the chats
+of an earlier backup. a reader skips a field or a kind that it does not
+know.
+
+the chats of an earlier backup are in the vault under `restored/`:
+`restored/list` has the chats, each with an `id`, and `restored/ID/NUMBER`
+has the entries. they are not a part of the client state, and the setup of
+a new profile accepts them.
+
 a reader refuses a file with no last part, with data after it, or with a
 part that does not open. a file of a version above 1 is not read.
 

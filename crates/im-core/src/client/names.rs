@@ -165,6 +165,38 @@ pub(super) fn clash(chat: &Chat, member: &MemberId) -> bool {
     })
 }
 
+/// The title of a group, also one that waits in an own commit.
+pub(super) fn title(chat: &Chat) -> Option<String> {
+    let group = chat.group_state.as_ref()?;
+    (group.kind == GroupKind::Group).then(|| {
+        chat.pending_commit
+            .as_ref()
+            .and_then(|pending| pending.title.as_ref())
+            .unwrap_or(&group.title)
+            .clone()
+    })
+}
+
+/// The name of a chat in the list and in its header.
+pub(super) fn shown_label(chat: &Chat) -> String {
+    if chat.saved {
+        return super::saved::SAVED_LABEL.to_owned();
+    }
+    chat.label.clone().or_else(|| title(chat)).unwrap_or_else(|| {
+        chat.peer.as_ref().map_or_else(
+            || "new chat".to_owned(),
+            |peer| format!("peer {}", hex::encode(&peer.0 .0[..4])),
+        )
+    })
+}
+
+/// The person compared the code of the present peer.
+pub(super) fn compared(chat: &Chat) -> bool {
+    chat.verified.as_ref().is_some_and(|record| {
+        Some(&record.peer) == chat.peer.as_ref() && record.own == chat.own
+    })
+}
+
 fn label(chat: &Chat) -> String {
     chat.label.clone().unwrap_or_else(|| {
         chat.group_state

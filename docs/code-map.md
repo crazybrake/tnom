@@ -53,6 +53,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   product names.
 - [`paths.rs`](../crates/im-core/src/paths.rs): default profile places of
   the client and the server.
+- [`client/backup.rs`](../crates/im-core/src/client/backup.rs): the content
+  of an archive, and the chats of an earlier backup in the vault
 - [`backup/file.rs`](../crates/im-core/src/backup/file.rs): the format of
   an archive file: the header and the sealed parts
 - [`backup/words.rs`](../crates/im-core/src/backup/words.rs): the recovery

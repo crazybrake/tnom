@@ -1124,10 +1124,12 @@ pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
     if record_get::<serde_json::Value>(conn, STATE)?.is_some() {
         return Ok(false);
     }
-    // the format version is in each new vault; it is no profile data
+    // the format version is in each new vault; it is no profile data.
+    // the chats of a backup come before the setup of a server.
     let count: i64 = conn.query_row(
-        "SELECT count(*) FROM im_records WHERE k != ?1",
-        [crate::vault::SCHEMA_KEY],
+        "SELECT count(*) FROM im_records
+         WHERE k != ?1 AND substr(k, 1, length(?2)) != ?2",
+        [crate::vault::SCHEMA_KEY, super::backup::RESTORED],
         |row| row.get(0),
     )?;
     Ok(count > 0)

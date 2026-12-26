@@ -24,6 +24,24 @@ each chat, as the same person. the peers do not invite the person again.
   symmetric key only.
 - people keep both in one place. the design must stay safe enough in that
   case, and must not depend on a good habit.
+- any member of a chat that is online lets the person back in, with no
+  action of a person. the new device puts a return request into the chat:
+  its key package, the link signed by the root, and the leaves to remove. a
+  client checks the signature and commits the add and the removals. in a
+  direct chat this is the other person, so the return waits until that
+  client is online. each member sees a notice of the return.
+  - not an external commit, where the device joins by itself: it needs a
+    current group info of each chat on the server after each commit, sealed
+    for each person. this is more data, more code, and a new secret to
+    keep, for a shorter wait only.
+  - not an approval by a person: it waits in each chat, and people approve
+    with no check.
+- the rule in `rules.rs` gets one more case: a device add by another member
+  is allowed when the commit carries a valid return request of that root.
+  an old client refuses such a commit, and the group would split. so each
+  person of the chat must first send a new capability, as for `devices-v1`.
+  this is a reason to have the rule in 0.1: later, each chat waits for the
+  last old client.
 
 ## what the current code gives
 
@@ -76,22 +94,6 @@ each chat, as the same person. the peers do not invite the person again.
 
 these are proposals; the decisions are open.
 
-- who lets the person back in: any member of the chat that is online, with
-  no action of a person. the new device puts a return request into the
-  chat: its key package, the link signed by the root, and the leaves to
-  remove. a client checks the signature and commits the add and the
-  removals. in a direct chat this is the other person, so the return waits
-  until that client is online.
-- the other way is an external commit: the new device joins by itself. it
-  needs a current group info of each chat on the server after each commit,
-  sealed for each person. this is more data, more code, and a new secret to
-  keep, for a shorter wait only.
-- the rule in `rules.rs` gets one more case: a device add by another member
-  is allowed when the commit carries a valid return request of that root.
-  an old client refuses such a commit, and the group would split. so each
-  person of the chat must first send a new capability, as for `devices-v1`.
-  this is a reason to have the rule in 0.1: later, each chat waits for the
-  last old client.
 - the copy of the roots holds, for each chat: the root, the server, the log
   and its tokens. it is renewed when one of them changes. a reader has no
   write token, so its return request needs another way (a join box).

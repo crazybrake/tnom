@@ -599,6 +599,16 @@ impl Client {
                 return Err(anyhow!("stopped after the group rotation"));
             }
         }
+        // The reply of an earlier append can be lost: then the log has the
+        // commit. A refused device add is dropped, so look there first.
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let adds = chat.pending_commit.as_ref().is_some_and(|pending| {
+            pending.device.is_some() && pending.seq.is_none()
+        });
+        if adds {
+            self.read_log(id)?;
+        }
         // A commit refused with an old write token waits for the new one,
         // which comes in the log; the append below tries again.
         match self.append_commit(id) {
@@ -1083,29 +1093,11 @@ pub(super) fn receive_group(
     let Some(gid) = chat.group.clone() else {
         return Ok(());
     };
+    if chat.is_pending_commit(record) {
+        return merge_own(conn, state, index, record);
+    }
     if chat.own_records.contains(&record.seq) {
         super::asks::own_record(chat, record.seq, record.stored_at);
-        let own = chat
-            .pending_commit
-            .as_ref()
-            .is_some_and(|pending| pending.seq == Some(record.seq));
-        if own && chat_crypto::pending_commit(conn, &gid)? {
-            chat_crypto::merge_pending(conn, &gid)?;
-            let pending =
-                chat.pending_commit.take().ok_or_else(invalid)?;
-            let rekey = pending.rekey.clone();
-            merged(
-                conn,
-                state,
-                index,
-                Some((pending, record.seq)),
-                (&[], &[], None),
-                (record.seq, record.stored_at),
-            )?;
-            if let Some(leaf) = rekey {
-                super::adopt::rekeyed(conn, state, index, leaf)?;
-            }
-        }
         return Ok(());
     }
     let Some(payload) = &record.payload else {
@@ -1247,8 +1239,8 @@ pub(super) fn receive_group(
                 chat.problem = Some(Problem::Changed);
             }
             super::bring_back::after_commit(
+                conn,
                 chat,
-                lost.as_ref(),
                 info.returned.as_ref(),
             )?;
             merged(
@@ -1279,6 +1271,44 @@ pub(super) fn receive_group(
         Err(error) if error.is::<rusqlite::Error>() => Err(error),
         Err(_) => Ok(()),
     }
+}
+
+/// Merges the own pending commit, which is this record of the log. With
+/// no pending commit in the state or in MLS it does nothing, so a second
+/// copy of the commit in the log changes nothing.
+fn merge_own(
+    conn: &Connection,
+    state: &mut State,
+    index: usize,
+    record: &im_wire::Record,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    if chat.pending_commit.is_none()
+        || !chat_crypto::pending_commit(conn, &gid)?
+    {
+        return Ok(());
+    }
+    chat_crypto::merge_pending(conn, &gid)?;
+    let pending = chat.pending_commit.take().ok_or_else(invalid)?;
+    super::bring_back::after_commit(
+        conn,
+        chat,
+        pending.returned.as_ref(),
+    )?;
+    let rekey = pending.rekey.clone();
+    merged(
+        conn,
+        state,
+        index,
+        Some((pending, record.seq)),
+        (&[], &[], None),
+        (record.seq, record.stored_at),
+    )?;
+    if let Some(leaf) = rekey {
+        super::adopt::rekeyed(conn, state, index, leaf)?;
+    }
+    Ok(())
 }
 
 /// Takes the tokens of an access record. MLS names the sender, which

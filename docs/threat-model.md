@@ -209,6 +209,10 @@ authenticity in that case.
 - limit: a return needs no approval of a person: the line in the chat is
   the only sign. an old client or an old leaf in the chat holds the return
   for as long as it does not update.
+- limit: there is no limit on the returns of one person. who has the root
+  key and the write token can make a return about each 10 seconds; each one
+  costs the members a commit, a line in the chat, and a token change, and
+  takes the place of the leaf before it, also of the true person.
 - limit: when the lost person was the only holder of the manage token, the
   lost devices keep the write token until that person changes it.
 - limit: who has the root key of a chat (the file and the words, or an

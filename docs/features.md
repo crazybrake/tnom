@@ -477,7 +477,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   admin with INVITE.
 - commits: `client/group.rs` `start_commit`, `append_commit`, `merged`;
   `chat_crypto/group.rs` `commit`, `open`. the first valid commit of an
-  epoch in the log wins.
+  epoch in the log wins. a commit with a lost append reply merges by its
+  bytes (`Chat::is_pending_commit`, `merge_own` in `client/group.rs` and
+  `client/sync.rs`): `a_commit_with_a_lost_reply_merges_after_a_rotation`
+  (groups), `a_device_add_with_a_lost_reply_merges_after_a_rotation`
+  (devices), `an_own_commit_with_a_lost_reply_merges_one_time`
+  (`own_device.rs`).
 - token rotation on removal or demotion: `Client::change`, `rotate`.
 - first text after a join: `Client::send` accepts a text when the MLS group
   is ready and its current rights allow SEND. before the write token
@@ -2201,9 +2206,11 @@ protocol, stored state, or live acceptance marks.
   `ChatView.return_waits` (no screen shows it yet), and `waits_for_time` in
   `client/watch.rs`. rules: one request of each person; the caps of the
   lost person do not count; the answer is stored with the merge; each
-  holder of the manage token rotates. tests:
-  `im-evidence/tests/comeback.rs`, the unit tests of `return_record.rs` and
-  `bring_back.rs`, `the_return_line_has_its_text` in `client/names.rs`.
+  holder of the manage token rotates; a newer request outlives the merge of
+  an older return (`after_commit`); an answer goes only while its leaf is
+  in the chat (`is_waited`). tests: `im-evidence/tests/comeback.rs`, the
+  unit tests of `return_record.rs` and `bring_back.rs`,
+  `the_return_line_has_its_text` in `client/names.rs`.
 - return of a person, the commit: `return_of` in `group/device.rs`,
   `comes_back` in `group/rules.rs` (`RuleError::Return`), `bring_back` and
   `judge_return` in `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an

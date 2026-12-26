@@ -410,6 +410,47 @@ fn a_refused_add_does_not_block_other_transfers() -> Result<()> {
 }
 
 #[test]
+fn a_device_add_with_a_lost_reply_merges_after_a_rotation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let mut carol = fixture.client("c")?;
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let who = own_id(&carol, &ids[2])?;
+    let mut phone = fixture.client("b2")?;
+    bob.set_link_pause(Duration::ZERO);
+    let code = bob.link_device(PASSWORD)?;
+    phone.join_device(&code, "Phone")?;
+    bob.sync()?;
+    bob.confirm_link(true)?;
+    // the add waits in the state of bob
+    bob.refuse_next_append(Code::Unavailable);
+    let made = (0..10).any(|_| {
+        let failed = bob.sync().is_err();
+        phone.sync().unwrap();
+        failed
+    });
+    assert!(made, "an add");
+    fixture.fault(Fault::LoseAppendReply);
+    assert!(bob.sync().is_err());
+    fixture.fault(Fault::None);
+    // the owner merges the add and changes the tokens
+    alice.sync()?;
+    assert_eq!(alice.leaf_count(&ids[0])?, 4);
+    let before = fixture.rotations();
+    alice.remove_member(ids[0].clone(), &who)?;
+    sync_all(&mut [&mut alice])?;
+    assert!(fixture.rotations() > before);
+    settle(&mut [&mut bob, &mut phone, &mut alice])?;
+    assert_eq!(bob.leaf_count(&ids[1])?, 3);
+    let chat = only_chat(&phone)?;
+    phone.send(chat, "from the phone")?;
+    sync_all(&mut [&mut phone, &mut alice, &mut bob])?;
+    assert_eq!(incoming(&alice, &ids[0])?, ["from the phone"]);
+    Ok(())
+}
+
+#[test]
 fn a_closed_chat_ends_its_transfer() -> Result<()> {
     let fixture = Fixture::new()?;
     let (alice, mut bob, a_chat, b_chat) = fixture.pair()?;

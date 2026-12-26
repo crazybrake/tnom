@@ -54,14 +54,21 @@ fn pending(root: Option<u8>) -> PendingCommit {
 
 #[test]
 fn only_a_request_with_a_time_needs_a_pass() {
-    assert!(!waits_for_time(&chat(vec![])));
-    assert!(waits_for_time(&chat(vec![ask(1, &[])])));
+    let waits = |chat: &Chat| waits_for_time(chat, 1);
+    assert!(!waits(&chat(vec![])));
+    assert!(waits(&chat(vec![ask(1, &[])])));
     // the caps of an old client are news of the server
-    assert!(!waits_for_time(&chat(vec![ask(1, &[5])])));
-    assert!(waits_for_time(&chat(vec![ask(1, &[5]), ask(2, &[])])));
+    assert!(!waits(&chat(vec![ask(1, &[5])])));
+    assert!(waits(&chat(vec![ask(1, &[5]), ask(2, &[])])));
+    // the request is over, also when no pass could drop it
+    assert!(waits_for_time(&chat(vec![ask(1, &[])]), RETURN_LIFE - 1));
+    assert!(!waits_for_time(&chat(vec![ask(1, &[])]), RETURN_LIFE));
+    let mut own = chat(vec![ask(1, &[])]);
+    own.pending_commit = Some(pending(Some(1)));
+    assert!(!waits(&own));
     let mut lost = chat(vec![ask(1, &[])]);
     lost.lost = true;
-    assert!(!waits_for_time(&lost));
+    assert!(!waits(&lost));
 }
 
 #[test]
@@ -73,22 +80,40 @@ fn the_names_have_no_own_and_no_second_one() {
 }
 
 #[test]
-fn a_commit_of_another_member_ends_or_moves_a_request() -> Result<()> {
-    let due = |chat: &Chat| -> Vec<bool> {
-        chat.returns.iter().map(|ask| ask.due_at > 0).collect()
+fn a_merged_commit_moves_each_due_request() -> Result<()> {
+    let later = u64::MAX;
+    let mut now = chat(vec![ask(1, &[]), ask(2, &[]), ask(3, &[5])]);
+    now.returns.push(ReturnAsk { due_at: later, ..ask(4, &[]) });
+    let mut pair = crate::chat_crypto::tests::pair()?;
+    pair.a.transaction(|conn| after_commit(conn, &mut now, None))?;
+    let due: Vec<u64> = now.returns.iter().map(|ask| ask.due_at).collect();
+    assert!(due[0] > 0 && due[1] > 0);
+    // one waits for an old client, and one is not due
+    assert_eq!(due[2..], [0, later]);
+    Ok(())
+}
+
+#[test]
+fn a_return_ends_only_requests_that_are_not_newer() -> Result<()> {
+    let mut pair = crate::chat_crypto::tests::pair()?;
+    let numbered = |number| {
+        let mut one = ask(1, &[]);
+        one.request.root = MemberId(pair.b_key.clone());
+        one.request.number = number;
+        one
     };
-    // a commit with no return, and no own commit: nothing changes
-    let mut now = chat(vec![ask(1, &[]), ask(2, &[])]);
-    after_commit(&mut now, None, None)?;
-    after_commit(&mut now, Some(&pending(None)), None)?;
-    assert_eq!(due(&now), [false, false]);
-    // the own return lost the epoch: only its request waits again
-    after_commit(&mut now, Some(&pending(Some(1))), None)?;
-    assert_eq!(due(&now), [true, false]);
-    // another member made the return
-    after_commit(&mut now, Some(&pending(Some(1))), Some(&member(1)))?;
-    assert_eq!(due(&now), [false]);
-    assert!(now.returns[0].request.root == member(2));
+    // the leaf of the pair has the number 0
+    for (number, kept) in [(0, 0), (1, 1)] {
+        let mut now = chat(vec![numbered(number), ask(2, &[])]);
+        now.group = Some(pair.gid.clone());
+        now.peer = Some(MemberId(pair.b_key.clone()));
+        let root = now.peer.clone();
+        pair.a.transaction(|conn| {
+            after_commit(conn, &mut now, root.as_ref())
+        })?;
+        assert_eq!(now.returns.len(), kept + 1);
+        assert!(now.returns.iter().all(|ask| ask.due_at > 0));
+    }
     Ok(())
 }
 

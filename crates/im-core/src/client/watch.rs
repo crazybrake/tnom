@@ -3,7 +3,7 @@
 //! its own for the wait. A server with no `watch-v1` is polled.
 
 use super::gateway::GatewayId;
-use super::state::{Stage, State, Step};
+use super::state::{now, Stage, State, Step};
 use super::Client;
 use crate::mailbox::Mailbox;
 use anyhow::Result;
@@ -96,6 +96,7 @@ impl Client {
     /// server (its features are kept with its connection).
     pub fn watch_plan(&mut self) -> Result<WatchPlan> {
         let state = self.state()?;
+        let now = now()?;
         let mut plan = WatchPlan::default();
         let joining: Vec<GatewayId> = state
             .chats
@@ -122,7 +123,9 @@ impl Client {
                 state
                     .chats
                     .iter()
-                    .filter(|chat| super::bring_back::waits_for_time(chat))
+                    .filter(|chat| {
+                        super::bring_back::waits_for_time(chat, now)
+                    })
                     .map(|chat| chat.gateway),
             )
             .collect();

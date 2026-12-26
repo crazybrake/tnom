@@ -1531,6 +1531,16 @@ impl Chat {
         }
     }
 
+    /// Whether a record of the log is the own pending commit. When the
+    /// reply of its append was lost, its number is not known. MLS cannot
+    /// read an own private message, so the bytes decide.
+    pub fn is_pending_commit(&self, record: &im_wire::Record) -> bool {
+        self.pending_commit.as_ref().is_some_and(|pending| {
+            pending.seq == Some(record.seq)
+                || record.payload.as_ref() == Some(&pending.commit)
+        })
+    }
+
     // An undeleted incoming text, not an event, after the read marker.
     fn is_unread(&self, message: &History) -> bool {
         is_incoming(message)

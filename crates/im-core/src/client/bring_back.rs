@@ -7,8 +7,8 @@
 
 use super::group::tokens;
 use super::return_record::{
-    check_request, is_answer, is_request, read_request, seal_answer,
-    Answer, Request, MAX_ANSWER_JSON,
+    answer_leaf, check_request, is_answer, is_request, read_request,
+    seal_answer, Answer, Request, MAX_ANSWER_JSON,
 };
 use super::state::*;
 use super::sync::{may_send, valid_package};
@@ -44,6 +44,12 @@ pub(super) struct ReturnAsk {
     /// `due_at`.
     #[serde(default)]
     pub late: Vec<MemberId>,
+}
+
+impl ReturnAsk {
+    fn is_over(&self, now: u64) -> bool {
+        self.asked_at + RETURN_LIFE <= now
+    }
 }
 
 /// What a due request does now.
@@ -139,34 +145,42 @@ fn can_return(
     Ok(last.is_some_and(|last| request.number > last))
 }
 
-/// After a commit of another member merged: a return ends the request of
-/// its person, and an own return that lost the epoch is tried again
-/// after a new wait.
+/// After a merged commit of any member. A return ends each request of
+/// its person that is not newer than the new leaf. Each request that is
+/// due gets a new random wait, because all members see the commit at one
+/// time.
 pub(super) fn after_commit(
+    conn: &Connection,
     chat: &mut Chat,
-    lost: Option<&PendingCommit>,
     returned: Option<&MemberId>,
 ) -> Result<()> {
-    if let Some(root) = returned {
-        chat.returns.retain(|ask| ask.request.root != *root);
-    }
-    let Some(root) = lost.and_then(|lost| lost.returned.as_ref()) else {
+    if chat.returns.is_empty() {
         return Ok(());
-    };
-    let due_at = next_try(now()?)?;
-    for ask in &mut chat.returns {
-        if ask.request.root == *root {
-            ask.due_at = due_at;
+    }
+    let now = now()?;
+    for mut ask in std::mem::take(&mut chat.returns) {
+        let same = returned == Some(&ask.request.root);
+        if same && !can_return(conn, chat, &ask.request)? {
+            continue;
         }
+        // One that waits for an old client gets its wait after the update.
+        if ask.late.is_empty() && (same || ask.due_at <= now) {
+            ask.due_at = next_try(now)?;
+        }
+        chat.returns.push(ask);
     }
     Ok(())
 }
 
 /// Whether a request waits only for its time, so that the chat needs a
 /// pass with no news. One that waits for an old client needs none: the
-/// new caps are news.
-pub(super) fn waits_for_time(chat: &Chat) -> bool {
-    may_send(chat) && chat.returns.iter().any(|ask| ask.late.is_empty())
+/// new caps are news. An own commit that waits needs none too: its record
+/// or a new token comes in the log.
+pub(super) fn waits_for_time(chat: &Chat, now: u64) -> bool {
+    let waits = |ask: &ReturnAsk| ask.late.is_empty() && !ask.is_over(now);
+    may_send(chat)
+        && chat.pending_commit.is_none()
+        && chat.returns.iter().any(waits)
 }
 
 /// The names of the persons whose old client stops a return.
@@ -302,7 +316,6 @@ pub(super) fn merged_return(
         return Ok(());
     };
     let chat = &mut state.chats[index];
-    chat.returns.retain(|ask| ask.request.root != *root);
     chat.note_return(root, (seq, at));
     let welcome = Blob::new(welcome_record(chat, seq, welcome))?;
     let held = tree_object::hold_answer(
@@ -358,6 +371,18 @@ pub(super) fn queue_answer(
     Ok(())
 }
 
+/// Whether the leaf of this answer record is still in the chat.
+pub(super) fn is_waited(
+    conn: &Connection,
+    chat: &Chat,
+    answer: &Blob,
+) -> Result<bool> {
+    let gid = chat.group.as_ref().ok_or_else(invalid)?;
+    let leaves = chat_crypto::leaf_map(conn, gid)?;
+    Ok(answer_leaf(answer.data())
+        .is_some_and(|leaf| leaves.contains_key(&leaf)))
+}
+
 /// The tokens that the role of a person permits. A person that lost its
 /// write right after the request gets the zero token, as a joiner has.
 fn access_for(chat: &Chat, root: &MemberId) -> Option<WelcomeAccess> {
@@ -383,7 +408,6 @@ impl Client {
     ) -> Result<()> {
         let state = self.state()?;
         let chat = &state.chats[state.chat_index(id)?];
-        let over = |ask: &ReturnAsk| ask.asked_at + RETURN_LIFE <= now;
         let ready = |chat: &Chat| {
             may_send(chat)
                 && chat.pending_commit.is_none()
@@ -391,7 +415,7 @@ impl Client {
         };
         let due = ready(chat)
             && chat.returns.iter().any(|ask| ask.due_at <= now);
-        if !due && !chat.returns.iter().any(over) {
+        if !due && !chat.returns.iter().any(|ask| ask.is_over(now)) {
             return Ok(());
         }
         let gateway = chat.gateway;
@@ -406,7 +430,7 @@ impl Client {
             let chat = &mut state.chats[index];
             let before = chat.returns.clone();
             for mut ask in std::mem::take(&mut chat.returns) {
-                if over(&ask) {
+                if ask.is_over(now) {
                     continue;
                 }
                 if ask.due_at <= now && ready(chat) {

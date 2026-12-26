@@ -101,6 +101,17 @@ impl Client {
                 };
                 next.payload = payload;
             }
+            // The person can be gone before its answer goes out.
+            if matches!(next.purpose, Purpose::Answer) {
+                let waited = self.vault.transaction(|conn| {
+                    let chat = &state.chats[index];
+                    super::bring_back::is_waited(conn, chat, &next.payload)
+                })?;
+                if !waited {
+                    self.drop_item(position)?;
+                    continue;
+                }
+            }
             // A grant goes out only after the server holds its right,
             // and its record is sealed once.
             if let Purpose::AccessGrant { ask, gateway, .. } =
@@ -1273,6 +1284,45 @@ fn start_update(
     Ok(true)
 }
 
+// Merges the own pending commit of a direct chat, which is this record
+// of the log. With no pending commit it does nothing, so a second copy
+// of the commit in the log changes nothing.
+fn merge_own(
+    conn: &rusqlite::Connection,
+    state: &mut State,
+    index: usize,
+    record: &im_wire::Record,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    if chat.pending_commit.is_none()
+        || !chat_crypto::pending_commit(conn, &gid)?
+    {
+        return Ok(());
+    }
+    let before = super::direct_tokens::leaves(conn, chat)?;
+    chat_crypto::merge_pending(conn, &gid)?;
+    let pending = chat.pending_commit.take().ok_or_else(invalid)?;
+    let returned = pending.returned.as_ref();
+    super::bring_back::after_commit(conn, chat, returned)?;
+    chat.refresh_devices(conn)?;
+    let after = super::direct_tokens::leaves(conn, chat)?;
+    if returned.is_some() {
+        super::direct_tokens::start_after_return(chat)?;
+    } else if pending.rekey.is_none() && !before.is_subset(&after) {
+        // A rekey changes the own leaf, but removes no device.
+        super::direct_tokens::start(chat)?;
+    }
+    // The log accepted the add, so the welcome can go.
+    let at = (record.seq, record.stored_at);
+    super::transfer::added(conn, state, index, &pending, at)?;
+    super::bring_back::merged_return(conn, state, index, &pending, at)?;
+    if let Some(leaf) = pending.rekey {
+        super::adopt::rekeyed(conn, state, index, leaf)?;
+    }
+    Ok(())
+}
+
 // Handles one log record. A record that cannot be read is skipped, so
 // that it cannot stop the records after it.
 fn receive(
@@ -1296,49 +1346,11 @@ fn receive(
         return Ok(());
     }
     // An own commit merges only as the first valid commit of its epoch.
+    if chat.is_pending_commit(record) {
+        return merge_own(conn, state, index, record);
+    }
     if chat.own_records.contains(&record.seq) {
         super::asks::own_record(chat, record.seq, record.stored_at);
-        let own = chat
-            .pending_commit
-            .as_ref()
-            .is_some_and(|pending| pending.seq == Some(record.seq));
-        if own && chat_crypto::pending_commit(conn, &gid)? {
-            let before = super::direct_tokens::leaves(conn, chat)?;
-            chat_crypto::merge_pending(conn, &gid)?;
-            let pending = chat.pending_commit.take();
-            chat.refresh_devices(conn)?;
-            let after = super::direct_tokens::leaves(conn, chat)?;
-            // A rekey changes the own leaf, but removes no device.
-            let rekey =
-                pending.as_ref().is_some_and(|p| p.rekey.is_some());
-            let returned =
-                pending.as_ref().is_some_and(|p| p.returned.is_some());
-            if returned {
-                super::direct_tokens::start_after_return(chat)?;
-            } else if !rekey && !before.is_subset(&after) {
-                super::direct_tokens::start(chat)?;
-            }
-            // The log accepted the add, so the welcome can go.
-            if let Some(pending) = pending {
-                super::transfer::added(
-                    conn,
-                    state,
-                    index,
-                    &pending,
-                    (record.seq, record.stored_at),
-                )?;
-                super::bring_back::merged_return(
-                    conn,
-                    state,
-                    index,
-                    &pending,
-                    (record.seq, record.stored_at),
-                )?;
-                if let Some(leaf) = pending.rekey {
-                    super::adopt::rekeyed(conn, state, index, leaf)?;
-                }
-            }
-        }
         return Ok(());
     }
     let Some(payload) = &record.payload else {
@@ -1359,10 +1371,10 @@ fn receive(
         Ok(OpenedDirect { text: Some(text), .. }) => text,
         // MLS drops an own pending commit when another commit merges.
         Ok(OpenedDirect { text: None, devices, returned }) => {
-            let lost = chat.pending_commit.take();
+            chat.pending_commit = None;
             super::bring_back::after_commit(
+                conn,
                 chat,
-                lost.as_ref(),
                 returned.as_ref(),
             )?;
             chat.refresh_devices(conn)?;

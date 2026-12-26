@@ -816,7 +816,10 @@ epoch.
 the first valid commit of an epoch in the log wins. an author appends its
 commit and merges it only when it reads its own record as the first valid
 commit of that epoch. else it drops the commit and shows "The group
-changed; try again".
+changed; try again". when the reply of its append was lost, the author does
+not know the number of its record. it then knows the commit by its bytes,
+which are the same as the stored pending commit, and merges it at that
+record. a second copy of it changes nothing.
 
 ### invitations and joining
 
@@ -1276,8 +1279,9 @@ the person must be another person of the chat, and the number of the link
 must be higher than the number of each present leaf of it. a member keeps
 one request of each person, the one with the highest number, for 14 days
 from the time of its record. it drops the request when the person is gone,
-or when a return of the person merged. an older client skips the record as
-a bad one.
+or when a return of the person merged and the request has no higher number
+than the new leaf. a newer request stays and waits a new random time. an
+older client skips the record as a bad one.
 
 #### the wait and the commit
 
@@ -1285,9 +1289,11 @@ a bad one.
    members commit at the same time.
 1. it reads the log again and checks the request again. then it commits, as
    the one pending commit of the chat.
-1. the server order decides. when another commit wins the epoch, the member
-   waits a new random time. when that commit is the return, it drops the
-   request and its own commit and sends no answer.
+1. the server order decides. after each merged commit, of any member, each
+   request that is due waits a new random time, so that two lost persons do
+   not make all members commit again at the same time. when another member
+   made the return, the member drops the request and its own commit and
+   sends no answer.
 
 the commit waits while another writer of the chat did not name `return-v1`,
 because its client would refuse the commit. the caps of the lost person do
@@ -1314,8 +1320,9 @@ sealed to that leaf as an access record is:
 | `caps` | the caps names of each other person, or nothing when they do not fit the record |
 
 the answer is stored together with the merge, so a stop of the program does
-not lose it. an answer with `IMW3` goes after the upload of the tree. only
-the new leaf opens an answer; each other client skips it.
+not lose it. when the new leaf is gone before the answer goes out, the
+answer is dropped. an answer with `IMW3` goes after the upload of the tree.
+only the new leaf opens an answer; each other client skips it.
 
 the lost devices know the tokens of the chat. so each member that holds the
 manage token rotates them after the return, as after a removed device; the

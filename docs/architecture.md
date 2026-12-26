@@ -571,9 +571,12 @@ existing path.
    in the state (`Chat.returns`); a pass after its random time makes the
    commit (`bring_back_due`, after the read of the log), and the merge puts
    the answer into the outbox, or into the upload of the tree, in the same
-   transaction. a request that waits for an old client makes no pass. the
-   add of an own device that the list does not have now sends it no welcome
-   (`added`).
+   transaction. a request that waits for an old client, or while an own
+   commit waits for a new token, makes no pass. a commit whose append reply
+   was lost merges when the read finds its bytes
+   (`Chat::is_pending_commit`); a group device add that waits reads the log
+   before its append, because a refused add is dropped. the add of an own
+   device that the list does not have now sends it no welcome (`added`).
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`

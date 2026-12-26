@@ -439,6 +439,22 @@ fn the_last_request_counts() -> Result<()> {
     assert!(bob.kept_returns(&b)?.is_empty());
     assert!(client.come_back(&old)?.is_none());
     assert_eq!(answers(&fixture), 1);
+    // a newer request comes while the commit for an older one waits
+    let fixture = Fixture::new()?;
+    wait(0);
+    let (lost, mut bob, a, b) = fixture.pair()?;
+    let mut client = fixture.client("new")?;
+    client.ask_back(&lost, &a, 1)?;
+    fixture.fault(Fault::Unavailable);
+    let _ = bob.sync();
+    assert!(bob.return_pending(&b)?);
+    fixture.fault(Fault::None);
+    let second = client.ask_back(&lost, &a, 2)?;
+    for _ in 0..3 {
+        bob.sync()?;
+    }
+    assert!(bob.kept_returns(&b)?.is_empty());
+    assert!(client.come_back(&second)?.is_some());
     Ok(())
 }
 
@@ -573,6 +589,8 @@ fn a_request_goes_after_fourteen_days() -> Result<()> {
     bob.sync()?;
     assert_eq!(bob.kept_returns(&b)?, [1]);
     Client::advance_clock(DAY);
+    // also when the log cannot be read, and the request is still kept
+    assert!(!bob.watch_plan()?.polled);
     bob.sync()?;
     assert!(bob.kept_returns(&b)?.is_empty());
     assert!(!bob.watch_plan()?.polled);
@@ -644,4 +662,154 @@ fn an_own_device_takes_part_in_the_return_of_a_peer() -> Result<()> {
     assert_eq!(returned(lines(&phone, &p)?), 1);
     both_talk((&mut phone, &p), (&mut back.client, &id))?;
     both_talk((&mut alice, &a), (&mut back.client, &id))
+}
+
+/// Runs one sync whose appends reach the server and give an error.
+fn lose_replies(fixture: &Fixture, client: &mut Client) {
+    fixture.fault(Fault::LoseAppendReply);
+    assert!(client.sync().is_err());
+    fixture.fault(Fault::None);
+}
+
+#[test]
+fn a_lost_append_reply_keeps_the_answer_in_a_group() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Four { mut alice, mut bob, carol: lost, mut dave, ids } =
+        four(&fixture)?;
+    let mut back = ask_back(&fixture, &lost, &ids[2], "new")?;
+    lose_replies(&fixture, &mut bob);
+    assert!(bob.return_pending(&ids[1])?);
+    assert!(lines(&bob, &ids[1])?.is_empty());
+    // the owner merges the return, changes the tokens, and sends them
+    let before = fixture.rotations();
+    sync_all(&mut [&mut alice])?;
+    assert_eq!(fixture.rotations(), before + 1);
+    // the program of bob stopped too
+    drop(bob);
+    let mut bob = fixture.reopen("b")?;
+    bob.sync()?;
+    bob.sync()?;
+    assert!(!bob.return_pending(&ids[1])?);
+    assert_eq!(answers(&fixture), 1);
+    let id = back.join()?;
+    both_talk((&mut bob, &ids[1]), (&mut back.client, &id))?;
+    both_talk((&mut dave, &ids[3]), (&mut back.client, &id))?;
+    both_talk((&mut alice, &ids[0]), (&mut bob, &ids[1]))?;
+    let all = [(&alice, 0), (&bob, 1), (&dave, 3)];
+    for (client, at) in all {
+        shows_one_return(client, &ids[at])?;
+        assert!(!view(client, &ids[at])?.history_differs);
+    }
+    assert!(!view(&back.client, &id)?.history_differs);
+    Ok(())
+}
+
+#[test]
+fn a_lost_append_reply_keeps_the_answer_in_a_direct_chat() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let (mut bob, b) = contact(&fixture, &mut alice, "b")?;
+    let mut phone = fixture.client("a2")?;
+    alice.set_link_pause(Duration::ZERO);
+    common::devices::link(
+        &mut alice,
+        &mut phone,
+        &mut [&mut bob],
+        "Phone",
+    )?;
+    common::devices::settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let (a, p) = (view_id(&alice)?, view_id(&phone)?);
+    let mut back = ask_back(&fixture, &bob, &b, "new")?;
+    lose_replies(&fixture, &mut phone);
+    assert!(phone.return_pending(&p)?);
+    // the other device merges the return and changes the tokens
+    let before = fixture.rotations();
+    alice.sync()?;
+    assert!(fixture.rotations() > before);
+    sync_all(&mut [&mut phone, &mut alice])?;
+    assert!(!phone.return_pending(&p)?);
+    assert_eq!(answers(&fixture), 1);
+    let id = back.join()?;
+    both_talk((&mut phone, &p), (&mut back.client, &id))?;
+    both_talk((&mut alice, &a), (&mut back.client, &id))?;
+    for (client, chat) in [(&alice, &a), (&phone, &p)] {
+        let mut lines = lines(client, chat)?;
+        lines.retain(|line| line.ends_with(LINE));
+        assert_eq!(lines.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_kept_answer_goes_when_its_person_is_removed() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Four { mut alice, mut bob, carol: lost, ids, .. } =
+        four(&fixture)?;
+    let who = own_id(&lost, &ids[2])?;
+    ask_back(&fixture, &lost, &ids[2], "new")?;
+    // the commit goes, and the answer waits in the outbox
+    fixture.shared.appends.lock().unwrap().clear();
+    fixture.fault(Fault::RejectPlainAppends);
+    let _ = bob.sync();
+    shows_one_return(&bob, &ids[1])?;
+    fixture.fault(Fault::None);
+    // she reads the return, and then changes the tokens
+    sync_all(&mut [&mut alice])?;
+    alice.remove_member(ids[0].clone(), &who)?;
+    sync_all(&mut [&mut alice])?;
+    // bob reads the removal before he can send
+    fixture.fault(Fault::RejectPlainAppends);
+    let _ = bob.sync();
+    assert_eq!(role(&bob, &ids[1], &who)?, None);
+    fixture.fault(Fault::None);
+    sync_all(&mut [&mut bob, &mut alice])?;
+    assert_eq!(answers(&fixture), 0);
+    both_talk((&mut bob, &ids[1]), (&mut alice, &ids[0]))
+}
+
+#[test]
+fn a_return_that_waits_for_a_token_makes_no_polls() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (alice, mut bob, a, b) = fixture.pair()?;
+    ask_back(&fixture, &alice, &a, "new")?;
+    fixture.fault(Fault::RejectPlainAppends);
+    bob.sync()?;
+    assert!(bob.return_pending(&b)?);
+    // the new token comes in the log, and that is news
+    assert!(!bob.watch_plan()?.polled);
+    Ok(())
+}
+
+#[test]
+fn two_lost_persons_come_back_one_after_the_other() -> Result<()> {
+    wait(60);
+    let fixture = Fixture::new()?;
+    let Four { mut alice, mut bob, carol, dave, ids } = four(&fixture)?;
+    let mut one = ask_back(&fixture, &carol, &ids[2], "new")?;
+    let mut two = ask_back(&fixture, &dave, &ids[3], "new 2")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    assert_eq!(bob.kept_returns(&ids[1])?.len(), 2);
+    Client::advance_clock(60);
+    // both requests are due at both members now
+    alice.sync()?;
+    assert_eq!(answers(&fixture), 1);
+    for _ in 0..2 {
+        bob.sync()?;
+        alice.sync()?;
+    }
+    // nobody takes the second one in the pass of the first commit
+    assert_eq!(answers(&fixture), 1);
+    assert_eq!(alice.kept_returns(&ids[0])?.len(), 1);
+    assert_eq!(bob.kept_returns(&ids[1])?.len(), 1);
+    assert!(bob.watch_plan()?.polled);
+    Client::advance_clock(60);
+    bob.sync()?;
+    assert_eq!(answers(&fixture), 2);
+    let ones = one.join()?;
+    let twos = two.join()?;
+    both_talk((&mut one.client, &ones), (&mut two.client, &twos))
 }

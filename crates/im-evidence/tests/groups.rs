@@ -1985,6 +1985,44 @@ fn admission_policy_a_lost_add_reply_spends_one_use() -> Result<()> {
 }
 
 #[test]
+fn a_commit_with_a_lost_reply_merges_after_a_rotation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob, mut carol) =
+        (fixture.client("a")?, fixture.client("b")?, fixture.client("c")?);
+    let ids = group_of(&mut [&mut alice, &mut bob, &mut carol])?;
+    let (b, c) = (own_id(&bob, &ids[1]), own_id(&carol, &ids[2]));
+    alice.set_role(ids[0].clone(), &b, Role::Admin)?;
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    // the server has the commit of bob, and he does not know it
+    bob.set_title(ids[1].clone(), "New title")?;
+    fixture.fault(Fault::LoseAppendReply);
+    assert!(bob.sync().is_err());
+    fixture.fault(Fault::None);
+    // the owner merges it and changes the tokens
+    alice.sync()?;
+    assert_eq!(view(&alice, &ids[0]).title, "New title");
+    let before = fixture.rotations();
+    alice.remove_member(ids[0].clone(), &c)?;
+    sync_all(&mut [&mut alice])?;
+    assert!(fixture.rotations() > before);
+    sync_all(&mut [&mut bob, &mut alice])?;
+    assert_eq!(role_of(&bob, &ids[1], &c), None);
+    assert_eq!(view(&bob, &ids[1]).title, "New title");
+    assert!(view(&bob, &ids[1]).problem.is_none());
+    bob.send(ids[1].clone(), "still here")?;
+    alice.send(ids[0].clone(), "me too")?;
+    sync_all(&mut [&mut bob, &mut alice])?;
+    let has = |client: &Client, id: &str, text: &str| {
+        view(client, id).messages.iter().any(|m| m.text == text)
+    };
+    assert!(has(&alice, &ids[0], "still here"));
+    assert!(has(&bob, &ids[1], "me too"));
+    assert!(!view(&bob, &ids[1]).history_differs);
+    assert!(!view(&alice, &ids[0]).history_differs);
+    Ok(())
+}
+
+#[test]
 fn admission_policy_a_link_waits_and_spends_only_on_approval() -> Result<()>
 {
     let fixture = Fixture::new()?;

@@ -501,3 +501,69 @@ fn a_return_drops_the_own_commit_in_a_group() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn an_own_commit_with_a_lost_reply_merges_one_time() -> Result<()> {
+    let mut p = direct::pair()?;
+    let mut chat = direct_chat(&p);
+    let (_a2, package) =
+        direct::device_package(
+            Some(&p.a.transaction(|conn| {
+                Ok(direct::signer_of(conn, &p.a_key))
+            })?),
+            &p.gid,
+        )?;
+    let commit = p.a.transaction(|conn| {
+        let signer = direct::signer_of(conn, &p.a_key);
+        let made = crate::chat_crypto::change_devices(
+            conn,
+            &p.gid,
+            &signer,
+            &p.a_key,
+            &p.b_key,
+            &[package],
+            &[],
+        )?;
+        Ok(made.0)
+    })?;
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit.clone())?,
+        seq: None,
+        welcome: None,
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+        device: None,
+        rekey: None,
+        returned: None,
+        title: None,
+    });
+    let mut st = state(chat);
+    // another record is not the pending commit
+    let mut other = commit.clone();
+    *other.last_mut().unwrap() ^= 1;
+    feed(&mut p.a, &mut st, 3, other)?;
+    assert!(st.chats[0].pending_commit.is_some());
+    let gid = p.gid.clone();
+    let waits = |vault: &mut Vault| {
+        vault.transaction(|conn| {
+            crate::chat_crypto::pending_commit(conn, &gid)
+        })
+    };
+    assert!(waits(&mut p.a)?);
+    feed(&mut p.a, &mut st, 4, commit.clone())?;
+    assert!(st.chats[0].pending_commit.is_none());
+    assert!(!waits(&mut p.a)?);
+    // a second copy, and one with a number that is known by now
+    st.chats[0].own_records.push(6);
+    for seq in [5, 6] {
+        feed(&mut p.a, &mut st, seq, commit.clone())?;
+    }
+    assert_eq!(st.chats[0].devices_of(&st.chats[0].own), 2);
+    assert!(st.chats[0].pending_commit.is_none());
+    Ok(())
+}

@@ -9,7 +9,7 @@ use super::transfer::WelcomeAccess;
 use crate::chat_crypto;
 use crate::group::{load_signer, MemberId};
 use anyhow::{ensure, Result};
-use im_wire::{Blob, MAX_ENVELOPE};
+use im_wire::{Blob, Fixed, MAX_ENVELOPE};
 use openmls::prelude::KeyPackage;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -65,6 +65,12 @@ pub(super) fn is_request(payload: &[u8]) -> bool {
 
 pub(super) fn is_answer(payload: &[u8]) -> bool {
     payload.starts_with(ANSWER_MAGIC)
+}
+
+/// The leaf that an answer record names.
+pub(super) fn answer_leaf(payload: &[u8]) -> Option<MemberId> {
+    let leaf = payload.strip_prefix(ANSWER_MAGIC)?.first_chunk::<32>()?;
+    Some(MemberId(Fixed(*leaf)))
 }
 
 /// Reads a request for the group `gid`; none for another record, and for

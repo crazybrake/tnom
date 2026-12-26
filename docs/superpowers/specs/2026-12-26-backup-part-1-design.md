@@ -32,6 +32,9 @@ return the person into the chats.
 - the archive key and the key ID go to the other own devices in the self
   group; each of them has the history already. the roots key stays on the
   primary.
+- the primary is lost and another own device lives: that device goes on
+  with the archives, as it has the archive key. after it removed the lost
+  primary it is the primary, and it can make a recovery key.
 - a new recovery key replaces the old one, and the device writes a new
   archive at once. the old files stay and open with the old words only; the
   client says so.

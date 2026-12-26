@@ -122,6 +122,17 @@ has a client that knows the rule.
   cannot open it without the recovery key.
 - a message deleted later stays in each archive made before.
 
+## a lost primary with another device alive
+
+- the device that lives removes the lost primary and takes its role, but it
+  holds no roots (`DeviceProblem::NoRoots`). the person enters the recovery
+  key on it; it opens the copy of the roots and can link devices again.
+- a primary with no roots does not make a new recovery key while a copy of
+  the roots exists: it asks for the old words first. a new copy with no old
+  roots would cut the old chats off.
+- with no copy, a new recovery key protects the history and the chats made
+  from then on.
+
 ## proposed answers
 
 these belong to part 2; the decisions are open.

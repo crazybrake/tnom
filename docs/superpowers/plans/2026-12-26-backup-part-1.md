@@ -215,6 +215,8 @@ GPUI, ratatui, UIKit. no new dependency.
     the key was made.
   - `only_the_primary_makes_the_key`, and
     `a_backup_key_of_another_device_is_ignored`.
+  - `a_device_goes_on_after_the_primary_is_lost`: it writes an archive with
+    the old key, removes the primary, and then makes a new key.
   - `an_archive_of_one_device_stops_the_reminder_of_the_other`.
   - `the_offer_comes_after_the_first_chat`,
     `later_reminds_one_time_after_a_week` (with a given time).

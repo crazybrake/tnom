@@ -19,7 +19,7 @@ use crate::{
     group::{
         contact::{NewerCode, UnsupportedCode},
         device::MAX_DEVICES,
-        extension::valid_own_name,
+        extension::valid_device_name,
         link_code::{
             new_reply_key, open_link_reply, open_link_request, sas,
             seal_link_reply, seal_link_request, ExpiredLink, LinkCode,
@@ -526,7 +526,7 @@ impl Client {
             DeviceProblem::Busy
         );
         let name = name.trim();
-        ensure!(valid_own_name(name), "invalid device name");
+        ensure!(valid_device_name(name), "invalid device name");
         let (leaf, package) = self.vault.transaction(|conn| {
             let (signer, credential, leaf) = new_identity(conn)?;
             let package =

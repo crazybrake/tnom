@@ -1078,11 +1078,11 @@ fn bubble(
     if let Some(sender) =
         bubble.sender.as_ref().filter(|_| bubble.first_of_group)
     {
-        // a long name goes on in the next line: the end of the hint can
-        // hold the mark of a name that another member uses.
+        // one line for both names, each with an ellipsis. the hint gives
+        // way first; it keeps some letters, and the mark of a name that
+        // another member uses is first in it.
         let mut name = div()
             .flex()
-            .flex_wrap()
             .items_end()
             .gap_x_1()
             .text_size(t.text_sender)
@@ -1094,7 +1094,7 @@ fn bubble(
                         format!("sender-name-{}", bubble.id)
                     })
                     .min_w_0()
-                    .max_w_full()
+                    .truncate()
                     .child(sender.clone()),
             );
         // a click on the name of a known member opens its menu.
@@ -1148,10 +1148,20 @@ fn bubble(
                 );
         }
         if let Some(hint) = &bubble.hint {
+            let long = match hint {
+                super::NameHint::You => false,
+                super::NameHint::Own { name, .. } => {
+                    name.chars().count() > 8
+                }
+            };
             name = name.child(
-                super::name_hint(hint, t.text_sender, cx).debug_selector(
-                    || format!("sender-hint-{}", bubble.id),
-                ),
+                super::name_hint(hint, t.text_sender, cx)
+                    .truncate()
+                    .flex_shrink(1e6)
+                    .when(long, |hint| hint.min_w(t.text_small * 6.))
+                    .debug_selector(|| {
+                        format!("sender-hint-{}", bubble.id)
+                    }),
             );
         }
         body = body.child(name);
@@ -2495,31 +2505,45 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_long_own_name_stays_in_the_bubble(cx: &mut TestAppContext) {
+    fn long_names_take_one_line_of_the_bubble(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
         let dir = tempfile::tempdir().unwrap();
         let (feed, cx) =
             feed_with(cx, &dir, vec![message("m1", "hello", false)]);
         let bridge = feed.read_with(cx, |f, _| f.bridge.clone());
         cx.simulate_resize(gpui::size(px(390.), px(640.)));
-        // words, and one word with no place for a break
-        for own in ["Зафод Библброкс Третий", "ЗафодБиблброксЗа"]
-        {
+        let full = "Василий Ромуальдович Щекочихин-Крествоздвиженский";
+        let one_word = "я".repeat(64);
+        let mut show = |shown: &str, own: &str| {
             feed.update(cx, |f, _| f.seen = None);
             bridge.update(cx, |b, cx| {
                 let c = &mut b.session.state.snapshot.chats[0];
                 c.kind = im_core::group::GroupKind::Group;
-                c.messages[0].sender = Some("Зафод Библброкс".into());
+                c.messages[0].sender = Some(shown.into());
                 c.messages[0].sender_own_name = Some(own.into());
                 c.messages[0].sender_clash = true;
                 cx.notify();
             });
             cx.run_until_parked();
             let bubble = cx.debug_bounds("bubble-m1").unwrap();
+            let name = cx.debug_bounds("sender-name-m1").unwrap();
             let hint = cx.debug_bounds("sender-hint-m1").unwrap();
-            assert!(hint.right() <= bubble.right(), "{hint:?} {bubble:?}");
             let text = cx.debug_bounds("bubble-text-m1").unwrap();
-            assert!(hint.bottom() <= text.top(), "{hint:?} {text:?}");
+            assert!(hint.right() <= bubble.right(), "{hint:?} {bubble:?}");
+            assert!(hint.left() >= name.right(), "{name:?} {hint:?}");
+            assert!(name.bottom() <= text.top(), "{name:?} {text:?}");
+            (name.size, hint.size)
+        };
+        let (short, small) = show("Вася", "Зафод");
+        for own in [full, one_word.as_str()] {
+            // a short shown name stays whole
+            let (name, hint) = show("Вася", own);
+            assert_eq!((name, hint.height), (short, small.height));
+            // two long names: each keeps a part
+            let (name, hint) = show(full, own);
+            assert_eq!(name.height, short.height);
+            assert_eq!(hint.height, small.height);
+            assert!(name.width > hint.width && hint.width > px(60.));
         }
     }
 

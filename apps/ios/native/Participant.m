@@ -361,7 +361,7 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
 - (BOOL)textField:(UITextField *)field
     shouldChangeCharactersInRange:(NSRange)range
                 replacementString:(NSString *)string {
-    return ImLimitEdit(field, range, string, 32);
+    return ImLimitEdit(field, range, string, 128);
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     [self saveAlias];

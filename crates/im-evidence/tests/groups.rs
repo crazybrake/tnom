@@ -1333,13 +1333,32 @@ fn two_members_with_one_own_name_are_both_marked() -> Result<()> {
 }
 
 #[test]
+fn a_full_own_name_reaches_the_others() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut bob) =
+        (fixture.client("a")?, fixture.client("b")?);
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    let bob_id = own_id(&bob, &ids[1]);
+    let full = "Василий Ромуальдович Щекочихин-Крествоздвиженский";
+    bob.set_own_name(ids[1].clone(), Some(full))?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let seen = other(&alice, &ids[0], &bob_id);
+    assert_eq!(seen.own_name.as_deref(), Some(full));
+    let longest = "я".repeat(64);
+    alice.set_alias(ids[0].clone(), &bob_id, Some(&longest))?;
+    let seen = other(&alice, &ids[0], &bob_id);
+    assert_eq!(seen.alias.as_deref(), Some(longest.as_str()));
+    Ok(())
+}
+
+#[test]
 fn an_invalid_incoming_own_name_shows_as_no_name() -> Result<()> {
     let fixture = Fixture::new()?;
     let (mut alice, mut bob) =
         (fixture.client("a")?, fixture.client("b")?);
     let ids = group_of(&mut [&mut alice, &mut bob])?;
     let bob_id = own_id(&bob, &ids[1]);
-    for name in ["evil\u{202e}name", "a\u{7}b", &"x".repeat(33), "  "] {
+    for name in ["evil\u{202e}name", "a\u{7}b", &"x".repeat(129), "  "] {
         assert!(bob.set_own_name(ids[1].clone(), Some(name)).is_err());
         bob.set_own_name_unchecked(ids[1].clone(), Some(name))?;
         sync_all(&mut [&mut alice, &mut bob])?;

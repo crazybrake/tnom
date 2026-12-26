@@ -237,7 +237,7 @@ NSString *ImInvitationSummary(NSString *code) {
 - (BOOL)textField:(UITextField *)field
     shouldChangeCharactersInRange:(NSRange)range
                 replacementString:(NSString *)string {
-    return ImLimitEdit(field, range, string, self.formCode == 53 ? 8 : self.formCode == 51 ? 32 : 64);
+    return ImLimitEdit(field, range, string, self.formCode == 53 ? 8 : self.formCode == 51 ? 128 : 64);
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     if (self.fields.count == 2 && field == self.fields.firstObject) {

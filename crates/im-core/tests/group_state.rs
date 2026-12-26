@@ -84,6 +84,19 @@ fn a_new_group_has_one_owner_and_a_valid_title() {
 }
 
 #[test]
+fn a_full_cyrillic_name_fits_and_a_device_name_is_shorter() {
+    use im_core::group::extension::{valid_device_name, valid_own_name};
+    let full = "Василий Ромуальдович Щекочихин-Крествоздвиженский";
+    assert!(valid_own_name(full) && !valid_device_name(full));
+    assert!(!im_core::group::valid_title(full));
+    assert!(valid_own_name(&"я".repeat(64)));
+    assert!(!valid_own_name(&"x".repeat(129)));
+    assert!(!valid_own_name("a\u{202e}b") && !valid_own_name("  "));
+    assert!(valid_device_name(&"x".repeat(32)));
+    assert!(!valid_device_name(&"x".repeat(33)));
+}
+
+#[test]
 fn state_round_trips_through_the_extension() {
     let mut state = group();
     state.roles.insert(member(11), Role::Reader);

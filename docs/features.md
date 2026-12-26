@@ -1080,12 +1080,18 @@ change. the state is of 2026-11-21. the file of each module is in the
   (`tab_goes_through_the_matches_of_each_argument`).
 - the look of an own name: `name_hint` in `im-gui/src/views/mod.rs` draws
   `NameHint` (`model/members.rs`) smaller and grey, with `⚠` first when
-  another member uses the same name; "(you)" has the color of a link. a
-  long one goes on in the next line of the bubble. an own name that is the
-  same as the shown name is left out when no other member uses it
-  (`own_name_beside`, `an_own_name_equal_to_the_shown_name_is_left_out`).
-  the terminal writes `~Ann` or `~Ann!` (`member_hint` in
-  `im-app/src/text.rs`). tests: `a_long_own_name_stays_in_the_bubble`,
+  another member uses the same name; "(you)" has the color of a link. the
+  line of the names in a bubble is cut with an ellipsis, the own name
+  first; the member list shows both whole. the limits are `MAX_OWN_NAME`
+  (128 bytes, also an alias) and `MAX_DEVICE_NAME` (32) in
+  `im-core/src/group/extension.rs`. an own name that is the same as the
+  shown name is left out when no other member uses it (`own_name_beside`,
+  `an_own_name_equal_to_the_shown_name_is_left_out`). the terminal writes
+  `~Ann` or `~Ann!` (`member_hint` in `im-app/src/text.rs`). tests:
+  `long_names_take_one_line_of_the_bubble`,
+  `a_full_own_name_reaches_the_others`,
+  `a_full_cyrillic_name_fits_and_a_device_name_is_shorter`,
+  `a_long_alias_leaves_the_role_in_the_member_panel`,
   `an_own_name_is_smaller_than_the_shown_name`,
   `member_hint_marks_a_clash`, and
   `an_own_name_is_a_grey_hint_after_the_local_name`.

@@ -16,8 +16,11 @@ pub const MAX_TITLE: usize = 64;
 pub const MEMBER_EXTENSION_TYPE: u16 = 0xF0A3;
 // Version two remains reserved for the experimental revisioned writer.
 const MEMBER_VERSION: u16 = 1;
-/// The limit of an own name, an alias, and a device name.
-pub const MAX_OWN_NAME: usize = 32;
+/// The limit of an own name and an alias, in UTF-8 bytes: a full name in
+/// Cyrillic, at two bytes a letter, fits.
+pub const MAX_OWN_NAME: usize = 128;
+/// The limit of a device name, in UTF-8 bytes.
+pub const MAX_DEVICE_NAME: usize = 32;
 
 /// A name readable by deployed clients, with optional device ordering.
 /// Another person cannot rewrite this leaf and drop its revision.
@@ -114,9 +117,13 @@ pub struct GroupState {
 /// A title shows on each screen of each member, so it must be short and
 /// hold no control characters.
 pub fn valid_title(title: &str) -> bool {
-    !title.trim().is_empty()
-        && title.len() <= MAX_TITLE
-        && !title.chars().any(unsafe_display_char)
+    valid_text(title, MAX_TITLE)
+}
+
+fn valid_text(text: &str, max: usize) -> bool {
+    !text.trim().is_empty()
+        && text.len() <= max
+        && !text.chars().any(unsafe_display_char)
 }
 
 impl GroupState {
@@ -226,10 +233,13 @@ impl GroupState {
     }
 }
 
-/// An own name or an alias shows next to local names, so it has the
-/// rules of a title and is shorter.
+/// An own name or an alias has the characters of a title.
 pub fn valid_own_name(name: &str) -> bool {
-    valid_title(name) && name.len() <= MAX_OWN_NAME
+    valid_text(name, MAX_OWN_NAME)
+}
+
+pub fn valid_device_name(name: &str) -> bool {
+    valid_text(name, MAX_DEVICE_NAME)
 }
 
 /// The note of a direct code or of a join request: the rules of a

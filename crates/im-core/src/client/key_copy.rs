@@ -131,6 +131,9 @@ impl KeyCopy {
         // a second loss before the return must lose no chat
         let returning = state.returning.iter().filter(|one| !one.joined);
         let returning = returning.filter_map(|one| {
+            let mut one = one.clone();
+            // the log did not refuse the newest tokens yet
+            one.take_spare();
             Some(CopiedChat {
                 gid: one.gid.clone(),
                 kind: one.kind,

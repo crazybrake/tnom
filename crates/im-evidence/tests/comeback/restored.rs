@@ -13,7 +13,9 @@ use im_core::vault::Vault;
 
 mod access;
 mod full;
+mod lies;
 mod repeat;
+mod rivals;
 mod start;
 
 const GAP: &str =

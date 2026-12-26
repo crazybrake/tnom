@@ -34,6 +34,8 @@ pub enum FalseAnswer {
     NoRoot,
     /// A second group of the right persons, with the right ID.
     Fork,
+    /// The same with no person but the bad member and the lost one.
+    Pair,
 }
 
 impl Client {
@@ -179,9 +181,12 @@ impl Client {
                 GroupKind::Direct => {
                     join_direct(conn, arrival, gid, welcome, gateway)?
                 }
-                GroupKind::Group => join_group_chat(
-                    conn, &state, arrival, gid, welcome, gateway,
-                )?,
+                GroupKind::Group => {
+                    join_group_chat(
+                        conn, &state, arrival, gid, welcome, gateway,
+                    )?
+                    .0
+                }
             };
             known_caps(&mut chat, &answer.caps);
             ensure!(chat.link_number > 0, "no return link");
@@ -236,6 +241,10 @@ fn false_answer(
     if kind == FalseAnswer::NoRoot {
         group.roles.remove(&request.root);
         group.roles.insert(chat.own.clone(), crate::group::Role::Owner);
+    }
+    if kind == FalseAnswer::Pair {
+        let two = [&request.root, &chat.own];
+        group.roles.retain(|root, _| two.contains(&root));
     }
     let false_gid = if kind == FalseAnswer::OtherGroup {
         vec![7; 32]

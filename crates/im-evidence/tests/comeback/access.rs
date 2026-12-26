@@ -8,14 +8,14 @@ use im_core::group::Role;
 use im_wire::Operation;
 
 /// Alice, the owner of a group with Bob and Carol.
-struct Team {
-    alice: Client,
-    bob: Client,
-    carol: Client,
-    ids: Vec<String>,
+pub(super) struct Team {
+    pub alice: Client,
+    pub bob: Client,
+    pub carol: Client,
+    pub ids: Vec<String>,
 }
 
-fn team(fixture: &Fixture) -> Result<Team> {
+pub(super) fn team(fixture: &Fixture) -> Result<Team> {
     let mut alice = fixture.voucher_client("a")?;
     let mut bob = fixture.client("b")?;
     let mut carol = fixture.client("c")?;
@@ -33,9 +33,15 @@ fn the_only_owner_returns_and_changes_the_tokens() -> Result<()> {
     let (log, write) = alice.log_write(&ids[0])?;
     drop(alice);
     let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
-    sync_all(&mut [&mut back, &mut bob, &mut carol])?;
-    assert_eq!(fixture.rotations(), 1);
+    // bob makes the welcome, and his texts are no proof of the group
+    sync_all(&mut [&mut back, &mut bob])?;
     let id = named_chat(&back, "Team")?.id;
+    both_talk((&mut bob, &ids[1]), (&mut back, &id))?;
+    assert_eq!(fixture.rotations(), 0);
+    carol.sync()?;
+    carol.send(ids[2].clone(), "welcome back")?;
+    sync_all(&mut [&mut carol, &mut back, &mut bob])?;
+    assert_eq!(fixture.rotations(), 1);
     assert!(back.chat_manage(&id)?.is_some());
     let old = fixture.mailbox().request(Operation::Append {
         log,
@@ -121,6 +127,8 @@ fn a_new_invitation_takes_the_place_of_the_return() -> Result<()> {
     drop(lost);
     fixture.register("b")?;
     let mut bob = fixture.reopen("b")?;
+    bob.send(ids[1].clone(), "old text")?;
+    bob.sync()?;
     bob.set_recovery_key(&words(7))?;
     let file = file_of(&bob)?;
     drop(bob);
@@ -136,7 +144,52 @@ fn a_new_invitation_takes_the_place_of_the_return() -> Result<()> {
     sync_all(&mut [&mut back, &mut alice])?;
     let chat = named_chat(&back, "Team")?;
     assert!(chat.id == id && chat.returning.is_none());
-    both_talk((&mut alice, &ids[0]), (&mut back, &id))
+    assert_eq!(said(&chat), ["old text"]);
+    both_talk((&mut alice, &ids[0]), (&mut back, &id))?;
+    assert_eq!(said(&named_chat(&back, "Team")?)[0], "old text");
+    Ok(())
+}
+
+#[test]
+fn two_persons_change_the_tokens_at_once() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.client("b")?;
+    let ids = crate::group_of(&mut [&mut alice, &mut bob])?;
+    alice.set_recovery_key(&words(7))?;
+    let file = file_of(&alice)?;
+    drop(alice);
+    let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
+    back.sync()?;
+    bob.sync()?;
+    assert_eq!(fixture.rotations(), 0);
+    back.sync()?;
+    assert_eq!(fixture.rotations(), 1);
+    let id = named_chat(&back, "Team")?.id;
+    both_talk((&mut bob, &ids[1]), (&mut back, &id))
+}
+
+#[test]
+fn a_live_chat_keeps_its_leaf_when_the_old_history_goes() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Pair { alice, mut bob, b, .. } = pair(&fixture)?;
+    let file = file_of(&alice)?;
+    drop(alice);
+    let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
+    back.sync()?;
+    bob.sync()?;
+    let old = named_chat(&back, "Bob")?.id;
+    // the join is done, and the history is still in its own place
+    back.comeback_at(crate::common::server_now())?;
+    back.remove_restored(&old)?;
+    let id = only_chat(&back)?;
+    both_talk((&mut bob, &b), (&mut back, &id))?;
+    assert_eq!(back.returning()?, 0);
+    let root = back.root_of_chat(&id)?;
+    assert!(back.holds_root_key(&root)?);
+    Ok(())
 }
 
 #[test]

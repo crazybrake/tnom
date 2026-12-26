@@ -938,6 +938,14 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
     Ok(welcome)
 }
 
+/// What a welcome gives.
+pub(crate) struct JoinedGroup {
+    pub gid: Vec<u8>,
+    pub state: GroupState,
+    /// The person that made the welcome: the signer of the group info.
+    pub maker: MemberId,
+}
+
 /// Joins a group from a welcome. The new leaf must be `own_leaf`, and
 /// its root `own_root` must be in the roles of the group state. The
 /// group must have the `expected` ID of the code. A stored group with
@@ -945,7 +953,7 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
 /// (a leave or a removal), so it is deleted first. With no expected ID
 /// (a join from before codes named the group), stored state is never
 /// replaced.
-pub(crate) fn join_group(
+pub(crate) fn join_as(
     conn: &Connection,
     bytes: &[u8],
     tree: Option<&[u8]>,
@@ -953,7 +961,7 @@ pub(crate) fn join_group(
     own_root: &MemberId,
     expected: Option<&Token>,
     active: &[Vec<u8>],
-) -> Result<(Vec<u8>, GroupState)> {
+) -> Result<JoinedGroup> {
     let provider = Provider::new(conn);
     // A member that joined adds others too.
     let processed = ProcessedWelcome::new_from_welcome(
@@ -1006,6 +1014,9 @@ pub(crate) fn join_group(
         .ok_or_else(invalid)?;
     let leaf = staged.own_leaf_node().ok_or_else(invalid)?;
     let root = device::root_of(leaf, gid.as_slice()).ok();
+    let maker = staged.welcome_sender()?;
+    let maker =
+        device::root_of(maker, gid.as_slice()).map_err(|_| invalid())?;
     // A new person joins as a member; a device joins a person.
     let role = state.roles.get(own_root);
     let allowed = if own_leaf == own_root {
@@ -1026,7 +1037,24 @@ pub(crate) fn join_group(
         group.delete(provider.storage())?;
         return Err(invalid());
     }
-    Ok((group.group_id().as_slice().to_vec(), state))
+    let gid = group.group_id().as_slice().to_vec();
+    Ok(JoinedGroup { gid, state, maker })
+}
+
+/// `join_as` with no maker, for the tests.
+#[cfg(test)]
+pub(crate) fn join_group(
+    conn: &Connection,
+    bytes: &[u8],
+    tree: Option<&[u8]>,
+    own_leaf: &MemberId,
+    own_root: &MemberId,
+    expected: Option<&Token>,
+    active: &[Vec<u8>],
+) -> Result<(Vec<u8>, GroupState)> {
+    let joined =
+        join_as(conn, bytes, tree, own_leaf, own_root, expected, active)?;
+    Ok((joined.gid, joined.state))
 }
 
 /// The X25519 form of an Ed25519 member key. HPKE to this key needs no

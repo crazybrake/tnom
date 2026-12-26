@@ -143,6 +143,10 @@ one new case in `rules.rs`, for groups and direct chats:
   is the known one.
 - a holder of the manage token then changes the tokens of the log, as after
   a removal of a device: the lost phone knows the old ones.
+- when the returned person is the only holder of that token, a direct chat
+  and a group of two persons change the tokens at once. a larger group does
+  it after the first record of a member that did not make the welcome: a
+  false group of one bad member must not shut the real members out.
 - messages between the last archive and the return stay unreadable. the
   client shows one line for this gap.
 

@@ -2205,10 +2205,15 @@ protocol, stored state, or live acceptance marks.
   chat stops no other; a request is stored before it is sent; at most 3 in
   24 hours; the primary keeps the root at a rekey (`adopt::rekeyed`); the
   return goes on after each stop; the next copy of the keys has each chat
-  that waits. tests: `im-evidence/tests/comeback/` (`start.rs` the restore,
-  `full.rs` the whole way, `repeat.rs` stops, weeks, and false answers with
-  `Client::false_answer`, `access.rs` tokens, servers, and own devices), a
-  part of the test file `comeback.rs`.
+  that waits, with the newest tokens; the only manager of a group changes
+  the tokens after `Returning::proves`; `can_open` in `chat_crypto/mod.rs`
+  chooses the records that count against a group; `next_step` decides on
+  the state with no write. tests: the unit tests in `comeback/tests.rs`,
+  `im-evidence/tests/comeback/` (`start.rs` the restore, `full.rs` the
+  whole way, `repeat.rs` stops, weeks, and false answers with
+  `Client::false_answer`, `lies.rs` old records and false groups,
+  `rivals.rs` two restores of one file, `access.rs` tokens, servers, and
+  own devices), a part of the test file `comeback.rs`.
 - return of a person, the work of a member: `client/return_record.rs`
   (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
   `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,
@@ -2227,10 +2232,10 @@ protocol, stored state, or live acceptance marks.
 - return of a person, the commit: `return_of` in `group/device.rs`,
   `comes_back` in `group/rules.rs` (`RuleError::Return`), `bring_back` and
   `judge_return` in `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an
-  old leaf, which `replaced` in `client/transfer.rs` skips, with
-  `Problem::Replaced`. tests: unit tests in `group/rules.rs`,
-  `chat_crypto/tests/returns.rs` (also the link and the number at an update
-  and a rekey, `keeps_link`), and
+  old leaf: `replaced` in `client/transfer.rs` stops the chat for good
+  (`Chat.replaced`, `Problem::Replaced`). tests: unit tests in
+  `group/rules.rs`, `chat_crypto/tests/returns.rs` (also the link and the
+  number at an update and a rekey, `keeps_link`), and
   `a_return_drops_the_own_commit_in_a_group` in
   `client/sync/own_device.rs`.
 - MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),

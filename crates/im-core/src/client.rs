@@ -2111,7 +2111,7 @@ impl Client {
             let chat = &state.chats[index];
             ensure!(
                 !chat.lost,
-                ClientProblem(transfer::lost_problem(&state))
+                ClientProblem(transfer::lost_problem(&state, chat))
             );
             ensure!(
                 chat.ready()
@@ -2497,8 +2497,9 @@ impl Client {
                 problem: if waits.is_some() {
                     // it comes back by itself
                     None
-                } else if chat.lost && !state.removed() {
-                    Some(transfer::lost_problem(&state))
+                } else if chat.replaced || (chat.lost && !state.removed())
+                {
+                    Some(transfer::lost_problem(&state, chat))
                 } else if chat.chain_broken {
                     Some(Problem::MissedHistory)
                 } else {

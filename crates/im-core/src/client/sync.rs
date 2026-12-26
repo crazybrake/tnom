@@ -1074,7 +1074,9 @@ impl Client {
                         expected.as_ref(),
                         &active,
                         (&own, &own),
-                    )? {
+                    )?
+                    .is_some()
+                    {
                         return state.save(conn);
                     }
                     continue;
@@ -1234,6 +1236,7 @@ pub(super) fn may_send(chat: &Chat) -> bool {
     chat.ready()
         && !chat.departing
         && !chat.lost
+        && !chat.replaced
         && chat.candidate.is_none()
         && chat.log.is_some()
         && (!group || (chat.writable && chat.group_state.is_some()))
@@ -1377,8 +1380,10 @@ fn receive(
         &creator.0,
         payload.data(),
     );
-    let error = opened.as_ref().err();
-    if super::comeback::judge(conn, state, index, record.seq, error)? {
+    let sender = opened
+        .as_ref()
+        .map(|opened| opened.text.as_ref().map(|(_, from, _)| from));
+    if super::comeback::judge(conn, state, index, record, sender)? {
         return Ok(());
     }
     let chat = &mut state.chats[index];
@@ -1414,7 +1419,7 @@ fn receive(
             return Ok(());
         }
         Err(error) if error.is::<chat_crypto::ReplacedByReturn>() => {
-            return super::transfer::replaced(conn, chat);
+            return super::transfer::replaced(conn, state, index);
         }
         Err(error) => {
             if let Some(change) = error.downcast_ref::<KeyChange>() {

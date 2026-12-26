@@ -773,6 +773,10 @@ pub(super) struct Chat {
     /// device: the chat keeps its history and sends nothing.
     #[serde(default)]
     pub lost: bool,
+    /// The person came back on another device, which took this one from
+    /// the chat. The chat is also `lost`, and no send clears the mark.
+    #[serde(default)]
+    pub replaced: bool,
     #[serde(default)]
     pub rotation: Option<Rotation>,
     /// Local names of group members. They never leave this device.
@@ -1458,6 +1462,7 @@ impl Chat {
             departing: false,
             departure_out: None,
             lost: false,
+            replaced: false,
             rotation: None,
             names: Vec::new(),
             checked: Vec::new(),

@@ -157,7 +157,7 @@ fn read(
             }
             _ if manifest.is_none() => return Err(FileError::Damaged),
             Some(ArchivePart::Chat(chat)) => {
-                chats.push((chat, Vec::new()));
+                chats.push((*chat, Vec::new()));
             }
             Some(ArchivePart::History { gid, entries }) => {
                 let (_, all) = chats

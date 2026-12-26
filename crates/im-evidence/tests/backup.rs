@@ -172,6 +172,7 @@ fn an_archive_holds_no_secret() -> Result<()> {
         "id",
         "kind",
         "label",
+        "members",
         "names",
         "own",
         "own_names",

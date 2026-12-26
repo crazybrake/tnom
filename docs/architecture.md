@@ -564,18 +564,19 @@ existing path.
    the commits of a group (`sync_group`, `read_log`); caps, key lists, a
    departure. a commit that takes this device from a chat marks it lost
    (`transfer::lost`); on the primary no return comes, so each outbox item
-   of the chat goes, the deletions too. a lost chat takes no send and no
-   deletion. a direct chat runs `sync_direct`: a saved rotation of its
-   tokens first (`rotate`), then the append of its own commit, then the
-   read of its log, then `rotate` again for a commit that this read merged
-   and that removed a device; an append refused with `Unauthorized` does
-   not stop the read. a request of a person that lost all devices is kept
-   in the state (`Chat.returns`); a pass after its random time makes the
-   commit (`bring_back_due`, after the read of the log), and the merge puts
-   the answer into the outbox, or into the upload of the tree, in the same
-   transaction. a request that waits for an old client, or while an own
-   commit waits for a new token, makes no pass. a commit whose append reply
-   was lost merges when the read finds its bytes
+   of the chat goes, the deletions too. a return of the person on another
+   device (`transfer::replaced`) does the same, for good. a lost chat takes
+   no send and no deletion. a direct chat runs `sync_direct`: a saved
+   rotation of its tokens first (`rotate`), then the append of its own
+   commit, then the read of its log, then `rotate` again for a commit that
+   this read merged and that removed a device; an append refused with
+   `Unauthorized` does not stop the read. a request of a person that lost
+   all devices is kept in the state (`Chat.returns`); a pass after its
+   random time makes the commit (`bring_back_due`, after the read of the
+   log), and the merge puts the answer into the outbox, or into the upload
+   of the tree, in the same transaction. a request that waits for an old
+   client, or while an own commit waits for a new token, makes no pass. a
+   commit whose append reply was lost merges when the read finds its bytes
    (`Chat::is_pending_commit`); a group device add that waits reads the log
    before its append, because a refused add is dropped. the add of an own
    device that the list does not have now sends it no welcome (`added`).

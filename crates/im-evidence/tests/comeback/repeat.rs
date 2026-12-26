@@ -7,12 +7,12 @@ use crate::{lose_replies, records, DAY};
 use im_core::client::{FalseAnswer, Problem};
 use im_wire::{Blob, Operation};
 
-fn requests(fixture: &Fixture) -> usize {
+pub(super) fn requests(fixture: &Fixture) -> usize {
     records(fixture, b"IMRQ").len()
 }
 
 /// `member` puts a false answer to the last request into the log.
-fn lie(
+pub(super) fn lie(
     fixture: &Fixture,
     (member, id): (&mut Client, &str),
     kind: FalseAnswer,
@@ -22,7 +22,7 @@ fn lie(
     append(fixture, (member, id), record)
 }
 
-fn append(
+pub(super) fn append(
     fixture: &Fixture,
     (member, id): (&mut Client, &str),
     record: Blob,
@@ -38,7 +38,7 @@ fn append(
 }
 
 /// Alice is lost, and her new client has the file.
-fn lost(fixture: &Fixture) -> Result<(Client, Client, String)> {
+pub(super) fn lost(fixture: &Fixture) -> Result<(Client, Client, String)> {
     lost_of(pair(fixture)?, fixture)
 }
 
@@ -193,48 +193,15 @@ fn a_group_with_no_place_for_the_person_is_no_answer() -> Result<()> {
     both_talk((&mut bob, &ids[1]), (&mut back, &id))
 }
 
-#[test]
-fn a_chat_that_opens_nothing_asks_again() -> Result<()> {
-    wait(0);
-    let fixture = Fixture::new()?;
-    // bob holds the manage token, so no new token stops the real chat
-    let made = pair_of(&fixture, false)?;
-    let (mut back, mut bob, b) = lost_of(made, &fixture)?;
-    back.sync()?;
-    lie(&fixture, (&mut bob, &b), FalseAnswer::Fork)?;
-    back.sync()?;
-    assert_eq!(back.returning()?, 0, "it looks right");
-    // the real bob is in another group; he does not read the request
-    wait(DAY);
-    for (sent, text) in ["x", "y", "z"].into_iter().enumerate() {
-        assert_eq!((requests(&fixture), back.returning()?), (1, 0));
-        bob.send(b.clone(), text)?;
-        bob.push()?;
-        back.sync()?;
-        assert_eq!(back.returning()?, usize::from(sent == 2));
-    }
-    back.sync()?;
-    assert_eq!(requests(&fixture), 2);
-    let chat = named_chat(&back, "Bob")?;
-    assert_eq!(chat.returning, Some(ReturnState::Waiting));
-    assert!(chat.problem.is_none());
-    wait(0);
-    Client::advance_clock(2 * DAY);
-    sync_all(&mut [&mut bob, &mut back])?;
-    assert_eq!(back.returning()?, 0);
-    both_talk((&mut bob, &b), (&mut back, &chat.id))?;
-    let chat = named_chat(&back, "Bob")?;
-    assert_eq!(said(&chat)[..2], ["one", "two"]);
-    Ok(())
-}
-
 /// The new client made two requests, and bob did the return of the first
 /// one. He waits `seconds` with the second one.
 fn two_requests(
     fixture: &Fixture,
     seconds: u64,
+    maker: bool,
 ) -> Result<(Client, Client, String)> {
-    let (mut back, mut bob, b) = lost(fixture)?;
+    let made = pair_of(fixture, maker)?;
+    let (mut back, mut bob, b) = lost_of(made, fixture)?;
     wait(0);
     back.sync()?;
     fixture.fault(Fault::Unavailable);
@@ -252,7 +219,7 @@ fn two_requests(
 #[test]
 fn a_request_that_is_not_needed_ends() -> Result<()> {
     let fixture = Fixture::new()?;
-    let (mut back, mut bob, b) = two_requests(&fixture, DAY)?;
+    let (mut back, mut bob, b) = two_requests(&fixture, DAY, true)?;
     let open = bob.kept_returns(&b)?;
     assert_eq!(open.len(), 1);
     // it joins with the first one, and its leaf gets a higher number
@@ -274,23 +241,27 @@ fn a_request_that_is_not_needed_ends() -> Result<()> {
 
 #[test]
 fn a_second_request_of_the_same_client_keeps_the_chat() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let (mut back, mut bob, b) = two_requests(&fixture, DAY)?;
-    // the second return takes the leaf of the first one, and both have
-    // an answer in the log
-    wait(0);
-    Client::advance_clock(2 * DAY);
-    bob.sync()?;
-    bob.sync()?;
-    assert_eq!(crate::answers(&fixture), 2);
-    sync_all(&mut [&mut bob, &mut back])?;
-    assert_eq!(crate::lines(&bob, &b)?.len(), 2);
-    assert_eq!(back.returning()?, 0);
-    let chat = named_chat(&back, "Bob")?;
-    assert!(chat.problem.is_none());
-    both_talk((&mut bob, &b), (&mut back, &chat.id))?;
-    let chat = named_chat(&back, "Bob")?;
-    assert_eq!(said(&chat)[..2], ["one", "two"]);
+    // with bob as the maker, the first return changes the tokens
+    for maker in [true, false] {
+        Client::set_clock_at(crate::common::server_now());
+        let fixture = Fixture::new()?;
+        let (mut back, mut bob, b) = two_requests(&fixture, DAY, maker)?;
+        // the second return takes the leaf of the first one, and both have
+        // an answer in the log
+        wait(0);
+        Client::advance_clock(2 * DAY);
+        bob.sync()?;
+        bob.sync()?;
+        assert_eq!(crate::answers(&fixture), 2);
+        sync_all(&mut [&mut bob, &mut back])?;
+        assert_eq!(crate::lines(&bob, &b)?.len(), 2);
+        assert_eq!(back.returning()?, 0);
+        let chat = named_chat(&back, "Bob")?;
+        assert!(chat.problem.is_none());
+        both_talk((&mut bob, &b), (&mut back, &chat.id))?;
+        let chat = named_chat(&back, "Bob")?;
+        assert_eq!(said(&chat)[..2], ["one", "two"]);
+    }
     Ok(())
 }
 

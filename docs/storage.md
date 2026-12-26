@@ -221,8 +221,9 @@ each other part is JSON with one key, its kind (`client/backup.rs`,
 - `keys`: the sealed copy of the keys, if the device has one of the same
   recovery key.
 - `chat`: the group ID, the kind, the shown name, the title, the own member
-  and the peer, the local names, own names, and aliases, and the verified
-  marks. each chat has a part of its own, so that many large groups fit.
+  and the peer, the local names, own names, and aliases, the `members` of a
+  group (default: none), and the verified marks. each chat has a part of
+  its own, so that many large groups fit.
 - `history`: a group ID and entries of its chat, the oldest first, about
   120 KiB in one part. an entry too large for a part has a short note in
   place of its text, as in the history move.
@@ -297,16 +298,34 @@ one entry for each chat into which the client comes back:
   `gateway`, `log`, `manage`, `peer`, `creator`, and `number`, the highest
   link number of the person, with the own requests.
 - `asks`: each request with its `leaf`, the time `at`, `seq` in the log,
-  the bytes `request` until `seq` is known, and `over` after a bad answer.
+  the bytes `request` until `seq` is known, `over` after a bad answer, and
+  `package`, the reference of its key package. the private keys of the
+  package stay after a join, for a second answer.
 - `state`: `waiting`, `needs_invitation`, or `gone`.
 - `cursor`: the last record of the log that was read for an answer.
 - `joined`, `own_name`, `rotate`, and `unopened`: the work after the join
   (default: none).
+- `epoch` and `answer`: the epoch of the join, and the log record of the
+  answer (default: 0).
+- `maker` and `known`: the person that made the welcome of a group, until
+  another member proves the group, and the members in the archive (default:
+  none). `rotate` waits while `maker` is there.
+- `spare`: the `write` and `manage` tokens of a false group, until the log
+  took or refused the ones in `log` (default: none). a new copy of the keys
+  takes them.
 
 the entry goes when this work ended. with more than one request it stays
-until 14 days after the last one, with the leaf keys of all requests. it
-also goes, with the root key, when the person removes the restored chat or
-joins the group again by an invitation.
+until 14 days after the last one, with the leaf keys of all requests; a
+request of more than 14 days goes when a new one is made. while `rotate`
+waits, the entry stays with no request. it also goes when the person
+removes the restored chat or joins the group again by an invitation, and
+the root key goes with it when no live chat has it. the leaf key of a live
+chat stays.
+
+`Chat.replaced` (default: false) marks a chat into which the person came
+back on another device. such a chat is also `lost`, its entry in
+`State.returning` is gone, and only a new join of this device clears the
+mark.
 
 ### how the old entries move
 

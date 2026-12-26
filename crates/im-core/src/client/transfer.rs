@@ -845,24 +845,38 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     Ok(())
 }
 
-/// A return of the own person took this device from a chat. The record
-/// is skipped, so MLS stays in its epoch. A pending own commit goes:
-/// its record can come later in the log, and its merge would move this
-/// device to an epoch that no other leaf has. A departing chat is at
-/// its end, as the leaf is gone.
-pub(super) fn replaced(conn: &Connection, chat: &mut Chat) -> Result<()> {
-    let gid = chat.group.as_ref().ok_or_else(invalid)?;
-    chat_crypto::clear_pending(conn, gid)?;
+/// A return of the own person took this device from a chat: another
+/// device goes on, and this one stops for good. The record is skipped,
+/// so MLS stays in its epoch. A pending own commit goes: its record can
+/// come later in the log, and its merge would move this device to an
+/// epoch that no other leaf has. No own return, new token, or waiting
+/// record may reach the others. A departing chat is at its end.
+pub(super) fn replaced(
+    conn: &Connection,
+    state: &mut State,
+    index: usize,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    chat_crypto::clear_pending(conn, &gid)?;
     chat.pending_commit = None;
-    chat.problem = Some(super::Problem::Replaced);
+    chat.rotation = None;
+    chat.replaced = true;
+    chat.lost = true;
     if chat.departing {
         chat.stage = Stage::Closed;
     }
-    Ok(())
+    drop_sealed(state, index);
+    drop_queued(state, index);
+    super::comeback::give_up(conn, state, &gid)
 }
 
-/// The problem of a lost chat: the primary does not come back.
-pub(super) fn lost_problem(state: &State) -> super::Problem {
+/// The problem of a lost chat: the primary does not come back, and a
+/// replaced device neither.
+pub(super) fn lost_problem(state: &State, chat: &Chat) -> super::Problem {
+    if chat.replaced {
+        return super::Problem::Replaced;
+    }
     let own = state.own.as_ref();
     let primary = own.is_some_and(|own| {
         own.devices.as_ref().is_some_and(|list| list.primary == own.leaf)
@@ -1167,6 +1181,7 @@ pub(super) fn welcomed(
         }
         GroupKind::Group => {
             join_group_chat(conn, state, arrival, gid, payload, gateway)
+                .map(|(chat, _)| chat)
         }
     };
     if let Some(index) = back {
@@ -1215,7 +1230,10 @@ pub(super) fn came_back(
     chat: &mut Chat,
     new: Chat,
 ) -> Result<()> {
-    let old_leaf = chat.leaf.clone().filter(|leaf| *leaf != chat.own);
+    let old_leaf = chat.leaf.clone().filter(|leaf| {
+        // a second answer to one request gives the same leaf
+        *leaf != chat.own && Some(leaf) != new.leaf.as_ref()
+    });
     chat.leaf = new.leaf;
     chat.creator = new.creator;
     // a check of another key is no check of this one
@@ -1253,6 +1271,7 @@ pub(super) fn came_back(
     }
     chat.name_members()?;
     chat.lost = false;
+    chat.replaced = false;
     if let Some(leaf) = old_leaf {
         forget_signer(conn, &leaf)?;
     }
@@ -1331,7 +1350,8 @@ pub(super) fn join_direct(
 }
 
 /// The group of a new device: its cursor and chain start at the add,
-/// and the tokens come with the offer.
+/// and the tokens come with the offer. Gives the maker of the welcome
+/// too.
 pub(super) fn join_group_chat(
     conn: &Connection,
     state: &State,
@@ -1339,7 +1359,7 @@ pub(super) fn join_group_chat(
     gid: &[u8],
     payload: &[u8],
     gateway: GatewayId,
-) -> Result<Chat> {
+) -> Result<(Chat, MemberId)> {
     let offer = arrival.offer;
     // a lost chat of this group ID is not active: it comes back
     let active: Vec<Vec<u8>> = state
@@ -1353,15 +1373,16 @@ pub(super) fn join_group_chat(
     let mut chat = Chat::new(offer.root.clone(), Stage::Ready, gateway)?;
     chat.maker = arrival.maker.clone();
     chat.leaf = Some(arrival.leaf.clone());
-    let joined = super::group::join_from_welcome(
+    let maker = super::group::join_from_welcome(
         conn,
         &mut chat,
         payload,
         Some(&expected),
         &active,
         (&arrival.leaf, &offer.root),
-    )?;
-    if !joined || chat.group.as_deref() != Some(gid) {
+    )?
+    .ok_or_else(invalid)?;
+    if chat.group.as_deref() != Some(gid) {
         return Err(invalid());
     }
     let group = chat.group_state.clone().ok_or_else(invalid)?;
@@ -1372,7 +1393,7 @@ pub(super) fn join_group_chat(
     chat.manage = offer.manage.clone().filter(|_| manage);
     chat.label.clone_from(&offer.label);
     super::own_data::apply_offer(&mut chat, &offer);
-    Ok(chat)
+    Ok((chat, maker))
 }
 
 /// The welcome record of an own add that merged at `seq`: the new leaf
@@ -1791,6 +1812,7 @@ fn advance(
                     && chat.candidate.is_none()
                     && chat.rotation.is_none()
                     && !chat.departing
+                    && !chat.replaced
                     && chat.ready() =>
             {
                 let Some(package) = transfer.package.clone() else {
@@ -3020,7 +3042,7 @@ pub(super) mod tests {
         lost(&mut state, 0)?;
         assert!(state.chats[0].lost);
         assert!(state.own.as_ref().unwrap().outbox.is_empty());
-        let problem = lost_problem(&state);
+        let problem = lost_problem(&state, &state.chats[0]);
         assert_eq!(problem, Problem::LostPrimary);
         assert_eq!(problem.description(), LOST_PRIMARY_TEXT);
         // a change of the group gets the same problem
@@ -3034,7 +3056,7 @@ pub(super) mod tests {
         assert_eq!(refused(&state), Some(Problem::LostPrimary));
         // another device waits for the primary
         state.own.as_mut().unwrap().leaf = id(2);
-        assert_eq!(lost_problem(&state), Problem::Lost);
+        assert_eq!(lost_problem(&state, &state.chats[0]), Problem::Lost);
         assert_eq!(refused(&state), Some(Problem::Lost));
         Ok(())
     }

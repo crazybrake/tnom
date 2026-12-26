@@ -357,7 +357,7 @@ fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
             (&d_id, &d_id),
         )
     })?;
-    assert!(joined);
+    assert!(joined.is_some());
     assert_eq!(chat.devices_of(&t.b.id), 2);
     assert_eq!(chat.devices_of(&t.c.id), 1);
     Ok(())
@@ -450,8 +450,7 @@ fn skips_the_return(
     feed(vault, &mut st, 4, own)?;
     assert_eq!(look(vault)?, (epoch, false));
     let chat = &st.chats[0];
-    assert!(!chat.lost);
-    assert_eq!(chat.problem, Some(crate::client::Problem::Replaced));
+    assert!(chat.lost && chat.replaced);
     assert!(chat.messages.iter().next().is_none());
     Ok(st)
 }

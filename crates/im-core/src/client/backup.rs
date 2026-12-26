@@ -28,7 +28,7 @@ pub(super) enum ArchivePart {
         device: String,
         chats: u32,
     },
-    Chat(ArchivedChat),
+    Chat(Box<ArchivedChat>),
     /// Entries of one chat, the oldest first; its chat part is before.
     History {
         gid: Blob,
@@ -59,6 +59,9 @@ pub(super) struct ArchivedChat {
     pub own_names: Vec<(MemberId, String)>,
     #[serde(default)]
     pub aliases: Vec<(MemberId, String)>,
+    /// The members of a group at the time of the archive.
+    #[serde(default)]
+    pub members: Vec<MemberId>,
     /// The person compared the code of the peer of a direct chat.
     #[serde(default)]
     pub verified: bool,
@@ -69,6 +72,10 @@ pub(super) struct ArchivedChat {
 impl ArchivedChat {
     fn new(gid: Blob, chat: &Chat) -> Self {
         let title = names::title(chat);
+        let group = chat
+            .group_state
+            .as_ref()
+            .map(|group| group.roles.keys().cloned().collect());
         Self {
             gid,
             saved: chat.saved,
@@ -80,6 +87,7 @@ impl ArchivedChat {
             names: chat.names.clone(),
             own_names: chat.own_names.clone(),
             aliases: chat.aliases.clone(),
+            members: group.unwrap_or_default(),
             verified: names::compared(chat),
             checked: chat.checked.clone(),
         }
@@ -167,12 +175,15 @@ impl ArchiveJob {
         }
         for (chat, entries) in &self.restored {
             if old(chat) {
-                put(&mut writer, &ArchivePart::Chat(chat.clone()))?;
+                put(
+                    &mut writer,
+                    &ArchivePart::Chat(Box::new(chat.clone())),
+                )?;
                 put_history(&mut writer, &chat.gid, entries.iter())?;
             }
         }
         for (chat, source, closed) in &live {
-            put(&mut writer, &ArchivePart::Chat(chat.clone()))?;
+            put(&mut writer, &ArchivePart::Chat(Box::new(chat.clone())))?;
             // the live state of an entry is newer, also a deletion
             let known: HashSet<&str> = closed
                 .iter()
@@ -377,12 +388,13 @@ mod tests {
             names: names.clone(),
             own_names: names.clone(),
             aliases: names,
+            members: (0..300).map(id).collect(),
             verified: false,
             checked: (0..300).map(|n| (id(n), u64::MAX)).collect(),
         };
         let parts = written(|writer| {
             (0..20).try_for_each(|_| {
-                put(writer, &ArchivePart::Chat(chat.clone()))
+                put(writer, &ArchivePart::Chat(Box::new(chat.clone())))
             })
         });
         assert_eq!(parts.len(), 20);

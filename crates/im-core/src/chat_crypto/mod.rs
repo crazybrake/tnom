@@ -10,6 +10,7 @@ use anyhow::{anyhow, ensure, Result};
 use im_wire::{Fixed, Token, MAX_ENVELOPE};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::storage::StorageProvider as _;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -31,16 +32,16 @@ pub(crate) use bring_back::{bring_back, return_leaf, ReplacedByReturn};
 #[cfg(feature = "test-hooks")]
 pub(crate) use group::only_first_leave;
 #[cfg(test)]
-pub(crate) use group::seal_to_member;
-#[cfg(test)]
 pub(crate) use group::tests as group_tests;
 pub(crate) use group::{
-    commit, commit_proposals, departure, epoch, join_group, keep_signer,
+    commit, commit_proposals, departure, epoch, join_as, keep_signer,
     leaf_map, leave_all, open_from_group, open_group,
     own_name_legacy_matches, own_name_revision, own_names, raw_private,
     root_signer, seal_to_leaf, update_group_capabilities, Departure,
-    Opened, Plan, RuleBroken,
+    JoinedGroup, Opened, Plan, RuleBroken,
 };
+#[cfg(test)]
+pub(crate) use group::{join_group, seal_to_member};
 
 pub(crate) struct KeyChange {
     pub candidate: Token,
@@ -245,6 +246,63 @@ pub(crate) fn key_package(
         .build(SUITE, &provider, signer, credential)?
         .key_package()
         .clone())
+}
+
+/// The reference of a key package: the name of its private keys.
+pub(crate) fn package_ref(
+    conn: &Connection,
+    package: &KeyPackage,
+) -> Result<KeyPackageRef> {
+    Ok(package.hash_ref(Provider::new(conn).crypto())?)
+}
+
+/// The private keys of a key package. A join deletes them, so a caller
+/// that can need the package again writes them back.
+pub(crate) fn package_keys(
+    conn: &Connection,
+    name: &KeyPackageRef,
+) -> Result<Option<KeyPackageBundle>> {
+    Ok(Provider::new(conn).storage().key_package(name)?)
+}
+
+pub(crate) fn keep_package(
+    conn: &Connection,
+    name: &KeyPackageRef,
+    keys: &KeyPackageBundle,
+) -> Result<()> {
+    Provider::new(conn).storage().write_key_package(name, keys)?;
+    Ok(())
+}
+
+pub(crate) fn forget_package(
+    conn: &Connection,
+    name: &KeyPackageRef,
+) -> Result<()> {
+    Provider::new(conn).storage().delete_key_package(name)?;
+    Ok(())
+}
+
+/// Whether these bytes are a private message of the group that a leaf
+/// can open after a join in the epoch `from`. A commit of an epoch that
+/// is over lost to another one, so it is not.
+pub(crate) fn can_open(
+    conn: &Connection,
+    gid: &[u8],
+    from: u64,
+    bytes: &[u8],
+) -> Result<bool> {
+    let message = parse(bytes).and_then(|message| {
+        message.try_into_protocol_message().map_err(|_| invalid())
+    });
+    let Ok(message @ ProtocolMessage::PrivateMessage(_)) = message else {
+        return Ok(false);
+    };
+    if message.group_id().as_slice() != gid {
+        return Ok(false);
+    }
+    let commit = message.content_type() == ContentType::Commit;
+    let first = if commit { from.max(epoch(conn, gid)?) } else { from };
+    Ok(message.epoch().as_u64() >= first)
 }
 
 /// Creates a group with one member and the group state.

@@ -1330,7 +1330,7 @@ server takes the first rotation. the new leaf gets the new tokens by the
 normal access record, which comes after its commit. in a direct chat this
 does not look at the caps of the returned person, because they are of the
 lost client. when the lost person was the only holder of the manage token,
-the tokens stay until that person rotates them.
+the tokens stay until that person rotates them (below).
 
 the restored client (`client/comeback.rs`) does this for each chat, and an
 error of one chat or server stops no other:
@@ -1353,16 +1353,31 @@ error of one chat or server stops no other:
   own request, when a lower one than the last was answered. so no other
   member can act on the rest. then it rotates the tokens when no other
   person can hold the manage token, and commits the own name of the
-  archive, as the request has no name.
+  archive, as the request has no name. the rotation still comes when this
+  work needs more than 14 days; the new key and the name do not.
+- the rotation is at once in a direct chat and in a group of two persons.
+  in another group it waits for the first MLS record that opens and whose
+  sender is a person that did not make the welcome (the signer of its group
+  info). the sender must be a member that the archive knows, if it knows
+  one: the maker of a false group can add a new person of its own. a group
+  of two persons that had more members in the archive waits too, as the
+  maker can hide the others.
 - when a return for another own request takes the leaf before that, the
-  client joins again with the answer to that request, and the chat goes on.
+  client joins again with the answer to that request, with the newest
+  tokens of the chat, and the chat goes on.
 - when none of the first 3 MLS records after the join opens, the welcome
-  was of a false group: the client asks again. a person that is the only
-  one with the manage token changed the tokens by then, and the members of
-  the real group cannot write, so this check does not help there.
+  was of a false group. only a private message of this group counts whose
+  clear epoch is not below the epoch of the join; a commit of an epoch that
+  is over does not count. the client then reads the log again from the
+  answer that it joined with, for a real answer to the same request, and
+  makes a new request. the write token of the copy goes first; when the log
+  refuses it, the one of the false answer.
 
 an old device of the person that reads the commit of the return stops in
-that chat with the problem `Replaced`.
+that chat with the problem `Replaced`: it drops its commit, its rotation,
+its return, and its waiting records, and sends nothing in the chat again. a
+restored client is such a device too, when a later restore of the same file
+came back after it: the last restore stays.
 
 ### removal of a device
 

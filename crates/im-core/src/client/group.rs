@@ -132,7 +132,8 @@ fn own_rights(chat: &Chat) -> Rights {
 pub(super) fn group_chat(state: &State, id: &str) -> Result<usize> {
     let index = ready_group(state, id)?;
     if state.chats[index].lost {
-        let problem = super::transfer::lost_problem(state);
+        let problem =
+            super::transfer::lost_problem(state, &state.chats[index]);
         return Err(super::ClientProblem(problem).into());
     }
     Ok(index)
@@ -651,7 +652,7 @@ impl Client {
         let Some(pending) = chat.pending_commit.clone() else {
             return Ok(());
         };
-        if pending.seq.is_some() {
+        if chat.replaced || pending.seq.is_some() {
             return Ok(());
         }
         let log = chat.log.clone().ok_or_else(invalid)?;
@@ -1109,8 +1110,11 @@ pub(super) fn receive_group(
     }
     let opened =
         chat_crypto::open_group(conn, &gid, payload.data(), detect_loss);
-    let error = opened.as_ref().err();
-    if super::comeback::judge(conn, state, index, record.seq, error)? {
+    let sender = opened.as_ref().map(|opened| match opened {
+        Opened::Text(_, from, _) | Opened::Leaving(from) => Some(from),
+        Opened::Commit(commit) => Some(&commit.committer),
+    });
+    if super::comeback::judge(conn, state, index, record, sender)? {
         return Ok(());
     }
     let chat = &mut state.chats[index];
@@ -1273,7 +1277,7 @@ pub(super) fn receive_group(
             super::transfer::lost(state, index)
         }
         Err(error) if error.is::<chat_crypto::ReplacedByReturn>() => {
-            super::transfer::replaced(conn, chat)
+            super::transfer::replaced(conn, state, index)
         }
         Err(error) if error.is::<rusqlite::Error>() => Err(error),
         Err(_) => Ok(()),
@@ -1710,7 +1714,8 @@ pub(super) fn seal_access(
 }
 
 /// Joins a group from a welcome record: of the reply log for a new
-/// person, or of the self group for a new device of `own_root`.
+/// person, or of the self group for a new device of `own_root`. Gives
+/// the person that made the welcome; none is no join.
 pub(super) fn join_from_welcome(
     conn: &Connection,
     chat: &mut Chat,
@@ -1718,7 +1723,7 @@ pub(super) fn join_from_welcome(
     expected: Option<&Token>,
     active: &[Vec<u8>],
     (own_leaf, own_root): (&MemberId, &MemberId),
-) -> Result<bool> {
+) -> Result<Option<MemberId>> {
     let Some(super::tree_object::Split {
         seq,
         chain: hash,
@@ -1734,7 +1739,7 @@ pub(super) fn join_from_welcome(
             }),
     )
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
@@ -1742,11 +1747,11 @@ pub(super) fn join_from_welcome(
     let tree = match &tree_ref {
         Some(tree) => match super::tree_object::read_tree(conn, tree)? {
             Some(bytes) => Some(bytes),
-            None => return Ok(false),
+            None => return Ok(None),
         },
         None => None,
     };
-    let Ok((gid, group)) = chat_crypto::join_group(
+    let Ok(joined) = chat_crypto::join_as(
         conn,
         welcome,
         tree.as_deref(),
@@ -1755,8 +1760,9 @@ pub(super) fn join_from_welcome(
         expected,
         active,
     ) else {
-        return Ok(false);
+        return Ok(None);
     };
+    let chat_crypto::JoinedGroup { gid, state: group, maker } = joined;
     if let Some(tree) = &tree_ref {
         super::tree_object::forget_tree(conn, tree)?;
     }
@@ -1783,7 +1789,7 @@ pub(super) fn join_from_welcome(
     chat.stage = Stage::Ready;
     // The key package, the secret, and the request are not needed now.
     chat.pending_join = None;
-    Ok(true)
+    Ok(Some(maker))
 }
 
 impl Client {
@@ -2209,6 +2215,9 @@ impl Client {
         else {
             return Ok(());
         };
+        if chat.replaced {
+            return Ok(());
+        }
         let group = chat.kind == crate::group::GroupKind::Group;
         let operation = |manage: &Token| Operation::RotateTokens {
             log: log.log.clone(),
@@ -2330,7 +2339,11 @@ impl Client {
 }
 
 /// The owner of a group with other members gives the role away first.
+/// A replaced device is no owner: the new one is.
 fn owner_may_go(chat: &Chat) -> Result<()> {
+    if chat.replaced {
+        return Ok(());
+    }
     let Some(group) = &chat.group_state else { return Ok(()) };
     let others = group.roles.keys().any(|m| *m != chat.own);
     ensure!(

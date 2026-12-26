@@ -211,15 +211,25 @@ authenticity in that case.
   for as long as it does not update.
 - limit: a bad member can answer first with a group of its own that has the
   right ID and persons. the client asks again when none of the first 3
-  records opens. this does not help a person that is the only one with the
-  manage token: it changed the tokens in the false group, and the real
-  members can write no more.
+  records that it must be able to open does. a false group that claims a
+  higher epoch than the real one is never found out: the person sees a
+  quiet chat with the bad member.
+- control: a false group of one bad member changes no token, so the real
+  members can still write. the only manager of a group changes the tokens
+  after the return only when a second member wrote that the archive knows.
+- limit: so in a quiet group the lost devices keep the tokens until
+  somebody writes. they show only ciphertext, and let the lost device write
+  records that no member opens. a group in which only the maker of the
+  welcome is left of the members in the archive keeps them until the person
+  removes a member or a device.
 - limit: there is no limit on the returns of one person. who has the root
   key and the write token can make a return about each 10 seconds; each one
   costs the members a commit, a line in the chat, and a token change, and
   takes the place of the leaf before it, also of the true person.
 - limit: when the lost person was the only holder of the manage token, the
   lost devices keep the write token until that person changes it.
+- control: of two restores of one file, only the last one that came back
+  acts in a chat. the first one stops there and changes no token.
 - limit: who has the root key of a chat (the file and the words, or an
   unlocked primary) can make a valid return. it can also sign the highest
   number, and then no later return of that person works in the chat.

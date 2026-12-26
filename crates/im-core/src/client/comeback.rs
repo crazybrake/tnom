@@ -31,6 +31,7 @@ use anyhow::{anyhow, ensure, Result};
 use im_wire::{
     Blob, Fixed, Operation, Record, Reply, Token, WatchLog, MAX_FETCH,
 };
+use openmls::prelude::KeyPackageRef;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -97,6 +98,47 @@ pub(super) struct Returning {
     /// that did.
     #[serde(default)]
     pub unopened: Option<u8>,
+    /// The epoch of the join: no earlier record can open.
+    #[serde(default)]
+    pub epoch: u64,
+    /// The record with the answer that joined.
+    #[serde(default)]
+    pub answer: u64,
+    /// The person that made the welcome of a group, until a record of
+    /// another one proves that the group is the real one.
+    #[serde(default)]
+    pub maker: Option<MemberId>,
+    /// The other members that the archive knows, for the same proof.
+    #[serde(default)]
+    pub known: Vec<MemberId>,
+    /// The tokens of a false group. They follow when the log refuses
+    /// the ones of `log`.
+    #[serde(default)]
+    pub spare: Option<Tokens>,
+}
+
+/// The tokens of a chat that can change. It has no `Debug`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Tokens {
+    pub write: Token,
+    pub manage: Option<Token>,
+}
+
+impl Tokens {
+    /// The ones of a live chat; none for a reader.
+    fn of(chat: &Chat) -> Option<Self> {
+        let write = chat.log.as_ref()?.write.clone();
+        (write != Fixed([0; 32]))
+            .then(|| Self { write, manage: chat.manage.clone() })
+    }
+
+    fn go_into(self, one: &mut Returning) {
+        one.log.write = self.write;
+        if self.manage.is_some() {
+            one.manage = self.manage;
+        }
+    }
 }
 
 /// One request of this client in the log of a chat.
@@ -113,6 +155,10 @@ pub(super) struct Ask {
     /// A member gave a bad answer to it.
     #[serde(default)]
     pub over: bool,
+    /// The reference of its key package, whose keys stay for a second
+    /// answer.
+    #[serde(default)]
+    pub package: Option<KeyPackageRef>,
 }
 
 /// The return that waits for a chat with this group ID.
@@ -134,17 +180,19 @@ pub(super) fn logs(
     })
 }
 
-/// The person removed the restored chat, or joined it in another way:
-/// this client does not come back into it, and the root key goes.
+/// The return into this chat ends: the person removed the restored
+/// chat or joined it in another way, or another device came back. The
+/// root key goes with the last chat that has it.
 pub(super) fn give_up(
     conn: &Connection,
     state: &mut State,
     gid: &[u8],
 ) -> Result<()> {
     let gone = |one: &mut Returning| one.gid.data() == gid;
-    for one in state.returning.extract_if(.., gone) {
+    let ended: Vec<_> = state.returning.extract_if(.., gone).collect();
+    for one in ended {
         for ask in &one.asks {
-            forget_signer(conn, &ask.leaf)?;
+            forget_ask(conn, state, ask)?;
         }
         if !state.chats.iter().any(|chat| chat.own == one.root) {
             forget_signer(conn, &one.root)?;
@@ -153,41 +201,70 @@ pub(super) fn give_up(
     Ok(())
 }
 
-/// Looks at an MLS record of a chat after a return, with the error of
-/// its opening. True when the chat waits for an answer again: another
+/// Erases the keys of a request. The leaf of a chat stays.
+fn forget_ask(conn: &Connection, state: &State, ask: &Ask) -> Result<()> {
+    if let Some(package) = &ask.package {
+        chat_crypto::forget_package(conn, package)?;
+    }
+    let mut chats = state.chats.iter();
+    if !chats.any(|chat| chat.leaf.as_ref() == Some(&ask.leaf)) {
+        forget_signer(conn, &ask.leaf)?;
+    }
+    Ok(())
+}
+
+/// Looks at a record of a chat after a return: `opened` has the person
+/// that sent it, if MLS names one, or the error of its opening. True
+/// when the chat waits for an answer, now or since before. Then another
 /// request of this client took the leaf, or nothing opens, so that the
 /// welcome was of another group than the one of the log.
 pub(super) fn judge(
     conn: &Connection,
     state: &mut State,
     index: usize,
-    seq: u64,
-    error: Option<&anyhow::Error>,
+    record: &Record,
+    opened: Result<Option<&MemberId>, &anyhow::Error>,
 ) -> Result<bool> {
     let chat = &state.chats[index];
-    let joined = |one: &&mut Returning| {
-        one.joined && chat.group.as_deref() == Some(one.gid.data())
+    let of_chat = |one: &&mut Returning| {
+        chat.group.as_deref() == Some(one.gid.data())
     };
-    let Some(one) = state.returning.iter_mut().find(joined) else {
+    let Some(one) = state.returning.iter_mut().find(of_chat) else {
         return Ok(false);
     };
-    let Some(error) = error else {
-        one.unopened = None;
-        return Ok(false);
-    };
-    if error.is::<rusqlite::Error>() {
-        return Ok(false);
+    if !one.joined {
+        return Ok(chat.lost);
     }
+    let error = match opened {
+        Ok(sender) => {
+            one.unopened = None;
+            if sender.is_some_and(|sender| one.proves(sender)) {
+                one.maker = None;
+            }
+            return Ok(false);
+        }
+        Err(error) if error.is::<rusqlite::Error>() => return Ok(false),
+        Err(error) => error,
+    };
     if let Some(ReplacedByReturn(leaf)) = error.downcast_ref() {
         one.unopened = None;
         if !one.asks.iter().any(|ask| ask.leaf == *leaf) {
             return Ok(false);
+        }
+        // the answer to the other request can be with older tokens
+        if let Some(tokens) = Tokens::of(chat) {
+            tokens.go_into(one);
         }
     } else if error.is::<chat_crypto::SelfRemoved>() {
         one.unopened = None;
         return Ok(false);
     } else {
         let Some(count) = &mut one.unopened else { return Ok(false) };
+        let bytes = record.payload.as_ref().map_or(&[][..], Blob::data);
+        let gid = one.gid.data();
+        if !chat_crypto::can_open(conn, gid, one.epoch, bytes)? {
+            return Ok(false);
+        }
         *count += 1;
         if *count < MAX_UNOPENED {
             return Ok(false);
@@ -195,10 +272,14 @@ pub(super) fn judge(
         for ask in &mut one.asks {
             ask.over = true;
         }
+        // a bad member gave these, but they can be the new ones
+        one.spare = Tokens::of(chat)
+            .filter(|tokens| tokens.write != one.log.write);
     }
     one.joined = false;
     one.state = ReturnState::Waiting;
-    one.cursor = seq;
+    // a real answer can be anywhere after the one that joined
+    one.cursor = one.answer;
     chat_crypto::clear_pending(conn, one.gid.data())?;
     let chat = &mut state.chats[index];
     chat.pending_commit = None;
@@ -267,6 +348,11 @@ pub(super) fn state_of(conn: &Connection, copy: KeyCopy) -> Result<State> {
             own_name: None,
             rotate: false,
             unopened: None,
+            epoch: 0,
+            answer: 0,
+            maker: None,
+            known: Vec::new(),
+            spare: None,
         });
     }
     Ok(state)
@@ -278,6 +364,22 @@ impl Returning {
         !self.joined
             && self.state != ReturnState::Gone
             && !self.asks.is_empty()
+    }
+
+    /// Whether a record of `sender` shows that the group is the real
+    /// one. The maker of a false group can add any new person to it, but
+    /// not one that the archive knows.
+    fn proves(&self, sender: &MemberId) -> bool {
+        *sender != self.root
+            && self.maker.as_ref() != Some(sender)
+            && (self.known.is_empty() || self.known.contains(sender))
+    }
+
+    /// Takes the tokens of the false group. False when there are none.
+    pub fn take_spare(&mut self) -> bool {
+        let Some(tokens) = self.spare.take() else { return false };
+        tokens.go_into(self);
+        true
     }
 
     /// Whether a request goes out now: there is none, the last one got
@@ -349,12 +451,26 @@ fn find_mut<'a>(
     all.find(|one| one.gid == *gid).ok_or_else(invalid)
 }
 
-/// Makes a request with a new leaf and saves it before it is sent.
+/// Whether no member can act on a request any more. A clock that went
+/// back keeps it.
+fn is_over(ask: &Ask, now: u64) -> bool {
+    now.checked_sub(ask.at).is_some_and(|age| age >= ASK_LIFE)
+}
+
+/// Makes a request with a new leaf and saves it before it is sent. The
+/// requests that are over go.
 fn make_ask(
     conn: &Connection,
-    one: &mut Returning,
+    state: &mut State,
+    gid: &Blob,
     now: u64,
 ) -> Result<()> {
+    let one = find_mut(state, gid)?;
+    let over = one.asks.extract_if(.., |ask| is_over(ask, now));
+    for ask in over.collect::<Vec<_>>() {
+        forget_ask(conn, state, &ask)?;
+    }
+    let one = find_mut(state, gid)?;
     let root = load_signer(conn, &one.root)?;
     let (signer, credential, leaf) = new_identity(conn)?;
     let number = next_number(one.number, now)?;
@@ -370,6 +486,7 @@ fn make_ask(
         seq: None,
         request: Some(request_record(&package)?),
         over: false,
+        package: Some(chat_crypto::package_ref(conn, &package)?),
     });
     Ok(())
 }
@@ -405,19 +522,36 @@ fn join(
         maker: None,
     };
     let (gateway, welcome) = (one.gateway, answer.welcome.data());
-    let mut chat = match one.kind {
-        GroupKind::Direct => {
-            join_direct(conn, arrival, gid.data(), welcome, gateway)?
-        }
-        GroupKind::Group => join_group_chat(
-            conn,
-            &state,
-            arrival,
-            gid.data(),
-            welcome,
-            gateway,
-        )?,
+    let mut asks = one.asks.iter();
+    let package = asks
+        .find(|ask| ask.leaf == *leaf)
+        .and_then(|ask| ask.package.as_ref());
+    let keys = match package {
+        Some(package) => chat_crypto::package_keys(conn, package)?,
+        None => None,
     };
+    let (mut chat, maker) = match one.kind {
+        GroupKind::Direct => {
+            let chat =
+                join_direct(conn, arrival, gid.data(), welcome, gateway)?;
+            (chat, None)
+        }
+        GroupKind::Group => {
+            let (chat, maker) = join_group_chat(
+                conn,
+                &state,
+                arrival,
+                gid.data(),
+                welcome,
+                gateway,
+            )?;
+            (chat, Some(maker))
+        }
+    };
+    // the group can be a false one, with the real answer after it
+    if let (Some(package), Some(keys)) = (package, keys) {
+        chat_crypto::keep_package(conn, package, &keys)?;
+    }
     let of_log = |group: &GroupState| {
         group.log == one.log.log && group.read == one.log.read
     };
@@ -429,7 +563,9 @@ fn join(
     );
     known_caps(&mut chat, &answer.caps);
     let mut own_name = one.own_name.clone();
+    let mut known = one.known.clone();
     if let Some(RestoredChat { chat: old, .. }) = &archived {
+        known.clone_from(&old.members);
         chat.names.clone_from(&old.names);
         chat.name_members()?;
         let mut names = old.own_names.iter();
@@ -454,8 +590,22 @@ fn join(
             state.chats.len() - 1
         }
     };
-    let rotate = only_manager(&state.chats[index]);
+    let chat = &state.chats[index];
+    let rotate = only_manager(chat);
+    known.retain(|one| *one != chat.own);
+    // two persons have no third one that can prove the group, unless
+    // the maker hides the others
+    let maker = maker.filter(|maker| {
+        let group = chat.group_state.as_ref();
+        group.is_none_or(|group| group.roles.len() > 2)
+            || known.iter().any(|one| one != maker)
+    });
     let one = find_mut(&mut state, gid)?;
+    one.epoch = chat_crypto::epoch(conn, gid.data())?;
+    one.answer = seq;
+    one.maker = maker;
+    one.known = known;
+    one.spare = None;
     one.joined = true;
     one.own_name = own_name;
     one.rotate = rotate;
@@ -476,6 +626,69 @@ fn only_manager(chat: &Chat) -> bool {
     chat.manage.is_some() && !chat.group_state.as_ref().is_some_and(others)
 }
 
+/// The next step after a return.
+#[derive(Debug, PartialEq)]
+enum Next {
+    /// Nothing to do now.
+    Wait,
+    /// The leaf gets a number above each request of this client, so
+    /// that no other one can take it.
+    Rekey(u64),
+    /// The lost devices must not keep the tokens.
+    Rotate,
+    Rename(String),
+    /// The chat has an own name.
+    Named,
+    /// No member can act on the requests any more: only new tokens are
+    /// still to come.
+    Shorten,
+    End,
+}
+
+/// Reads the state only. After `ASK_LIFE` no step that fails keeps the
+/// return.
+fn next_step(state: &State, gid: &Blob, now: u64) -> Result<Next> {
+    let one = find(state, gid)?;
+    let index = chat_of(state, gid.data());
+    let chat = index.map(|index| &state.chats[index]);
+    let Some(chat) = chat.filter(|chat| !chat.replaced) else {
+        return Ok(Next::End);
+    };
+    let rotate = one.rotate && chat.manage.is_some();
+    let over = one.asks.last().is_none_or(|ask| is_over(ask, now));
+    if over && !rotate {
+        return Ok(Next::End);
+    }
+    if over && !(one.asks.is_empty() && one.own_name.is_none()) {
+        return Ok(Next::Shorten);
+    }
+    let free = chat.pending_commit.is_none() && chat.rotation.is_none();
+    if free && may_send(chat) && !reads_only(chat) {
+        if !over && chat.link_number < one.number {
+            return Ok(Next::Rekey(next_number(one.number, now)?));
+        }
+        if rotate && one.maker.is_none() {
+            return Ok(Next::Rotate);
+        }
+        if let Some(name) = &one.own_name {
+            // a direct chat has no own names, and a new one stays
+            let named = chat.kind == GroupKind::Direct
+                || super::names::own_name(chat, &chat.own).is_some();
+            return Ok(if named {
+                Next::Named
+            } else {
+                Next::Rename(name.clone())
+            });
+        }
+    }
+    let done = free
+        && !rotate
+        && one.asks.len() == 1
+        && one.unopened.is_none()
+        && one.own_name.is_none();
+    Ok(if done { Next::End } else { Next::Wait })
+}
+
 /// What the work after a return did.
 #[derive(PartialEq)]
 enum Work {
@@ -487,63 +700,44 @@ enum Work {
     Started,
 }
 
-/// The next step after a return. First the leaf gets a number above each
-/// request of this client, so that no other one can take it. Then come
-/// the tokens and the own name, and at last the return ends.
 fn settle(
     conn: &Connection,
     state: &mut State,
     gid: &Blob,
     now: u64,
 ) -> Result<Work> {
-    let one = find(state, gid)?.clone();
-    let Some(index) = chat_of(state, gid.data()) else {
+    let step = next_step(state, gid, now)?;
+    let index = chat_of(state, gid.data());
+    let (Some(index), true) = (index, step != Next::End) else {
         give_up(conn, state, gid.data())?;
         return Ok(Work::Saved);
     };
     let chat = &mut state.chats[index];
-    let own_leaf = chat.own_leaf().clone();
-    let free = chat.pending_commit.is_none() && chat.rotation.is_none();
-    if free && may_send(chat) && !reads_only(chat) {
-        if chat.link_number < one.number {
-            let number = next_number(one.number, now)?;
+    match step {
+        Next::Wait => return Ok(Work::None),
+        Next::Rekey(number) => {
             let started = commit_rekey(conn, chat, Some(number))?;
             return Ok(if started { Work::Started } else { Work::None });
         }
-        if one.rotate {
+        Next::Rotate => {
             super::direct_tokens::start_after_return(chat)?;
             find_mut(state, gid)?.rotate = false;
             return Ok(Work::Started);
         }
-        if let Some(name) = &one.own_name {
-            // a direct chat has no own names, and a new one stays
-            let named = chat.kind == GroupKind::Direct
-                || super::names::own_name(chat, &chat.own).is_some();
-            if !named {
-                super::names::start_rename(conn, chat, Some(name), false)?;
-                return Ok(Work::Started);
-            }
-            find_mut(state, gid)?.own_name = None;
-            return Ok(Work::Saved);
+        Next::Rename(name) => {
+            super::names::start_rename(conn, chat, Some(&name), false)?;
+            return Ok(Work::Started);
         }
+        Next::Named => find_mut(state, gid)?.own_name = None,
+        Next::Shorten => {
+            let one = find_mut(state, gid)?;
+            one.own_name = None;
+            for ask in std::mem::take(&mut one.asks) {
+                forget_ask(conn, state, &ask)?;
+            }
+        }
+        Next::End => {}
     }
-    // the lost devices must not keep the tokens
-    let over = !one.rotate
-        && one.asks.last().is_none_or(|ask| {
-            now.checked_sub(ask.at).is_some_and(|age| age >= ASK_LIFE)
-        });
-    let done = free
-        && one.asks.len() == 1
-        && one.unopened.is_none()
-        && !one.rotate
-        && one.own_name.is_none();
-    if !over && !done {
-        return Ok(Work::None);
-    }
-    for ask in one.asks.iter().filter(|ask| ask.leaf != own_leaf) {
-        forget_signer(conn, &ask.leaf)?;
-    }
-    state.returning.retain(|other| other.gid != *gid);
     Ok(Work::Saved)
 }
 
@@ -622,17 +816,38 @@ impl Client {
         let state = self.state()?;
         let one = find(&state, gid)?;
         if one.is_due(now) {
-            if one.log.write == Fixed([0; 32]) {
+            let writes = one.log.write != Fixed([0; 32]);
+            if !writes && !self.use_spare(gid)? {
                 return self.refused(gid);
             }
-            self.change_returning(gid, |conn, one| {
-                make_ask(conn, one, now)
+            self.vault.transaction(|conn| {
+                let mut state = State::load(conn)?;
+                make_ask(conn, &mut state, gid, now)?;
+                state.save(conn)
             })?;
         }
-        match self.send_asks(gid) {
+        let mut sent = self.send_asks(gid);
+        if sent.as_ref().is_err_and(unauthorized) && self.use_spare(gid)? {
+            sent = self.send_asks(gid);
+        }
+        match sent {
             Err(error) if unauthorized(&error) => self.refused(gid),
             sent => sent,
         }
+    }
+
+    /// The log refused the tokens of a return. False when the return has
+    /// no others.
+    fn use_spare(&mut self, gid: &Blob) -> Result<bool> {
+        if find(&*self.state()?, gid)?.spare.is_none() {
+            return Ok(false);
+        }
+        let mut taken = false;
+        self.change_returning(gid, |_, one| {
+            taken = one.take_spare();
+            Ok(())
+        })?;
+        Ok(taken)
     }
 
     /// The work after the join, each step with a sync of the chat.
@@ -642,6 +857,10 @@ impl Client {
             let state = self.state()?;
             let mut all = state.returning.iter();
             if !all.any(|one| one.joined && one.gid == *gid) {
+                return Ok(());
+            }
+            // a quiet chat does not take the write lock in each pass
+            if next_step(&state, gid, now)? == Next::Wait {
                 return Ok(());
             }
             let work = self.vault.transaction(|conn| {
@@ -685,12 +904,15 @@ impl Client {
             Err(error) if unauthorized(&error) => ReturnState::Gone,
             Err(error) => return Err(error),
         };
-        self.change_returning(gid, |conn, one| {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let one = find_mut(&mut state, gid)?;
             one.state = found;
-            for ask in one.asks.extract_if(.., |ask| ask.seq.is_none()) {
-                forget_signer(conn, &ask.leaf)?;
+            let unsent = one.asks.extract_if(.., |ask| ask.seq.is_none());
+            for ask in unsent.collect::<Vec<_>>() {
+                forget_ask(conn, &state, &ask)?;
             }
-            Ok(())
+            state.save(conn)
         })
     }
 
@@ -713,6 +935,8 @@ impl Client {
             };
             self.change_returning(gid, |_, one| {
                 note_seq(one, &ask.leaf, seq);
+                // these tokens are good, so the others are not
+                one.spare = None;
                 Ok(())
             })?;
         }
@@ -834,3 +1058,6 @@ fn note_seq(one: &mut Returning, leaf: &MemberId, seq: u64) {
         ask.request = None;
     }
 }
+
+#[cfg(test)]
+mod tests;

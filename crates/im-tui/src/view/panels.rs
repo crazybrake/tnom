@@ -546,6 +546,9 @@ fn draw_devices(
                 TransferState::ReadOnly => {
                     "read only on this device".to_owned()
                 }
+                TransferState::Unproved => {
+                    "waits until another member writes".to_owned()
+                }
             };
             lines.push(plain(fit(
                 &format!("  {}: {text}", clean_text(&transfer.chat)),

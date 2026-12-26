@@ -1260,6 +1260,13 @@ fn the_devices_panel_lists_the_chats_that_wait() {
             chat: "dan".into(),
             state: TransferState::ReadOnly,
         },
+        TransferView {
+            device: im_core::group::MemberId(im_wire::Fixed([0; 32])),
+            progress: im_core::client::TransferProgress::Waiting,
+
+            chat: "eve".into(),
+            state: TransferState::Unproved,
+        },
     ];
     let text = screen(80, 24, &state, &mut ui).join("\n");
     assert!(text.contains("joins soon"), "{text}");
@@ -1268,6 +1275,7 @@ fn the_devices_panel_lists_the_chats_that_wait() {
         "{text}"
     );
     assert!(text.contains("read only on this device"), "{text}");
+    assert!(text.contains("waits until another member writes"), "{text}");
 }
 
 #[test]

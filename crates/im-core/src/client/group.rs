@@ -1982,6 +1982,11 @@ impl Client {
         else {
             return Ok(());
         };
+        // the client that comes back leaves in the real group: a member
+        // can still answer its request with a new leaf
+        if chat.lost && super::comeback::can_come_back(&state, gid) {
+            return Ok(());
+        }
         // a lost chat has no own leaf that could leave
         let step = if matches!(chat.stage, Stage::Closed) || chat.lost {
             chat_crypto::Departure::Gone

@@ -7,8 +7,9 @@ use super::*;
 use crate::common::devices::{link, settle};
 use crate::common::{Fault, PASSWORD};
 use crate::{four, records, Four, DAY};
-use im_core::client::FalseAnswer;
+use im_core::client::{FalseAnswer, TransferState};
 use im_wire::{Blob, Operation};
+use std::time::Duration;
 
 /// The last record that a client put into a log.
 fn last_record(fixture: &Fixture) -> Blob {
@@ -232,13 +233,24 @@ fn lost_owner(fixture: &Fixture, mut alice: Client) -> Result<Client> {
 
 #[test]
 fn a_device_change_in_a_false_group_changes_no_token() -> Result<()> {
+    the_maker_changes_a_device(false)
+}
+
+#[test]
+fn a_new_own_device_changes_no_token_in_a_false_group() -> Result<()> {
+    the_maker_changes_a_device(true)
+}
+
+/// Bob makes a false group for Alice, takes a second device into it, and
+/// out again. With `tablet` Alice links a device before that.
+fn the_maker_changes_a_device(tablet: bool) -> Result<()> {
     wait(0);
     let fixture = Fixture::new()?;
     let Team { alice, bob, mut carol, ids } = team(&fixture)?;
     drop(bob);
     fixture.register("b")?;
     let mut bob = fixture.reopen("b")?;
-    bob.set_link_pause(std::time::Duration::ZERO);
+    bob.set_link_pause(Duration::ZERO);
     let mut back = lost_owner(&fixture, alice)?;
     let request = records(&fixture, b"IMRQ").pop().expect("a request");
     let lie = bob.go_into_false_group(&ids[1], request.data())?;
@@ -246,20 +258,87 @@ fn a_device_change_in_a_false_group_changes_no_token() -> Result<()> {
     back.sync()?;
     let id = named_chat(&back, "Team")?.id;
     let write = back.log_write(&id)?.1;
-    // the maker takes a second device into its group, and out again
+    // the caps of the maker
+    settle(&mut [&mut bob, &mut back])?;
+    let mut own = fixture.client("tablet")?;
+    if tablet {
+        back.set_link_pause(Duration::ZERO);
+        link(&mut back, &mut own, &mut [&mut bob], "Tablet")?;
+        settle(&mut [&mut back, &mut own, &mut bob])?;
+    }
     let mut phone = fixture.client("phone")?;
     link(&mut bob, &mut phone, &mut [&mut back], "Phone")?;
     settle(&mut [&mut bob, &mut phone, &mut back])?;
-    assert_eq!(back.leaf_count(&id)?, 3);
+    own.sync()?;
     let devices = bob.snapshot()?.devices;
     let gone = devices.iter().find(|one| !one.primary).unwrap();
     bob.remove_device(&gone.leaf, PASSWORD)?;
-    settle(&mut [&mut bob, &mut back])?;
-    assert_eq!(back.leaf_count(&id)?, 2);
-    assert!(back.log_write(&id)?.1 == write);
+    settle(&mut [&mut bob, &mut own, &mut back])?;
+    assert_eq!(fixture.rotations(), 1, "of the self log of bob");
     // the log still takes a record of a real member
     let junk = Blob::new(vec![9])?;
-    append(&fixture, (&mut carol, &ids[2]), junk)
+    append(&fixture, (&mut carol, &ids[2]), junk)?;
+    assert!(back.log_write(&id)?.1 == write);
+    assert_eq!(back.leaf_count(&id)?, 2);
+    assert!(own.snapshot()?.chats.is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_own_device_gets_the_chat_after_the_proof() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Team { alice, mut bob, mut carol, ids } = team(&fixture)?;
+    let mut back = lost_owner(&fixture, alice)?;
+    back.set_link_pause(Duration::ZERO);
+    settle(&mut [&mut bob, &mut back])?;
+    let id = named_chat(&back, "Team")?.id;
+    let mut tablet = fixture.client("tablet")?;
+    link(&mut back, &mut tablet, &mut [&mut bob], "Tablet")?;
+    settle(&mut [&mut back, &mut tablet, &mut bob])?;
+    assert!(tablet.snapshot()?.chats.is_empty());
+    let waits = back.snapshot()?.transfers;
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0].state, TransferState::Unproved);
+    assert!(!back.watch_plan()?.polled, "it can wait for days");
+    carol.sync()?;
+    carol.send(ids[2].clone(), "welcome back")?;
+    carol.sync()?;
+    back.sync()?;
+    // the proof wakes the transfer, with no other news
+    assert!(back.watch_plan()?.polled);
+    let all = &mut [&mut back, &mut tablet, &mut bob, &mut carol];
+    settle(all)?;
+    assert!(back.snapshot()?.transfers.is_empty());
+    assert_eq!(fixture.rotations(), 1);
+    let own = named_chat(&tablet, "Team")?.id;
+    assert_eq!(bob.leaf_count(&ids[1])?, 4);
+    both_talk((&mut carol, &ids[2]), (&mut tablet, &own))?;
+    both_talk((&mut bob, &ids[1]), (&mut back, &id))
+}
+
+#[test]
+fn a_departing_chat_leaves_the_real_group() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (mut back, four) = lost_member(&fixture)?;
+    let Four { mut bob, mut carol, ids, .. } = four;
+    lie(&fixture, (&mut carol, &ids[2]), FalseAnswer::Fork)?;
+    back.sync()?;
+    let id = named_chat(&back, "Team")?.id;
+    back.note_departing(&id)?;
+    for text in ["x", "y", "z"] {
+        bob.send(ids[1].clone(), text)?;
+    }
+    bob.push()?;
+    back.sync()?;
+    assert_eq!(back.returning()?, 1, "it is not over");
+    settle(&mut [&mut back, &mut bob, &mut carol])?;
+    assert!(back.snapshot()?.chats.is_empty());
+    assert_eq!(back.returning()?, 0);
+    assert_eq!(view(&bob, &ids[1])?.members.len(), 3);
+    assert_eq!(bob.leaf_count(&ids[1])?, 3);
+    Ok(())
 }
 
 #[test]

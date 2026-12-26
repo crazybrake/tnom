@@ -117,7 +117,9 @@ impl Client {
                 state
                     .own
                     .as_ref()
-                    .filter(|own| busy(own))
+                    .filter(|own| {
+                        busy(own) || super::transfer::proof_came(&state)
+                    })
                     .map(|own| own.gateway),
             )
             // a request of a lost person: this client commits after a

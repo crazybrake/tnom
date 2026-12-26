@@ -43,9 +43,10 @@ pub(super) fn queue_roots(
     }
     let mut events = Vec::new();
     let mut adopts = Vec::new();
-    for chat in state.chats.iter() {
+    for (index, chat) in state.chats.iter().enumerate() {
         let Some(gid) = chat.group.clone() else { continue };
         if !transferable(chat)
+            || super::comeback::unproved(state, index)
             || chat.leaf.is_some()
             || own.adopts.iter().any(|a| a.gid == gid)
         {
@@ -144,8 +145,12 @@ fn advance(
         let index = chat_of(state, &adopt.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
         // A departing chat sends nothing; its adopt waits for the delete.
-        // A lost chat waits for its return.
-        if chat.departing || chat.lost {
+        // A lost chat waits for its return, and one that came back for
+        // the proof of its group.
+        if chat.departing
+            || chat.lost
+            || super::comeback::unproved(state, index)
+        {
             continue;
         }
         let pending = chat

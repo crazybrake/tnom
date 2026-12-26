@@ -274,8 +274,8 @@ refresh still takes precedence over this last confirmation. `HistoryView`
 exposes a computed phase, the self-group gateway, known blocked local
 chats, and authenticated part counts. pending chat arrivals or outgoing
 chat transfers can hold history back. the primary can name the blocked chat
-and an old peer or read-only reason from `TransferView`. connection failure
-is shown separately and does not erase verified work.
+and an old peer, a read-only, or a no-proof reason from `TransferView`.
+connection failure is shown separately and does not erase verified work.
 `Client::history_received` is in memory only: a verified final part sets
 it, and an explicit history request clears it. the in-memory
 `history_request_pending` keeps an explicit request visible until its

@@ -378,6 +378,9 @@ pub(super) enum WaitReason {
     OldPeer,
     /// This person only reads the group.
     Reader,
+    /// This client came back into the group, and no other member proved
+    /// it: the new device would not know that.
+    Unproved,
 }
 
 /// A new device joins one chat: the offer of the primary and the leaf

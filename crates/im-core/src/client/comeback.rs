@@ -304,6 +304,13 @@ pub(super) fn judge(
     Ok(true)
 }
 
+/// Whether an answer can still bring this lost chat back.
+pub(super) fn can_come_back(state: &State, gid: &[u8]) -> bool {
+    waiting(state, gid).is_some_and(|one| {
+        one.state == ReturnState::Waiting || one.reads()
+    })
+}
+
 /// Whether the chat came back by a welcome whose maker can have made a
 /// false group, and no other member proved it.
 pub(super) fn unproved(state: &State, index: usize) -> bool {
@@ -714,8 +721,10 @@ fn next_step(state: &State, gid: &Blob, now: u64) -> Result<Next> {
     };
     // a member can still start new tokens in a false group, so a manager
     // waits for the proof also with nothing to do
-    let rotate =
-        chat.manage.is_some() && (one.rotate || one.maker.is_some());
+    // the server can refuse the new tokens that did not go out yet, and
+    // then the spare ones are needed
+    let rotate = chat.rotation.is_some()
+        || chat.manage.is_some() && (one.rotate || one.maker.is_some());
     let over = one.asks.last().is_none_or(|ask| is_over(ask, now));
     if over && !rotate {
         return Ok(Next::End);
@@ -1129,4 +1138,4 @@ fn note_seq(one: &mut Returning, leaf: &MemberId, seq: u64) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

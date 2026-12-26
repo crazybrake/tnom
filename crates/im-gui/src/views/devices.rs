@@ -58,6 +58,9 @@ pub(crate) fn transfer_text(state: &TransferState) -> String {
             )
         }
         TransferState::ReadOnly => "read only on this device".to_owned(),
+        TransferState::Unproved => {
+            "waits until another member writes".to_owned()
+        }
     }
 }
 
@@ -1280,6 +1283,10 @@ mod tests {
         assert_eq!(
             transfer_text(&TransferState::ReadOnly),
             "read only on this device"
+        );
+        assert_eq!(
+            transfer_text(&TransferState::Unproved),
+            "waits until another member writes"
         );
         assert_eq!(
             expires_text(700, 100).as_deref(),

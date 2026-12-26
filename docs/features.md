@@ -2206,14 +2206,15 @@ protocol, stored state, or live acceptance marks.
   24 hours; the primary keeps the root at a rekey (`adopt::rekeyed`); the
   return goes on after each stop; the next copy of the keys has each chat
   that waits, with the newest tokens; the only manager of a group changes
-  the tokens after `Returning::proves`; `can_open` in `chat_crypto/mod.rs`
-  chooses the records that count against a group; `next_step` decides on
-  the state with no write. tests: the unit tests in `comeback/tests.rs`,
-  `im-evidence/tests/comeback/` (`start.rs` the restore, `full.rs` the
-  whole way, `repeat.rs` stops, weeks, and false answers with
-  `Client::false_answer`, `lies.rs` old records and false groups,
-  `rivals.rs` two restores of one file, `access.rs` tokens, servers, and
-  own devices), a part of the test file `comeback.rs`.
+  the tokens after `Returning::proves`, and no other own device gets the
+  chat before that; `depart` waits while `can_come_back`; `can_open` in
+  `chat_crypto/mod.rs` chooses the records that count against a group;
+  `next_step` decides on the state with no write. tests: the unit tests in
+  `comeback/tests.rs`, `im-evidence/tests/comeback/` (`start.rs` the
+  restore, `full.rs` the whole way, `repeat.rs` stops, weeks, and false
+  answers with `Client::false_answer`, `lies.rs` old records and false
+  groups, `rivals.rs` two restores of one file, `access.rs` tokens,
+  servers, and own devices), a part of the test file `comeback.rs`.
 - return of a person, the work of a member: `client/return_record.rs`
   (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
   `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,
@@ -2278,8 +2279,10 @@ protocol, stored state, or live acceptance marks.
   events `offer`, `leaf`, `link`, `package`, `welcome`; `Transfer`,
   `Arrival`, the self outbox in `OwnDevices`). the primary commits one add
   at a time with a random pause of 5..=60 s, only when `devices_ready`;
-  else the chat waits (`TransferState::OldPeer`). the welcome goes after
-  the merge (`PendingCommit.device`, `receive` in `client/sync.rs`).
+  else the chat waits (`TransferState::OldPeer`). a chat that came back
+  with no proof waits as `TransferState::Unproved` (`comeback::unproved`;
+  `proof_came` starts the next pass). the welcome goes after the merge
+  (`PendingCommit.device`, `receive` in `client/sync.rs`).
   `Snapshot.transfers` shows the waiting chats. a final refusal of the add
   ends the transfer (`drop_refused_add` in `client/group.rs`); a closed
   chat ends its transfers (`advance`). tests:

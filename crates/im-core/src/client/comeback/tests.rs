@@ -65,6 +65,14 @@ fn joined(root: &MemberId) -> State {
     state
 }
 
+/// The return of a group that only the maker of the welcome wrote in.
+pub(in crate::client) fn unproved_return(gid: &[u8]) -> Vec<Returning> {
+    let mut all = joined(&id(1)).returning;
+    all[0].gid = Blob::new(gid.to_vec()).unwrap();
+    all[0].maker = Some(id(2));
+    all
+}
+
 fn next(state: &State, now: u64) -> Next {
     next_step(state, &gid(), now).unwrap()
 }
@@ -145,6 +153,19 @@ fn a_manager_with_no_proof_keeps_the_return() {
     state.returning[0].maker = Some(id(2));
     state.chats[0].manage = None;
     assert_eq!(next(&state, 9), Next::End);
+}
+
+#[test]
+fn new_tokens_that_wait_keep_the_return_and_its_spare() {
+    let mut state = joined(&id(1));
+    state.returning[0].unopened = None;
+    crate::client::direct_tokens::set_new(&mut state.chats[0]).unwrap();
+    assert_eq!(next(&state, 9), Next::Wait);
+    assert_eq!(next(&state, ASK_LIFE), Next::Shorten);
+    state.returning[0].asks.clear();
+    assert_eq!(next(&state, ASK_LIFE), Next::Wait);
+    state.chats[0].rotation = None;
+    assert_eq!(next(&state, ASK_LIFE), Next::End);
 }
 
 #[test]

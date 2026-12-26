@@ -297,6 +297,9 @@ impl SettingsFlow {
                         im_core::client::TransferState::ReadOnly => {
                             "Read only on this device".into()
                         }
+                        im_core::client::TransferState::Unproved => {
+                            "Waits until another member writes".into()
+                        }
                         im_core::client::TransferState::OldPeer(name) => {
                             format!(
                                 "Waiting for an updated client from {}",

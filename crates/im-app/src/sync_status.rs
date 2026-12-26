@@ -151,6 +151,9 @@ pub fn history_details(state: &AppState) -> Vec<String> {
                 Some(TransferState::ReadOnly) => {
                     "Waiting for permission to add this device".into()
                 }
+                Some(TransferState::Unproved) => {
+                    "Waits until another member writes".into()
+                }
                 _ if gateway.is_some_and(|g| g.halted.is_some()) => {
                     "Server access stopped".into()
                 }

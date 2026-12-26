@@ -225,6 +225,9 @@ pub enum TransferState {
     OldPeer(String),
     /// This person only reads the group.
     ReadOnly,
+    /// This client came back into the group, and no other member proved
+    /// yet that it is the real one.
+    Unproved,
 }
 
 /// Computed progress of a chat transfer; never a stored or wire field.
@@ -761,11 +764,14 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
     // The adopt of a departing group stays until the chat is deleted:
     // `delete_chat` needs it to erase the root of a maker.
     let mut keep_adopt = false;
+    let comes_back = super::comeback::can_come_back(state, gid);
     if let Some(index) = chat_of(state, gid) {
         let chat = &mut state.chats[index];
         let id = chat.id.clone();
-        // a lost or replaced device has no leaf that could leave
-        if chat.kind == GroupKind::Direct || chat.lost {
+        // a lost or replaced device has no leaf that could leave; one
+        // that comes back gets a new leaf, and leaves with it
+        let over = chat.lost && !comes_back;
+        if chat.kind == GroupKind::Direct || over {
             super::group::delete_chat(conn, state, &id)?;
         } else {
             chat.departing = true;
@@ -1504,8 +1510,16 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
         .iter()
         .filter(|t| t.step != Step::Done)
         .filter_map(|t| {
-            let chat = &state.chats[chat_of(state, &t.gid)?];
+            let index = chat_of(state, &t.gid)?;
+            let chat = &state.chats[index];
             let state = match t.step {
+                // also before the next `advance` stores the reason
+                Step::Waiting(_)
+                    if super::comeback::unproved(state, index) =>
+                {
+                    TransferState::Unproved
+                }
+                Step::Waiting(WaitReason::Unproved) => TransferState::Soon,
                 Step::Waiting(WaitReason::OldPeer) => {
                     TransferState::OldPeer(waited_for(chat, &t.late))
                 }
@@ -1739,7 +1753,20 @@ fn late_for(
     Ok(late)
 }
 
+/// Whether a transfer waits for a proof that came: the next pass goes
+/// on with it, and no news in a log starts that pass.
+pub(super) fn proof_came(state: &State) -> bool {
+    let Some(own) = &state.own else { return false };
+    own.transfer.iter().any(|t| {
+        t.step == Step::Waiting(WaitReason::Unproved)
+            && chat_of(state, &t.gid).is_some_and(|index| {
+                !super::comeback::unproved(state, index)
+            })
+    })
+}
+
 /// Moves each transfer of the primary one step, if it can go on now.
+/// A chat that is not proved goes to no device.
 /// At most one add commit waits at a time, and each add starts a
 /// pause for the others.
 fn advance(
@@ -1770,11 +1797,15 @@ fn advance(
         let index = chat_of(state, &transfer.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
         let package = transfer.package.as_ref();
+        let unproved = super::comeback::unproved(state, index);
         match transfer.step {
+            Step::Waiting(_) if unproved => {
+                transfer.step = Step::Waiting(WaitReason::Unproved);
+            }
             Step::Waiting(_) if reads_only(chat) => {
                 transfer.step = Step::Waiting(WaitReason::Reader);
             }
-            Step::Waiting(WaitReason::Reader)
+            Step::Waiting(WaitReason::Reader | WaitReason::Unproved)
                 if !add_ready(conn, chat, package)? =>
             {
                 transfer.step = Step::Waiting(WaitReason::OldPeer);
@@ -1819,7 +1850,9 @@ fn advance(
                 let Some(package) = transfer.package.clone() else {
                     continue;
                 };
-                if reads_only(chat) {
+                if unproved {
+                    transfer.step = Step::Waiting(WaitReason::Unproved);
+                } else if reads_only(chat) {
                     transfer.step = Step::Waiting(WaitReason::Reader);
                 } else if !add_ready(conn, chat, Some(&package))? {
                     transfer.step = Step::Waiting(WaitReason::OldPeer);
@@ -3097,12 +3130,98 @@ pub(super) mod tests {
         assert_eq!(own.transfer.len(), 1);
         assert_eq!(own.transfer[0].device, device);
         assert_eq!(own.returned.len(), 1);
+        // the repair of a chat that is not proved waits too
+        let waits = |state: &State| {
+            state.own.as_ref().unwrap().transfer[0].step.clone()
+        };
+        state.returning =
+            crate::client::comeback::tests::unproved_return(&gid);
+        vault.transaction(|conn| {
+            advance(conn, &mut state, 0, Duration::ZERO)
+        })?;
+        assert_eq!(waits(&state), Step::Waiting(WaitReason::Unproved));
+        assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        assert!(!proof_came(&state));
+        // so does an add whose package is here
+        state.own.as_mut().unwrap().transfer[0].step = Step::Linked;
+        state.own.as_mut().unwrap().transfer[0].package =
+            Some(Blob::new(vec![1])?);
+        vault.transaction(|conn| {
+            advance(conn, &mut state, 0, Duration::ZERO)
+        })?;
+        assert_eq!(waits(&state), Step::Waiting(WaitReason::Unproved));
+        state.returning.clear();
+        assert!(proof_came(&state));
         // a chat whose root is not on this device gets nothing
         state.chats[0].own = id(7);
         vault.transaction(|conn| {
             brought_back(conn, &mut state, &device, &gid)
         })?;
         assert_eq!(state.own.as_ref().unwrap().returned.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_left_waits_for_the_chat_that_comes_back() -> Result<()> {
+        use crate::client::comeback::{
+            tests::unproved_return, ReturnState,
+        };
+        for (state_of, stays) in
+            [(ReturnState::Waiting, true), (ReturnState::Gone, false)]
+        {
+            let (_dir, mut vault) = vault();
+            let mut state = primary_state(&id(1));
+            let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+            chat.kind = GroupKind::Group;
+            chat.group = Some(gid().data().to_vec());
+            chat.lost = true;
+            state.chats.push(chat);
+            state.returning = unproved_return(gid().data());
+            state.returning[0].joined = false;
+            state.returning[0].state = state_of;
+            vault.transaction(|conn| {
+                super::left(conn, &mut state, gid().data())
+            })?;
+            let departing = state.chats.iter().any(|one| one.departing);
+            assert_eq!(departing, stays);
+            assert_eq!(state.chats.len(), usize::from(stays));
+            assert_eq!(state.returning.len(), usize::from(stays));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_root_of_a_chat_waits_for_the_proof() -> Result<()> {
+        use crate::client::adopt::queue_roots;
+        use crate::group::{DeviceEntry, SelfState};
+        let (_dir, mut vault) = vault();
+        let (mut state, offer, _) = root_case(&mut vault, false)?;
+        let mut chat = Chat::new(offer.root.clone(), Stage::Ready, 0)?;
+        chat.group = Some(offer.gid.data().to_vec());
+        chat.peer = Some(id(6));
+        chat.log = Some(offer.log.clone());
+        state.chats = vec![chat];
+        let own = state.own.as_mut().unwrap();
+        let entry = |leaf: MemberId| DeviceEntry {
+            leaf,
+            name: "d".into(),
+            added_at: 0,
+        };
+        own.devices = Some(SelfState {
+            devices: vec![entry(own.leaf.clone()), entry(id(8))],
+            primary: id(8),
+        });
+        state.returning = crate::client::comeback::tests::unproved_return(
+            offer.gid.data(),
+        );
+        vault.transaction(|conn| queue_roots(conn, &mut state))?;
+        let own = state.own.as_ref().unwrap();
+        assert!(own.outbox.is_empty() && own.adopts.is_empty());
+        // after the proof it makes the event, for which this chat has
+        // no MLS group
+        state.returning.clear();
+        let made = vault.transaction(|conn| queue_roots(conn, &mut state));
+        assert!(made.is_err());
         Ok(())
     }
 

@@ -318,9 +318,9 @@ screens" with the same number as the new device. "They match" links,
 "Cancel" does not. a new profile with no chat shows "Link to my other
 device": paste the code, name the device, and compare the number. the lists
 of chats that wait show "joins soon", "waits until PERSON opens the new
-version once", or "read only on this device". on a device that is not the
-primary, the window has no "Link a device" and says "Link a new device on
-NAME."
+version once", "read only on this device", or, after a restore, "waits
+until another member writes". on a device that is not the primary, the
+window has no "Link a device" and says "Link a new device on NAME."
 
 - result: pass (owner, 2026-11-12, two profiles)
 - screenshot:

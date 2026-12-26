@@ -86,6 +86,17 @@ impl Client {
         })
     }
 
+    /// Another own device left the chat as a person, and this device did
+    /// not leave it yet.
+    pub fn note_departing(&mut self, id: &str) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            state.chats[index].departing = true;
+            state.save(conn)
+        })
+    }
+
     /// Fixes the wait before a member of this thread brings a person
     /// back; none is the random wait.
     pub fn set_return_wait(wait: Option<Duration>) {

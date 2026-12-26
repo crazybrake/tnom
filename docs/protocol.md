@@ -1368,6 +1368,13 @@ error of one chat or server stops no other:
   refused. they give one rotation after the proof. a change that the person
   asks for, such as the removal of a member or of an own device, rotates at
   once.
+- until the proof the chat also goes to no other own device: no offer, no
+  add commit, and no root event. this holds for a new device and for one
+  that lost the chat. the device would get the tokens, and it does not know
+  that the group has no proof. the transfer waits, and goes on after the
+  proof.
+- a chat that the person left on another own device waits for the answer
+  too: this client leaves after the join, in the real group.
 - when a return for another own request takes the leaf before that, the
   client joins again with the answer to that request, with the newest
   tokens of the chat, and the chat goes on.

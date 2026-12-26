@@ -898,7 +898,7 @@ mod tests {
     fn a_large_first_sync_splits_into_records() {
         let mut state = linked();
         let names: Vec<(MemberId, String)> = (0..200u8)
-            .map(|n| (MemberId(Fixed([n; 32])), format!("{n:0>32}")))
+            .map(|n| (MemberId(Fixed([n; 32])), format!("{n:0>128}")))
             .collect();
         state.chats[1].aliases.clone_from(&names);
         state.chats[1].label = Some("Team".into());

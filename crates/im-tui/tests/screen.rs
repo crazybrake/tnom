@@ -1287,6 +1287,22 @@ fn an_own_name_equal_to_the_shown_name_shows_once() {
 }
 
 #[test]
+fn a_long_alias_leaves_the_role_in_the_member_panel() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    let full = "Василий Ромуальдович Щекочихин-Крествоздвиженский";
+    view.members[0].alias = Some(full.into());
+    view.members[0].own_name = Some("anna".into());
+    let role = format!("{:?}", view.members[0].role).to_lowercase();
+    let (mut state, mut ui) = open(vec![view]);
+    state.dispatch(im_app::action::Action::ShowMembers);
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    for part in ["Василий", "Крествоздвиженский", &role, "~anna"]
+    {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+#[test]
 fn an_own_name_has_a_tilde_and_no_word() {
     let mut view = group_chat(Role::Member, Rights::SEND);
     let mut first = message("hello", false, Delivery::PeerReceived);

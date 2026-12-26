@@ -202,7 +202,8 @@ NSString *ImInvitationSummary(NSString *code) {
           [trimmed lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >
               64)) ||
         (self.formCode == 51 &&
-         [trimmed lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 32)) {
+         [trimmed lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >
+             ImOwnNameBytes)) {
         UIAlertController *alert = [UIAlertController
             alertControllerWithTitle:@"Check the name"
                              message:self.formCode == 50
@@ -237,7 +238,10 @@ NSString *ImInvitationSummary(NSString *code) {
 - (BOOL)textField:(UITextField *)field
     shouldChangeCharactersInRange:(NSRange)range
                 replacementString:(NSString *)string {
-    return ImLimitEdit(field, range, string, self.formCode == 53 ? 8 : self.formCode == 51 ? 32 : 64);
+    NSUInteger maximum = self.formCode == 53   ? 8
+                         : self.formCode == 51 ? ImOwnNameBytes
+                                               : 64;
+    return ImLimitEdit(field, range, string, maximum);
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     if (self.fields.count == 2 && field == self.fields.firstObject) {

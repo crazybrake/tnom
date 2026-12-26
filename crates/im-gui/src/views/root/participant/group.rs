@@ -547,6 +547,25 @@ mod tests {
     }
 
     #[test]
+    fn the_ios_pages_have_the_name_limit_of_the_core() {
+        let native = |file: &str| {
+            let dir = env!("CARGO_MANIFEST_DIR");
+            std::fs::read_to_string(format!(
+                "{dir}/../../apps/ios/native/{file}"
+            ))
+            .unwrap()
+        };
+        let limit = im_core::group::extension::MAX_OWN_NAME;
+        assert!(native("LimitedField.h")
+            .contains(&format!("ImOwnNameBytes = {limit};")));
+        // the field and the check at Save use the same limit
+        let page = native("GroupInfo.m");
+        assert_eq!(page.matches("ImOwnNameBytes").count(), 2);
+        assert!(!page.contains("> 32"));
+        assert!(native("Participant.m").contains("ImOwnNameBytes"));
+    }
+
+    #[test]
     fn group_info_non_owner_has_read_only_title_without_permission_reason()
     {
         let (mut state, mut target) = fixture();

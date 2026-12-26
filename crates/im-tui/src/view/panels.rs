@@ -309,7 +309,7 @@ fn draw_group_panel(
             "Members",
             chat.members
                 .iter()
-                .map(|member| {
+                .flat_map(|member| {
                     let role = format!("{:?}", member.role).to_lowercase();
                     let check = if member.verified { "✓" } else { " " };
                     let own = if member.own { "you" } else { "" };
@@ -332,9 +332,12 @@ fn draw_group_panel(
                         .map_or_else(String::new, |hint| {
                             format!(" {hint}")
                         });
-                    row(format!(
+                    // a long name goes on in the next line, so that the
+                    // role and the mark stay on the screen
+                    let text = format!(
                         "{name:<18} {role:<7} {check} {own}{hint}"
-                    ))
+                    );
+                    wrap_text(&text, room.max(1)).into_iter().map(plain)
                 })
                 .collect(),
         ),

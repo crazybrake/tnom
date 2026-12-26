@@ -2,7 +2,7 @@
 //! profile starts from a link code.
 
 use im_core::client::{Client, DeviceProblem, DeviceView, RedeemProblem};
-use im_core::group::extension::valid_own_name;
+use im_core::group::extension::valid_device_name;
 use im_wire::voucher::{
     has_voucher_magic, VoucherCode, VoucherError, VOUCHER_PREFIX,
 };
@@ -72,7 +72,7 @@ pub fn check_voucher_code(text: &str) -> Result<(), &'static str> {
 }
 
 pub fn check_device_name(name: &str) -> Result<(), &'static str> {
-    if valid_own_name(name.trim()) {
+    if valid_device_name(name.trim()) {
         Ok(())
     } else {
         Err(BAD_NAME)

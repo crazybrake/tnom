@@ -15,7 +15,7 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Sizable, Size};
 use im_app::onboard;
 use im_core::client::Snapshot;
-use im_core::group::extension::MAX_OWN_NAME;
+use im_core::group::extension::MAX_DEVICE_NAME;
 use std::sync::{Arc, LazyLock};
 use zeroize::Zeroizing;
 
@@ -53,7 +53,7 @@ impl Fields {
         Self {
             main: masked(window, cx),
             name: cx.new(|cx| {
-                limited(MAX_OWN_NAME, window, cx).placeholder("Phone")
+                limited(MAX_DEVICE_NAME, window, cx).placeholder("Phone")
             }),
             endpoint: plain(window, cx, "host:port"),
             pin: plain(window, cx, "TLS pin"),
@@ -218,7 +218,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             column = column
                 .child(super::name_input(
                     &root.fields.name,
-                    MAX_OWN_NAME,
+                    MAX_DEVICE_NAME,
                     cx,
                 ))
                 .child(submit_button(cx));

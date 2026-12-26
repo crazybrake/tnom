@@ -679,8 +679,12 @@ shows only as a quieter text after the name. in the terminal it is `~anna`,
 and `~anna!` when two members use the same one. in the macOS and iOS
 clients it is smaller and grey, and `⚠` stands before it when two members
 use the same one. an own name that is the same as the shown name is left
-out, but not when two members use it. the same own name in two of your
-groups links them for people in both, and the client warns about it.
+out, but not when two members use it. an own name and an alias have at most
+128 bytes (128 Latin or 64 Cyrillic letters). a message shows a long one
+cut, and the list of members shows it whole. a build before 2026-12-26 does
+not read an own name above 32 bytes: it shows an older own name of the
+person, or none. the same own name in two of your groups links them for
+people in both, and the client warns about it.
 
 `/name` with no argument removes the optional group name. in iOS, clear My
 name in this group and tap Save. older copies on linked devices must not

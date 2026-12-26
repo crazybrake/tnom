@@ -1245,8 +1245,8 @@ impl InfoPanel {
                         .gap_x_1()
                         .child(
                             div()
+                                .min_w_0()
                                 .max_w_full()
-                                .truncate()
                                 .text_size(t.text_body)
                                 .child(row.title.clone()),
                         )

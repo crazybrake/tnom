@@ -24,7 +24,7 @@ use im_app::state::Panel;
 use im_app::text::clean_text;
 use im_app::view::ViewId;
 use im_core::client::{Snapshot, TransferState};
-use im_core::group::extension::MAX_OWN_NAME;
+use im_core::group::extension::MAX_DEVICE_NAME;
 use std::rc::Rc;
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -120,7 +120,7 @@ impl DevicesSheet {
                 .placeholder(format!("{}...", im_wire::envelope::PREFIX))
         });
         let name = cx.new(|cx| {
-            limited(MAX_OWN_NAME, window, cx)
+            limited(MAX_DEVICE_NAME, window, cx)
                 .placeholder("Name of this device")
         });
         let tor_line = super::tor::line_field(window, cx);
@@ -624,7 +624,7 @@ impl DevicesSheet {
                  this device.",
             ))
             .child(super::form_input(&self.code, cx))
-            .child(super::name_input(&self.name, MAX_OWN_NAME, cx))
+            .child(super::name_input(&self.name, MAX_DEVICE_NAME, cx))
             .child(
                 buttons(cx)
                     .when(!crate::mobile::is_phone(cx), |row| {

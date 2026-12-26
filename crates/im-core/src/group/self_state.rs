@@ -2,7 +2,7 @@
 //! group context holds it in the extension `im.self.v1`.
 
 use super::device::MAX_DEVICES;
-use super::extension::valid_own_name;
+use super::extension::valid_device_name;
 use super::MemberId;
 use anyhow::{anyhow, ensure, Result};
 use openmls::prelude::*;
@@ -53,7 +53,7 @@ impl SelfState {
                 && self
                     .devices
                     .iter()
-                    .all(|entry| valid_own_name(&entry.name)),
+                    .all(|entry| valid_device_name(&entry.name)),
             "invalid self state"
         );
         Ok(())

@@ -2,7 +2,7 @@
 //! device, and the short string that a user compares on both devices.
 
 use super::contact::{NewerCode, UnsupportedCode};
-use super::{extension::valid_own_name, LogRef, MemberId};
+use super::{extension::valid_device_name, LogRef, MemberId};
 use crate::codes::{
     check_magic, code_family, plain_family, CodeAge, CodeFamily,
     LINK_MAGICS,
@@ -222,7 +222,7 @@ pub fn seal_link_request(
     secret: &[u8; 32],
     request: &LinkRequest,
 ) -> Result<Vec<u8>> {
-    ensure!(valid_own_name(&request.name), "invalid device name");
+    ensure!(valid_device_name(&request.name), "invalid device name");
     let plaintext = Zeroizing::new(serde_json::to_vec(request)?);
     let nonce: [u8; NONCE] = crate::vault::random_bytes()?;
     let ciphertext = cipher(secret)
@@ -252,7 +252,7 @@ pub fn open_link_request(
         .map_err(|_| anyhow!("invalid link request"))?;
     ensure!(
         request.version == LINK_REQUEST_VERSION
-            && valid_own_name(&request.name),
+            && valid_device_name(&request.name),
         "invalid link request"
     );
     Ok(request)

@@ -458,8 +458,15 @@ the code showed four gaps. the spec gets these lines in task 1.
   - `Client::set_recovery_key_with_loss(&mut self, key: &RecoveryKey) -> Result<()>`;
     `set_recovery_key` gives `DeviceProblem::NoRoots` when a root is
     missing.
+  - `ChatView.unproved: Option<String>`: this client came back into a
+    group, and no known person but the maker of the welcome wrote since;
+    the name of the maker. none in a direct chat, and in a group of two
+    persons when the archive knows no others.
 
 - [ ] **Step 1:** write the failing tests:
+  - `a_group_is_unproved_until_a_second_person_writes`: the name of the
+    maker after the return and after a text of the maker, none after a text
+    of another known member, and the same after a new start.
   - `an_old_device_shows_the_restore`: both old devices show `Replaced` in
     each chat, `replaced` is true, and a send is refused with a problem,
     not kept as queued.
@@ -512,6 +519,7 @@ exact texts:
 | member's chat, old client | `NAME can come back after OTHER updates tnom` |
 | line for the members | `NAME came back with a recovery key. The old devices are removed` |
 | line for the gap | `Messages between the last backup and your return are not here` |
+| removal in an unproved group | `This group is not confirmed yet. Wait for a message from someone other than NAME, or the others may lose access` (`NAME` let the person in) |
 | old device | `This profile was restored on another device` |
 | restore form | `All your other devices leave the chats. If one still works, link a new device from it instead` |
 | recovery key | `The file and these words together give full access to your chats` |
@@ -522,7 +530,10 @@ exact texts:
       `a_restore_with_keys_opens_the_client` (no `NeedsSetup` event; the
       snapshot has the count), `a_restore_of_part_1_goes_to_the_setup`,
       `each_return_state_has_its_line`,
-      `a_replaced_profile_has_no_composer`, and in the terminal
+      `a_replaced_profile_has_no_composer`,
+      `a_removal_in_an_unproved_group_asks_first` (the first try shows the
+      text and removes nobody; a confirmation removes; a proved group shows
+      the form of today), and in the terminal
       `the_restore_form_warns_about_the_other_devices` and
       `the_devices_form_takes_the_old_words`.
 - [ ] **Step 2:** run `cargo test -q -p im-app --lib` and
@@ -549,8 +560,9 @@ exact texts:
 - [ ] **Step 1:** write the failing tests: `im-gui`:
       `a_returning_chat_shows_its_line`,
       `the_restore_form_warns_about_the_other_devices`,
-      `the_words_field_shows_when_roots_are_missing`; the iPhone contract:
-      the snapshot carries `returning` and `replaced`, a chat carries its
+      `the_words_field_shows_when_roots_are_missing`,
+      `a_removal_in_an_unproved_group_asks_first`; the iPhone contract: the
+      snapshot carries `returning` and `replaced`, a chat carries its
       return line, and the backup page takes the old words.
 - [ ] **Step 2:** run them; expect FAIL.
 - [ ] **Step 3:** write the views in the places where part 1 shows a

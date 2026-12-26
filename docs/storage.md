@@ -162,6 +162,36 @@ keeps the old version, and the next open tries again. a read-only open runs
 no step. the server tables of `tnomd` have a version of their own (see
 "schema version of the server database").
 
+## archive of a profile
+
+status: the recovery key and the file format exist
+(`crates/im-core/src/backup/`); no client writes an archive yet.
+
+the recovery key is 32 random bytes `R`, shown as 24 words of the BIP 39
+English list (256 bits and 8 bits of their SHA-256, 11 bits for each word).
+the keys are SHA-256 over a label and `R`: `tnom-backup-archive-v1` (the
+archive key), `tnom-backup-roots-v1` (the copy of the roots), and
+`tnom-backup-id-v1` (the first 8 bytes are the key ID, not secret).
+
+an archive has a header in clear, with integers in big endian:
+
+| bytes | value |
+| --- | --- |
+| 8 | `TNOMBKUP` |
+| 2 | the version, 1 |
+| 8 | the key ID |
+| 32 | a random salt |
+
+the file key is SHA-256 over `tnom-backup-file-v1`, the archive key, and
+the salt. then records follow: a length of 4 bytes (at most 1 MiB), a
+random nonce of 24 bytes, and the part sealed with XChaCha20-Poly1305. the
+associated data is `tnom-backup-part-v1`, the SHA-256 of the header, and
+the number of the part from 0 (8 bytes). the first plain byte is 0, or 1
+for the last part, which is empty.
+
+a reader refuses a file with no last part, with data after it, or with a
+part that does not open. a file of a version above 1 is not read.
+
 ## database requirements
 
 set the raw SQLCipher key before reading or creating schema. verify a

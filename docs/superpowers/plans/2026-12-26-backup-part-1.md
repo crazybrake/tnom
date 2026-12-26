@@ -386,8 +386,9 @@ GPUI, ratatui, UIKit. no new dependency.
 
 - [ ] **Step 1:** write the failing test
       `the_sample_archive_of_version_1_reads`, then add the sample.
-- [ ] **Step 2:** write the documents: what a backup gives, what it does
-      not give yet (the return into the chats), and each limit of the spec.
+- [ ] **Step 2:** write the documents: that an iCloud or Finder backup of a
+      phone holds no tnom profile, what a backup gives, what it does not
+      give yet (the return into the chats), and each limit of the spec.
 - [ ] **Step 3:** run the full workspace, Clippy, rustfmt, and
       `scripts/check-md.sh`.
 - [ ] **Step 4:** owner check: make a key on the primary, an archive on the

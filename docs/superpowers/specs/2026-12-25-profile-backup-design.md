@@ -3,8 +3,9 @@
 ## status
 
 draft of 2026-12-25; the main decisions are made (2026-12-26). no code
-exists. next: the detailed design and the plan of part 1. both parts are in
-the scope of [release 0.1](../../release.md).
+exists. part 1 has a [detailed design](2026-12-26-backup-part-1-design.md)
+and a [plan](../plans/2026-12-26-backup-part-1.md). both parts are in the
+scope of [release 0.1](../../release.md).
 
 ## goal
 

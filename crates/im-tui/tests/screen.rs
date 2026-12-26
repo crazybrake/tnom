@@ -1626,6 +1626,22 @@ fn a_restored_chat_has_a_mark_and_no_composer() {
     let text = screen(80, 16, &state, &mut ui).join("\n");
     assert!(text.contains("from a backup, only to read"), "{text}");
     assert!(text.contains("long ago"), "{text}");
-    assert!(text.contains("/ for commands"), "{text}");
+    // the cursor stands before the hint, not on its first letter
+    assert!(text.contains("›  Only to read · / for commands"), "{text}");
     assert!(!text.contains("unverified"), "{text}");
+}
+
+#[test]
+fn restored_chats_show_no_server_and_no_connection() {
+    let mut old = chat("a", "Old friend");
+    old.restored = true;
+    let (mut state, mut ui) = open(vec![old]);
+    state.phase = im_app::state::Phase::Reading;
+    state.online = None;
+    state.snapshot.own_label.clear();
+    state.notice = None;
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("● no server · "), "{text}");
+    assert!(!text.contains("connecting"), "{text}");
+    assert!(!text.contains("·  ·"), "{text}");
 }

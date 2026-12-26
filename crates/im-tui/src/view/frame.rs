@@ -144,6 +144,7 @@ fn status_line(
         None => state.online,
     };
     let (mark, mark_style) = match online {
+        _ if state.has_no_server() => ("● no server", style.dim()),
         Some(true) => ("● online", style.good()),
         Some(false) => ("● offline", style.error()),
         None => ("● connecting", style.warning()),
@@ -193,10 +194,13 @@ fn status_line(
             .map_or_else(|| "no name".to_owned(), clean_text),
         _ => state.snapshot.own_label.clone(),
     };
+    if !own.is_empty() {
+        spans.push(Span::styled(format!("{own} · "), dim));
+    }
     let hints = if width >= WIDE_STATUS {
-        format!("{own} · ^O chats · Alt-Up select · / commands")
+        "^O chats · Alt-Up select · / commands"
     } else {
-        format!("{own} · / commands")
+        "/ commands"
     };
     spans.push(Span::styled(hints, dim));
     Line::from(spans)
@@ -290,7 +294,10 @@ fn draw_composer(
     // the line takes only commands in a chat of a backup
     let restored = state.active_chat().is_some_and(|chat| chat.restored);
     let lines = if restored && ui.composer.text().is_empty() {
-        vec![Line::styled(" › Only to read · / for commands", style.dim())]
+        vec![Line::styled(
+            " ›  Only to read · / for commands",
+            style.dim(),
+        )]
     } else {
         lines
     };

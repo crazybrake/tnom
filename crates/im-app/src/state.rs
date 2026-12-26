@@ -701,6 +701,11 @@ impl AppState {
         matches!(self.phase, Phase::Open | Phase::Reading)
     }
 
+    /// Restored chats show before the setup: nothing connects.
+    pub fn has_no_server(&self) -> bool {
+        matches!(self.phase, Phase::Reading)
+    }
+
     pub fn active_chat(&self) -> Option<&ChatView> {
         let id = self.cur().active.as_ref()?;
         self.snapshot.chats.iter().find(|chat| &chat.id == id)

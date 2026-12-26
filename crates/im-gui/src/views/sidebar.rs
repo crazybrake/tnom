@@ -1149,6 +1149,9 @@ impl Render for Sidebar {
             .then(|| crate::model::header::phone_connection(state, None))
             .flatten();
         let (mut dot, online) = match state.online {
+            _ if state.has_no_server() => {
+                (theme.muted_foreground, "no server")
+            }
             Some(true) => (theme.success, "online"),
             Some(false) => (theme.danger, "offline"),
             None => (

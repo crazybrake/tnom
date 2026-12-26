@@ -4,10 +4,10 @@
 use super::access::{team, Team};
 use super::repeat::{append, lie, requests};
 use super::*;
-use crate::common::devices::{link, settle};
+use crate::common::devices::{link, once, settle};
 use crate::common::{Fault, PASSWORD};
 use crate::{four, records, Four, DAY};
-use im_core::client::{FalseAnswer, TransferState};
+use im_core::client::{FalseAnswer, TransferProgress, TransferState};
 use im_wire::{Blob, Operation};
 use std::time::Duration;
 
@@ -253,7 +253,11 @@ fn the_maker_changes_a_device(tablet: bool) -> Result<()> {
     bob.set_link_pause(Duration::ZERO);
     let mut back = lost_owner(&fixture, alice)?;
     let request = records(&fixture, b"IMRQ").pop().expect("a request");
-    let lie = bob.go_into_false_group(&ids[1], request.data())?;
+    let lie = bob.go_into_false_group(
+        &ids[1],
+        request.data(),
+        FalseAnswer::Pair,
+    )?;
     append(&fixture, (&mut bob, &ids[1]), lie)?;
     back.sync()?;
     let id = named_chat(&back, "Team")?.id;
@@ -315,6 +319,225 @@ fn an_own_device_gets_the_chat_after_the_proof() -> Result<()> {
     assert_eq!(bob.leaf_count(&ids[1])?, 4);
     both_talk((&mut carol, &ids[2]), (&mut tablet, &own))?;
     both_talk((&mut bob, &ids[1]), (&mut back, &id))
+}
+
+/// Bob, who is in a false group, and the others, with the chat IDs.
+struct Liar {
+    bob: Client,
+    carol: Client,
+    dave: Client,
+    ids: Vec<String>,
+}
+
+/// Alice, the only manager, came back into a false group of Bob. The
+/// others did not read her request yet.
+fn in_a_false_group(
+    fixture: &Fixture,
+    kind: FalseAnswer,
+) -> Result<(Client, Liar)> {
+    let Four { alice, mut bob, carol, dave, ids } = four(fixture)?;
+    drop(alice);
+    fixture.register("a")?;
+    let alice = fixture.reopen("a")?;
+    let mut back = lost_owner(fixture, alice)?;
+    let request = records(fixture, b"IMRQ").pop().expect("a request");
+    let lie = bob.go_into_false_group(&ids[1], request.data(), kind)?;
+    append(fixture, (&mut bob, &ids[1]), lie)?;
+    back.sync()?;
+    settle(&mut [&mut bob, &mut back])?;
+    assert_eq!(back.returning()?, 0, "it looks right");
+    Ok((back, Liar { bob, carol, dave, ids }))
+}
+
+/// Three texts of a real member that read nothing new.
+fn three_texts(member: &mut Client, id: &str) -> Result<()> {
+    for text in ["x", "y", "z"] {
+        member.send(id.to_owned(), text)?;
+    }
+    member.push()
+}
+
+#[test]
+fn a_chat_of_a_false_group_goes_to_no_own_device() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (mut back, liar) = in_a_false_group(&fixture, FalseAnswer::Pair)?;
+    let Liar { mut bob, mut carol, mut dave, ids } = liar;
+    back.set_link_pause(Duration::ZERO);
+    let mut tablet = fixture.client("tablet")?;
+    link(&mut back, &mut tablet, &mut [&mut bob], "Tablet")?;
+    settle(&mut [&mut back, &mut tablet, &mut bob])?;
+    three_texts(&mut carol, &ids[2])?;
+    settle(&mut [&mut back, &mut tablet])?;
+    assert_eq!(back.returning()?, 1, "the group is false");
+    let waits = back.snapshot()?.transfers;
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0].state, TransferState::Unproved);
+    assert_eq!(waits[0].progress, TransferProgress::Waiting);
+    assert_eq!(tablet.arrivals()?, 0);
+    assert!(!back.watch_plan()?.polled && !tablet.watch_plan()?.polled);
+    // the real answer, and then the proof
+    carol.sync()?;
+    settle(&mut [&mut back, &mut tablet])?;
+    assert_eq!(back.returning()?, 0);
+    assert_eq!(tablet.arrivals()?, 0);
+    dave.sync()?;
+    dave.send(ids[3].clone(), "welcome back")?;
+    settle(&mut [&mut dave, &mut back, &mut tablet, &mut carol])?;
+    assert!(back.snapshot()?.transfers.is_empty());
+    assert_eq!(fixture.rotations(), 1);
+    let own = named_chat(&tablet, "Team")?.id;
+    both_talk((&mut dave, &ids[3]), (&mut tablet, &own))
+}
+
+#[test]
+fn a_false_group_that_hides_the_manager_stays_unproved() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (mut back, liar) =
+        in_a_false_group(&fixture, FalseAnswer::Demoted)?;
+    let Liar { mut bob, ids, .. } = liar;
+    back.set_link_pause(Duration::ZERO);
+    let id = named_chat(&back, "Team")?.id;
+    assert!(back.chat_manage(&id)?.is_none());
+    bob.send(ids[1].clone(), "all is well")?;
+    settle(&mut [&mut bob, &mut back])?;
+    assert_eq!(said(&named_chat(&back, "Team")?), ["all is well"]);
+    let mut tablet = fixture.client("tablet")?;
+    link(&mut back, &mut tablet, &mut [&mut bob], "Tablet")?;
+    for days in [0, 15] {
+        Client::advance_clock(days * DAY);
+        settle(&mut [&mut back, &mut tablet, &mut bob])?;
+        let waits = back.snapshot()?.transfers;
+        assert_eq!(waits.len(), 1);
+        assert_eq!(waits[0].state, TransferState::Unproved);
+        assert!(tablet.snapshot()?.chats.is_empty());
+        assert_eq!(fixture.rotations(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_departing_chat_makes_no_new_request() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (mut back, four) = lost_member(&fixture)?;
+    let Four { mut bob, mut carol, ids, .. } = four;
+    lie(&fixture, (&mut carol, &ids[2]), FalseAnswer::Fork)?;
+    back.sync()?;
+    let id = named_chat(&back, "Team")?.id;
+    back.note_departing(&id)?;
+    three_texts(&mut bob, &ids[1])?;
+    for day in [0, 8, 5] {
+        Client::advance_clock(day * DAY);
+        back.sync()?;
+        back.sync()?;
+        assert_eq!((requests(&fixture), back.returning()?), (1, 1));
+        assert!(back.log_write(&id).is_ok());
+    }
+    // no member can answer any more
+    Client::advance_clock(DAY);
+    back.sync()?;
+    assert_eq!((requests(&fixture), back.returning()?), (1, 0));
+    assert!(back.log_write(&id).is_err(), "the chat is gone");
+    Ok(())
+}
+
+#[test]
+fn a_departing_chat_waits_for_the_proof() -> Result<()> {
+    for proved in [true, false] {
+        wait(0);
+        let fixture = Fixture::new()?;
+        let (mut back, four) = lost_member(&fixture)?;
+        let Four { mut bob, mut carol, mut dave, ids, .. } = four;
+        carol.sync()?;
+        back.sync()?;
+        let id = named_chat(&back, "Team")?.id;
+        back.note_departing(&id)?;
+        let log = back.log_write(&id)?.0;
+        let sent = || {
+            let appends = fixture.shared.appends.lock().unwrap();
+            let of_chat = |one: &&Operation| {
+                matches!(one, Operation::Append { log: at, .. }
+                    if *at == log)
+            };
+            appends.iter().filter(of_chat).count()
+        };
+        let before = sent();
+        back.sync()?;
+        back.sync()?;
+        assert_eq!(sent(), before, "no leave into a false group");
+        if proved {
+            bob.sync()?;
+            bob.send(ids[1].clone(), "welcome back")?;
+            bob.sync()?;
+        } else {
+            Client::advance_clock(14 * DAY);
+            back.sync()?;
+            assert!(sent() > before);
+        }
+        settle(&mut [&mut back, &mut bob, &mut carol, &mut dave])?;
+        assert!(back.log_write(&id).is_err(), "the chat is gone");
+        assert_eq!(view(&bob, &ids[1])?.members.len(), 3);
+        assert_eq!(bob.leaf_count(&ids[1])?, 3);
+    }
+    Ok(())
+}
+
+#[test]
+fn other_history_moves_while_a_group_has_no_proof() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Team { mut alice, mut bob, mut carol, ids } = team(&fixture)?;
+    let work = alice.create_group("Work")?;
+    let mut others = Vec::new();
+    for member in [&mut bob, &mut carol] {
+        let code = alice.create_invite(work.clone(), once())?;
+        others.push(member.join(&code)?);
+        sync_all(&mut [&mut alice, member])?;
+    }
+    sync_all(&mut [&mut alice, &mut bob, &mut carol])?;
+    alice.push_history(&ids[0], 40, 0)?;
+    alice.push_history(&work, 40, 0)?;
+    let mut back = lost_owner(&fixture, alice)?;
+    back.set_link_pause(Duration::ZERO);
+    settle(&mut [&mut bob, &mut back])?;
+    // carol proves one of the two groups
+    carol.sync()?;
+    carol.send(others[1].clone(), "welcome back")?;
+    settle(&mut [&mut carol, &mut back, &mut bob])?;
+    let mut tablet = fixture.client("tablet")?;
+    link(&mut back, &mut tablet, &mut [], "Tablet")?;
+    settle(&mut [&mut back, &mut tablet])?;
+    let waits = back.snapshot()?.transfers;
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0].state, TransferState::Unproved);
+    assert_eq!(tablet.snapshot()?.chats.len(), 1);
+    same_history((&back, &tablet), "Work")?;
+    assert!(!back.watch_plan()?.polled && !tablet.watch_plan()?.polled);
+    carol.send(ids[2].clone(), "welcome back")?;
+    settle(&mut [&mut carol, &mut back, &mut tablet, &mut bob])?;
+    assert!(back.snapshot()?.transfers.is_empty());
+    for label in ["Work", "Team"] {
+        same_history((&back, &tablet), label)?;
+    }
+    assert_eq!((back.history_outs()?, tablet.history_ins()?), (0, 0));
+    Ok(())
+}
+
+/// Both devices show the same texts, each of the old ones one time.
+fn same_history(
+    (back, tablet): (&Client, &Client),
+    label: &str,
+) -> Result<()> {
+    let (here, there) =
+        (named_chat(tablet, label)?, named_chat(back, label)?);
+    assert_eq!(said(&here), said(&there), "{label}");
+    let old: Vec<String> = (0..40).map(|n| format!("t{n}")).collect();
+    let mut texts = said(&here);
+    texts.retain(|text| old.iter().any(|one| one == text));
+    assert_eq!(texts, old, "{label}");
+    Ok(())
 }
 
 #[test]

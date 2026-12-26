@@ -1372,9 +1372,18 @@ error of one chat or server stops no other:
   add commit, and no root event. this holds for a new device and for one
   that lost the chat. the device would get the tokens, and it does not know
   that the group has no proof. the transfer waits, and goes on after the
-  proof.
+  proof. a chat that waits again, as its group was false, has no proof
+  either. a lost chat makes no offer and no add commit.
+- limit: the client looks for the proof as long as it keeps the return. for
+  a person that holds the manage token, in the chat or in the copy of the
+  keys, that is until the proof. for each other person the return ends at
+  the first record of the maker that opens, or after 14 days, and then the
+  chat goes to the other own devices with no proof.
 - a chat that the person left on another own device waits for the answer
-  too: this client leaves after the join, in the real group.
+  and for the proof too: this client leaves in the real group. it makes no
+  new request for such a chat, and it waits only while one of its requests
+  is less than 14 days old. then it deletes a chat with no answer, and
+  leaves a group with no proof as usual.
 - when a return for another own request takes the leaf before that, the
   client joins again with the answer to that request, with the newest
   tokens of the chat, and the chat goes on.

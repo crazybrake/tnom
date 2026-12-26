@@ -310,8 +310,9 @@ one entry for each chat into which the client comes back:
 - `maker` and `known`: the person that made the welcome of a group, until
   another member proves the group, and the members in the archive (default:
   none). `rotate` waits while `maker` is there, and so does the end of the
-  entry when the person holds the manage token. a rotation that the server
-  did not take yet keeps the entry too, with its `spare`.
+  entry when the person holds the manage token, in the chat or in `manage`.
+  a rotation that the server did not take yet keeps the entry too, with its
+  `spare`.
 - `spare`: other `write` and `manage` tokens, of a false group or of before
   it (default: none), until the log took the ones in `log` or the entry
   ends. `older` says that the ones in `log` are newer; if not, a new copy

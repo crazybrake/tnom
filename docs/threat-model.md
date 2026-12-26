@@ -218,9 +218,15 @@ authenticity in that case.
   change or a return in it, does not make this client change the tokens of
   the group, so the real members can still write. a new own device would
   not know that the group has no proof, so it gets the chat after the
-  proof. a direct chat has no such wait: its only other member made the
-  welcome. the only manager of a group changes the tokens after the return
-  only when a second member wrote that the archive knows.
+  proof. a group that was found false goes to no device until the real
+  answer and its proof. a direct chat has no such wait: its only other
+  member made the welcome. the only manager of a group changes the tokens
+  after the return only when a second member wrote that the archive knows.
+- limit: for a person with no manage token, in the chat and in the copy of
+  the keys, this wait ends with no proof: at the first record of the maker
+  that opens, or after 14 days. then the chat, also one of a false group,
+  goes to the other own devices, and a leave goes into it. such a person
+  can change no token.
 - limit: so in a quiet group the lost devices keep the tokens until
   somebody writes. they show only ciphertext, and let the lost device write
   records that no member opens. a group in which only the maker of the

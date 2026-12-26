@@ -36,6 +36,8 @@ pub enum FalseAnswer {
     Fork,
     /// The same with no person but the bad member and the lost one.
     Pair,
+    /// The same, and the lost person has no right in it.
+    Demoted,
 }
 
 impl Client {
@@ -63,11 +65,12 @@ impl Client {
         &mut self,
         id: &str,
         request: &[u8],
+        kind: FalseAnswer,
     ) -> Result<Blob> {
         self.vault.transaction(|conn| {
             let state = State::load(conn)?;
             let chat = &state.chats[state.chat_index(id)?];
-            false_answer(conn, chat, request, FalseAnswer::Pair)
+            false_answer(conn, chat, request, kind)
         })
     }
 
@@ -282,9 +285,14 @@ fn false_answer(
         group.roles.remove(&request.root);
         group.roles.insert(chat.own.clone(), crate::group::Role::Owner);
     }
-    if kind == FalseAnswer::Pair {
+    if matches!(kind, FalseAnswer::Pair | FalseAnswer::Demoted) {
         let two = [&request.root, &chat.own];
         group.roles.retain(|root, _| two.contains(&root));
+    }
+    if kind == FalseAnswer::Demoted {
+        use crate::group::Role;
+        group.roles.insert(request.root.clone(), Role::Member);
+        group.roles.insert(chat.own.clone(), Role::Owner);
     }
     let false_gid = if kind == FalseAnswer::OtherGroup {
         vec![7; 32]

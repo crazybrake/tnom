@@ -312,12 +312,32 @@ pub(super) fn can_come_back(state: &State, gid: &[u8]) -> bool {
 }
 
 /// Whether the chat came back by a welcome whose maker can have made a
-/// false group, and no other member proved it.
+/// false group, and no other member proved it. A chat that waits again,
+/// as its group was false, has no proof either.
 pub(super) fn unproved(state: &State, index: usize) -> bool {
-    let gid = state.chats[index].group.as_deref();
+    let chat = &state.chats[index];
+    let gid = chat.group.as_deref();
     state.returning.iter().any(|one| {
-        one.joined && one.maker.is_some() && gid == Some(one.gid.data())
+        let open =
+            if one.joined { one.maker.is_some() } else { chat.lost };
+        open && gid == Some(one.gid.data())
     })
+}
+
+/// Whether a departing chat waits with its leave: the leave would go
+/// into a group with no proof, or a member can still answer a request
+/// with a new leaf, which then leaves. It ends with the last request.
+pub(super) fn holds_leave(state: &State, index: usize, now: u64) -> bool {
+    let chat = &state.chats[index];
+    let gid = chat.group.as_deref();
+    let mut all = state.returning.iter();
+    let one = all.find(|one| gid == Some(one.gid.data()));
+    unproved(state, index)
+        && !matches!(chat.stage, Stage::Closed)
+        && one.is_some_and(|one| {
+            one.state != ReturnState::Gone
+                && one.asks.iter().any(|ask| !is_over(ask, now))
+        })
 }
 
 /// Holds a start of new tokens in a chat with no proof. True when it
@@ -719,12 +739,14 @@ fn next_step(state: &State, gid: &Blob, now: u64) -> Result<Next> {
     let Some(chat) = chat.filter(|chat| !chat.replaced) else {
         return Ok(Next::End);
     };
-    // a member can still start new tokens in a false group, so a manager
-    // waits for the proof also with nothing to do
+    // a false group can start new tokens, or hide that the person is a
+    // manager, so a manager waits for the proof also with nothing to do
+    let manages = chat.manage.is_some() || one.manage.is_some();
     // the server can refuse the new tokens that did not go out yet, and
     // then the spare ones are needed
     let rotate = chat.rotation.is_some()
-        || chat.manage.is_some() && (one.rotate || one.maker.is_some());
+        || one.rotate && chat.manage.is_some()
+        || one.maker.is_some() && manages;
     let over = one.asks.last().is_none_or(|ask| is_over(ask, now));
     if over && !rotate {
         return Ok(Next::End);
@@ -865,6 +887,7 @@ impl Client {
     }
 
     /// Reads the log for an answer, and writes a request when one is due.
+    /// A departing chat makes no new one: it only waits for the last.
     fn come_back_into(&mut self, gid: &Blob, now: u64) -> Result<()> {
         let state = self.state()?;
         let live = chat_of(&state, gid.data()).is_some_and(|index| {
@@ -893,7 +916,9 @@ impl Client {
         }
         let state = self.state()?;
         let one = find(&state, gid)?;
-        if one.is_due(now) {
+        let departs = chat_of(&state, gid.data())
+            .is_some_and(|index| state.chats[index].departing);
+        if one.is_due(now) && !departs {
             let writes = one.log.write != Fixed([0; 32]);
             if !writes && !self.use_spare(gid)? {
                 return self.refused(gid);

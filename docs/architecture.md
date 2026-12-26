@@ -678,7 +678,7 @@ before `watch-v1`, within about one second plus the round trips.
 | all records of a server | 8 GiB | `--total-bytes` |
 | the wait before a member brings a person back | a random 0 to 10 s | `RETURN_WAIT`, `client/bring_back.rs` |
 | a request to come back | one for each person of a chat, 14 days, 4096 bytes | `RETURN_LIFE`, `MAX_REQUEST` (`client/return_record.rs`) |
-| the requests of a restored client | one for each chat, again after 7 days or a bad answer, at most 3 in 24 hours | `ASK_AGAIN`, `MAX_ASKS`, `client/comeback.rs` |
+| the requests of a restored client | one for each chat, again after 7 days or a bad answer, at most 3 in 24 hours; no new one for a departing chat | `ASK_AGAIN`, `MAX_ASKS`, `client/comeback.rs` |
 | the client state record | 16 MiB | `MAX_STATE`, `im-core/src/client/state.rs` |
 | chats of a profile | 128 | `MAX_CHATS` |
 | the outbox | 1000 | `MAX_OUTBOX` |

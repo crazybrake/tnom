@@ -1753,20 +1753,25 @@ fn late_for(
     Ok(late)
 }
 
+/// Whether the chat goes to no own device now: its group has no proof,
+/// or this device has no leaf that could add one.
+fn is_held(state: &State, index: usize) -> bool {
+    state.chats[index].lost || super::comeback::unproved(state, index)
+}
+
 /// Whether a transfer waits for a proof that came: the next pass goes
 /// on with it, and no news in a log starts that pass.
 pub(super) fn proof_came(state: &State) -> bool {
     let Some(own) = &state.own else { return false };
     own.transfer.iter().any(|t| {
         t.step == Step::Waiting(WaitReason::Unproved)
-            && chat_of(state, &t.gid).is_some_and(|index| {
-                !super::comeback::unproved(state, index)
-            })
+            && chat_of(state, &t.gid)
+                .is_some_and(|index| !is_held(state, index))
     })
 }
 
 /// Moves each transfer of the primary one step, if it can go on now.
-/// A chat that is not proved goes to no device.
+/// A chat that is lost or not proved goes to no device.
 /// At most one add commit waits at a time, and each add starts a
 /// pause for the others.
 fn advance(
@@ -1797,9 +1802,9 @@ fn advance(
         let index = chat_of(state, &transfer.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
         let package = transfer.package.as_ref();
-        let unproved = super::comeback::unproved(state, index);
         match transfer.step {
-            Step::Waiting(_) if unproved => {
+            // a `Linked` one would be polled for as long as nobody answers
+            Step::Waiting(_) | Step::Linked if is_held(state, index) => {
                 transfer.step = Step::Waiting(WaitReason::Unproved);
             }
             Step::Waiting(_) if reads_only(chat) => {
@@ -1844,15 +1849,12 @@ fn advance(
                     && chat.candidate.is_none()
                     && chat.rotation.is_none()
                     && !chat.departing
-                    && !chat.replaced
                     && chat.ready() =>
             {
                 let Some(package) = transfer.package.clone() else {
                     continue;
                 };
-                if unproved {
-                    transfer.step = Step::Waiting(WaitReason::Unproved);
-                } else if reads_only(chat) {
+                if reads_only(chat) {
                     transfer.step = Step::Waiting(WaitReason::Reader);
                 } else if !add_ready(conn, chat, Some(&package))? {
                     transfer.step = Step::Waiting(WaitReason::OldPeer);
@@ -3150,7 +3152,33 @@ pub(super) mod tests {
             advance(conn, &mut state, 0, Duration::ZERO)
         })?;
         assert_eq!(waits(&state), Step::Waiting(WaitReason::Unproved));
-        state.returning.clear();
+        // a lost chat takes no device, with a return or with none
+        for returns in [true, false] {
+            state.chats[0].lost = true;
+            if returns {
+                state.returning[0].joined = false;
+            } else {
+                state.returning.clear();
+            }
+            for step in [Step::Waiting(WaitReason::OldPeer), Step::Linked]
+            {
+                state.own.as_mut().unwrap().transfer[0].step = step;
+                vault.transaction(|conn| {
+                    advance(conn, &mut state, 0, Duration::ZERO)
+                })?;
+                let held = Step::Waiting(WaitReason::Unproved);
+                assert_eq!(waits(&state), held);
+                assert!(!proof_came(&state));
+            }
+            let package = &mut state.own.as_mut().unwrap().transfer[0];
+            package.package = None;
+            package.step = Step::Waiting(WaitReason::OldPeer);
+            vault.transaction(|conn| {
+                advance(conn, &mut state, 0, Duration::ZERO)
+            })?;
+            assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        }
+        state.chats[0].lost = false;
         assert!(proof_came(&state));
         // a chat whose root is not on this device gets nothing
         state.chats[0].own = id(7);

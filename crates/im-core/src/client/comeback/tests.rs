@@ -153,6 +153,45 @@ fn a_manager_with_no_proof_keeps_the_return() {
     state.returning[0].maker = Some(id(2));
     state.chats[0].manage = None;
     assert_eq!(next(&state, 9), Next::End);
+    // the group is false, and the person manages the real one
+    state.returning[0].manage = Some(Fixed([4; 32]));
+    state.returning[0].rotate = true;
+    assert_eq!(next(&state, 9), Next::Wait);
+    assert_eq!(next(&state, ASK_LIFE), Next::Shorten);
+    state.returning[0].asks.clear();
+    assert_eq!(next(&state, ASK_LIFE), Next::Wait);
+    // the group is the real one, and the person manages it no more
+    state.returning[0].maker = None;
+    assert_eq!(next(&state, ASK_LIFE), Next::End);
+    state.returning[0].asks = vec![ask(10, 0)];
+    assert_eq!(next(&state, 9), Next::End);
+}
+
+#[test]
+fn a_leave_waits_for_a_request_that_is_not_over() {
+    let mut state = joined(&id(1));
+    let waits = |state: &State, now| holds_leave(state, 0, now);
+    assert!(!waits(&state, 9), "the group is the real one");
+    state.returning[0].maker = Some(id(2));
+    assert!(waits(&state, 9));
+    assert!(!waits(&state, ASK_LIFE));
+    state.chats[0].stage = Stage::Closed;
+    assert!(!waits(&state, 9), "the leaf is gone");
+    state.chats[0].stage = Stage::Ready;
+    state.returning[0].joined = false;
+    state.chats[0].lost = true;
+    for (at, stays) in [
+        (ReturnState::Waiting, true),
+        (ReturnState::NeedsInvitation, true),
+        (ReturnState::Gone, false),
+    ] {
+        state.returning[0].state = at;
+        assert_eq!(waits(&state, 9), stays);
+        assert!(!waits(&state, ASK_LIFE));
+    }
+    state.returning[0].state = ReturnState::Waiting;
+    state.returning[0].asks.clear();
+    assert!(!waits(&state, 9), "no request");
 }
 
 #[test]

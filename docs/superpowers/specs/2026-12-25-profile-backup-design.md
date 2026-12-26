@@ -64,6 +64,16 @@ each chat, as the same person. the peers do not invite the person again.
   - an old archive loses only the history after it. the return into the
     chats uses the copy of the roots, which is always current.
   - a cloud folder sees the size, the dates, and that the person uses tnom.
+- from part 2 on, the archive holds the address and the TLS pin of the
+  server of the self group: the copy of the roots is there, and a person
+  with only the file and the words must find it. they are encrypted as the
+  rest; who opens the file has the history anyway. a file of part 1 has no
+  address, because it has no use yet.
+  - the client writes a new archive at once after the update to part 2 and
+    after a change of this server or its pin, so that a file does not point
+    to an old place.
+  - the server gives access by a proof made from the recovery key, with no
+    voucher.
 
 ## parts
 
@@ -153,14 +163,8 @@ these belong to part 2; the decisions are open.
 ## open points
 
 - the decision on each proposed answer above.
-- how a restored profile finds the server and gets access. the copy of the
-  roots is on the server of the self group, but the archive holds no server
-  address, so a person with only the file and the words does not know where
-  to ask. proposal: the archive of part 2 holds the address and the TLS pin
-  of this server. they are encrypted as the rest, and a thief who opens the
-  file has the history anyway. the server accepts the request with a proof
-  made from the recovery key, with no voucher. this changes the rule of
-  part 1 "no server address in the archive".
+- the proof of the recovery key for the server: how the server knows the
+  key without a way to link it to the person.
 - the form and the version of the archive: each later client must read it.
 - the server request that starts, shows, and refuses the waiting time, and
   the limits against many requests.

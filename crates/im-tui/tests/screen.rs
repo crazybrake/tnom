@@ -1270,6 +1270,23 @@ fn a_notice_with_a_hint_shows_the_command() {
 }
 
 #[test]
+fn an_own_name_equal_to_the_shown_name_shows_once() {
+    let mut view = group_chat(Role::Member, Rights::SEND);
+    let mut first = message("hello", false, Delivery::PeerReceived);
+    first.sender = Some("anna".into());
+    first.sender_own_name = Some("anna".into());
+    view.messages = vec![first];
+    view.members[0].alias = Some("anna".into());
+    view.members[0].own_name = Some("anna".into());
+    let (mut state, mut ui) = open(vec![view]);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("anna") && !text.contains('~'), "{text}");
+    state.dispatch(im_app::action::Action::ShowMembers);
+    let text = screen(80, 20, &state, &mut ui).join("\n");
+    assert!(text.contains("anna = ") && !text.contains('~'), "{text}");
+}
+
+#[test]
 fn an_own_name_has_a_tilde_and_no_word() {
     let mut view = group_chat(Role::Member, Rights::SEND);
     let mut first = message("hello", false, Delivery::PeerReceived);

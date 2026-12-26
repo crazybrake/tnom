@@ -1081,9 +1081,11 @@ change. the state is of 2026-11-21. the file of each module is in the
 - the look of an own name: `name_hint` in `im-gui/src/views/mod.rs` draws
   `NameHint` (`model/members.rs`) smaller and grey, with `⚠` first when
   another member uses the same name; "(you)" has the color of a link. a
-  long one goes on in the next line of the bubble. the terminal writes
-  `~Ann` or `~Ann!` (`member_hint` in `im-app/src/text.rs`). tests:
-  `a_long_own_name_stays_in_the_bubble`,
+  long one goes on in the next line of the bubble. an own name that is the
+  same as the shown name is left out when no other member uses it
+  (`own_name_beside`, `an_own_name_equal_to_the_shown_name_is_left_out`).
+  the terminal writes `~Ann` or `~Ann!` (`member_hint` in
+  `im-app/src/text.rs`). tests: `a_long_own_name_stays_in_the_bubble`,
   `an_own_name_is_smaller_than_the_shown_name`,
   `member_hint_marks_a_clash`, and
   `an_own_name_is_a_grey_hint_after_the_local_name`.

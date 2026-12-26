@@ -2479,7 +2479,7 @@ mod tests {
                 let c = &mut b.session.state.snapshot.chats[0];
                 c.kind = im_core::group::GroupKind::Group;
                 c.messages[0].sender = Some("Zaphod".into());
-                c.messages[0].sender_own_name = Some("Zaphod".into());
+                c.messages[0].sender_own_name = Some("Zaphox".into());
                 c.messages[0].sender_clash = clash;
                 cx.notify();
             });

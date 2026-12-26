@@ -1,6 +1,6 @@
 //! The members of a group, the info sections that the own rights
 //! allow, and the menu of a member.
-use im_app::text::clean_text;
+use im_app::text::{clean_text, own_name_beside};
 use im_core::client::{ChatView, MemberView};
 use im_core::group::{MemberId, Rights, Role};
 
@@ -30,8 +30,13 @@ pub enum NameHint {
     Own { name: String, clash: bool },
 }
 
-pub fn own_hint(own: Option<&str>, clash: bool) -> Option<NameHint> {
-    own.map(|own| NameHint::Own { name: clean_text(own), clash })
+pub fn own_hint(
+    shown: &str,
+    own: Option<&str>,
+    clash: bool,
+) -> Option<NameHint> {
+    own_name_beside(shown, own, clash)
+        .map(|own| NameHint::Own { name: clean_text(own), clash })
 }
 
 fn rank(role: Role) -> u8 {
@@ -51,7 +56,7 @@ pub fn row(member: &MemberView) -> MemberRow {
         hint: if member.own {
             Some(NameHint::You)
         } else {
-            own_hint(member.own_name.as_deref(), member.name_clash)
+            own_hint(title, member.own_name.as_deref(), member.name_clash)
         },
         role: member.role,
         verified: member.verified,
@@ -537,7 +542,7 @@ mod tests {
         let row =
             rows.iter().find(|r| r.id == chat.members[0].id).unwrap();
         assert_eq!(row.title, "Bo");
-        assert_eq!(row.hint, super::own_hint(Some("Bob"), true));
+        assert_eq!(row.hint, super::own_hint("Bo", Some("Bob"), true));
     }
 
     #[test]

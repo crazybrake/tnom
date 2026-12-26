@@ -2,7 +2,9 @@ use super::frame::fit;
 use super::{Style, UiState};
 use crate::{cell_width, wrap_text};
 use im_app::state::AppState;
-use im_app::text::{clean_text, member_hint, request_symbols};
+use im_app::text::{
+    clean_text, member_hint, own_name_beside, request_symbols,
+};
 use im_app::time::{clock, day};
 use im_core::client::{ChatView, Delivery, MessageView, Setup};
 use ratatui::{
@@ -118,7 +120,12 @@ fn message_rows(
     let gutter = TIME_CELLS + 1 + name_cells + 2;
     // An own name is only a grey hint after the shown name. A name that
     // another member also uses has a mark.
-    let hint = message.sender_own_name.as_ref().and_then(|own| {
+    let own = own_name_beside(
+        message.sender.as_deref().unwrap_or_default(),
+        message.sender_own_name.as_deref(),
+        message.sender_clash,
+    );
+    let hint = own.and_then(|own| {
         let own = fit(&clean_text(own), MAX_NAME_CELLS);
         member_hint(Some(&own), message.sender_clash)
             .map(|hint| format!("{hint} "))

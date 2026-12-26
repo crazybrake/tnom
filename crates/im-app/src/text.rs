@@ -36,6 +36,19 @@ pub fn new_direct_problem(
         .or_else(|| typed_problem("note", new.note.as_deref()?))
 }
 
+/// The own name to show after the name `shown`. The same name a second
+/// time tells nothing, so it is left out, but not when another member
+/// uses it too: that warning must stay.
+pub fn own_name_beside<'a>(
+    shown: &str,
+    own_name: Option<&'a str>,
+    clash: bool,
+) -> Option<&'a str> {
+    own_name.filter(|own| {
+        clash || clean_text(own).trim() != clean_text(shown).trim()
+    })
+}
+
 /// The own name of a member after the local name in the terminal:
 /// `~Ann`, and `~Ann!` when another member uses the same one. The `~`
 /// keeps it apart from the local name and the text with no colors too.

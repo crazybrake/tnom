@@ -3,7 +3,9 @@ use super::{Style, UiState, VerifyView};
 use crate::{cell_width, verification_visible, wrap_text};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use im_app::state::{AppState, Panel};
-use im_app::text::{clean_text, member_hint, request_line};
+use im_app::text::{
+    clean_text, member_hint, own_name_beside, request_line,
+};
 use im_core::client::{ChatView, TransferState};
 use im_core::group::InviteKind;
 use im_core::identity::{symbols_of_code, SYMBOLS};
@@ -321,11 +323,15 @@ fn draw_group_panel(
                         ),
                         None => clean_text(&member.name),
                     };
-                    let hint = member_hint(
+                    let own_name = own_name_beside(
+                        member.alias.as_ref().unwrap_or(&member.name),
                         member.own_name.as_deref(),
                         member.name_clash,
-                    )
-                    .map_or_else(String::new, |hint| format!(" {hint}"));
+                    );
+                    let hint = member_hint(own_name, member.name_clash)
+                        .map_or_else(String::new, |hint| {
+                            format!(" {hint}")
+                        });
                     row(format!(
                         "{name:<18} {role:<7} {check} {own}{hint}"
                     ))

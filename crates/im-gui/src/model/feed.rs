@@ -163,8 +163,12 @@ fn bubble(chat: &ChatView, message: &MessageView) -> Bubble {
         (true, Delivery::Failed) => Status::Failed,
     };
     let sender = message.sender.as_deref().map(show_text);
-    let hint = sender.as_ref().and_then(|_| {
-        own_hint(message.sender_own_name.as_deref(), message.sender_clash)
+    let hint = sender.as_ref().and_then(|shown| {
+        own_hint(
+            shown,
+            message.sender_own_name.as_deref(),
+            message.sender_clash,
+        )
     });
     let text = if message.deleted {
         DELETED.to_owned()
@@ -511,7 +515,10 @@ mod tests {
         let rows = feed_rows(&team);
         let bubble = bubbles(&rows)[0];
         assert_eq!(bubble.sender.as_deref(), Some("Ann"));
-        assert_eq!(bubble.hint, own_hint(Some("Ann"), true));
+        assert_eq!(bubble.hint, own_hint("Ann", Some("Ann"), true));
+        // the same name with no clash shows once
+        team.messages[0].sender_clash = false;
+        assert_eq!(bubbles(&feed_rows(&team))[0].hint, None);
     }
 
     #[test]

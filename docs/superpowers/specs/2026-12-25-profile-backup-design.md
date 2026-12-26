@@ -51,6 +51,16 @@ each chat, as the same person. the peers do not invite the person again.
     check.
   - nobody can see an old key again, only make a new one: else each person
     with an unlocked phone in the hand can take it.
+- the archive is a file in a folder that the person chooses, not an object
+  on a server: the history must not depend on a server, and a server must
+  not hold the full history of each person.
+  - macOS writes it on its own once a week while the program runs. it keeps
+    the last two files, so that a failed write does not take the good one.
+  - iOS reminds the person once a week and opens the share sheet. it does
+    not remind when another own device wrote an archive in that time.
+  - an old archive loses only the history after it. the return into the
+    chats uses the copy of the roots, which is always current.
+  - a cloud folder sees the size, the dates, and that the person uses tnom.
 
 ## what the current code gives
 
@@ -113,9 +123,6 @@ these are proposals; the decisions are open.
 - the server of the self group is gone: the restore gives the history only,
   and the person needs new invitations. the client says this at the setup
   of the backup.
-- the archive is a file in a folder that the person chooses. macOS writes
-  it on its own once a week; iOS reminds the person and opens the share
-  sheet, because a cloud folder is the choice of the person.
 
 ## open points
 

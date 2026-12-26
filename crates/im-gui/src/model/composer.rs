@@ -2,9 +2,7 @@
 //! the text goes to the state, which asks before it goes into a chat; a
 //! device link code never goes into the field.
 use im_app::action::Action;
-use im_app::commands::{
-    is_secret_text, secret_kind, SecretKind, LINK_CODE_REFUSED,
-};
+use im_app::commands::{is_secret_text, never_sent, secret_kind};
 use im_app::history::InputHistory;
 use zeroize::Zeroizing;
 
@@ -44,8 +42,8 @@ impl Composer {
     /// Adds a pasted text at the end. A device link code never goes
     /// into `text`; another code stays there, and the send asks first.
     pub fn paste(&mut self, text: &str) -> PasteResult {
-        if secret_kind(text) == Some(SecretKind::LinkCode) {
-            self.refused = Some(LINK_CODE_REFUSED);
+        if let Some(reason) = secret_kind(text).and_then(never_sent) {
+            self.refused = Some(reason);
             return PasteResult::LinkCode;
         }
         self.refused = None;
@@ -60,8 +58,9 @@ impl Composer {
         if self.text.trim().is_empty() {
             return None;
         }
-        if secret_kind(&self.text) == Some(SecretKind::LinkCode) {
-            self.refused = Some(LINK_CODE_REFUSED);
+        if let Some(reason) = secret_kind(&self.text).and_then(never_sent)
+        {
+            self.refused = Some(reason);
             return None;
         }
         self.refused = None;
@@ -121,6 +120,7 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use im_app::commands::LINK_CODE_REFUSED;
 
     /// A real voucher code: the same `tnom:` form as the other codes.
     fn voucher() -> String {

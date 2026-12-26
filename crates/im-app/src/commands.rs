@@ -1,4 +1,5 @@
 use crate::action::Action;
+use im_core::backup::RecoveryKey;
 use im_core::client::NewDirect;
 use im_core::client::{check_bridges, BridgeProblem, Bridges};
 use im_core::codes::{code_magic, family_of, CodeFamily};
@@ -141,6 +142,18 @@ pub const REGISTRY: &[CommandSpec] = &[
     ),
     spec("devices", "", "show your devices", Availability::Always),
     spec("saved", "", "open saved messages", Availability::Always),
+    spec(
+        "backup",
+        "[key | folder PATH | now | later]",
+        "show the backup or change it",
+        Availability::Always,
+    ),
+    spec(
+        "setup",
+        "",
+        "set up a server after a restore",
+        Availability::Always,
+    ),
     spec(
         "device",
         "link | join CODE NAME | confirm | reject",
@@ -410,6 +423,8 @@ pub enum SecretKind {
     RightCode,
     /// A device link code: it never goes into a chat.
     LinkCode,
+    /// The 24 words of a recovery key: they never go into a chat.
+    RecoveryWords,
 }
 
 /// The reason to refuse a command line that holds a code.
@@ -423,8 +438,23 @@ pub const LINK_CODE_REFUSED: &str =
 /// The strictest kind of code in a text, on any number of lines and at
 /// any place in a sentence. Such text is never stored as a draft.
 pub fn secret_kind(input: &str) -> Option<SecretKind> {
+    if RecoveryKey::parse(input).is_ok() {
+        return Some(SecretKind::RecoveryWords);
+    }
     find_code(input).map(|(_, kind)| kind)
 }
+
+/// Why a text of this kind never goes into a chat, if it never goes.
+pub fn never_sent(kind: SecretKind) -> Option<&'static str> {
+    match kind {
+        SecretKind::LinkCode => Some(LINK_CODE_REFUSED),
+        SecretKind::RecoveryWords => Some(RECOVERY_WORDS_REFUSED),
+        SecretKind::ChatCode | SecretKind::RightCode => None,
+    }
+}
+
+pub const RECOVERY_WORDS_REFUSED: &str =
+    "These are your recovery words. Never send them to a person";
 
 /// The warning before a code goes into a chat, or none for a code that
 /// never goes. `members` is the number of the other members of a group;
@@ -446,7 +476,7 @@ pub fn code_warning(
             "This code gives access to your server. Anyone in {chat} \
              can use it first. Send it?"
         )),
-        SecretKind::LinkCode => None,
+        SecretKind::LinkCode | SecretKind::RecoveryWords => None,
     }
 }
 
@@ -804,6 +834,30 @@ pub fn read_bridges(text: &str) -> Result<Bridges, BridgeProblem> {
     Ok(bridges)
 }
 
+// `/backup key`, `/backup folder PATH`, `/backup now`, `/backup later`.
+fn backup_action(rest: &str) -> Option<Action> {
+    let (word, tail) =
+        rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let tail = tail.trim();
+    match (word, tail.is_empty()) {
+        ("key", true) => Some(Action::StartRecoveryKey),
+        ("now", true) => Some(Action::BackupNow),
+        ("later", true) => Some(Action::BackupLater),
+        ("folder", false) => Some(Action::BackupFolder(typed_path(tail))),
+        _ => None,
+    }
+}
+
+/// A typed path: `~/` is the home directory, and a relative path starts
+/// at the current directory.
+pub fn typed_path(text: &str) -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    if let (Some(rest), Some(home)) = (text.strip_prefix("~/"), home) {
+        return home.join(rest);
+    }
+    std::path::absolute(text).unwrap_or_else(|_| text.into())
+}
+
 fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
     if let Some(found) = group_action(spec.name, rest) {
         return match found {
@@ -828,6 +882,12 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("enroll", true) => Action::ShowEnroll,
         ("devices", true) => Action::ShowDevices,
         ("saved", true) => Action::OpenSaved,
+        ("setup", true) => Action::ShowSetup,
+        ("backup", true) => Action::ShowBackup,
+        ("backup", false) => match backup_action(rest) {
+            Some(action) => action,
+            None => return Parsed::Usage(spec),
+        },
         ("device", _) => match device_action(rest) {
             Some(action) => action,
             None => return Parsed::Usage(spec),
@@ -867,10 +927,11 @@ pub fn parse(input: &str) -> Parsed {
     if let Some(rest) = device_join_rest(input) {
         return parse_device_join(rest);
     }
-    match secret_kind(input) {
-        Some(SecretKind::LinkCode) => {
-            return Parsed::Refused(LINK_CODE_REFUSED);
-        }
+    let kind = secret_kind(input);
+    if let Some(reason) = kind.and_then(never_sent) {
+        return Parsed::Refused(reason);
+    }
+    match kind {
         // A one-line command never carries a code: it is refused, and
         // it is never a message.
         Some(_)

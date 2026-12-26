@@ -135,16 +135,78 @@ fn the_restored_history_shows_before_the_setup() {
     state.apply(Event::NeedsSetup);
     let old = ChatView { restored: true, ..chat("r1", "Old friend") };
     state.apply(Event::Restored(vec![old.clone()]));
-    assert!(matches!(state.phase, Phase::NeedsSetup));
-    assert_eq!(state.offline_chats.len(), 1);
+    assert!(matches!(state.phase, Phase::Reading));
+    assert!(state.shows_chats());
+    assert_eq!(state.active_chat().unwrap().label, "Old friend");
     assert_eq!(notice(&state), "1 chat is back. You can read it");
-    state.apply(Event::RestoreFailed("Not a tnom backup file"));
-    assert!(errored(&state));
-    assert_eq!(state.offline_chats.len(), 1);
+    // with no server only the read works
+    let group = Action::CreateGroup("Team".into());
+    assert!(state.dispatch(group).is_empty());
+    assert_eq!(notice(&state), "Set up a server first");
+    state.dispatch(Action::ShowSetup);
+    assert!(matches!(state.phase, Phase::NeedsSetup));
+    state.dispatch(Action::ReadRestored);
+    assert!(matches!(state.phase, Phase::Reading));
+    state.dispatch(Action::ShowSetup);
     // after the setup they come with the other chats
     state.apply(Event::Ready(snapshot(vec![old])));
-    assert!(state.offline_chats.is_empty());
+    assert!(matches!(state.phase, Phase::Open));
     assert_eq!(state.snapshot.chats.len(), 1);
+}
+
+/// The three words that the form asks.
+fn asked_words(state: &AppState) -> String {
+    let form = state.key_form.as_ref().unwrap();
+    let words = form.words();
+    let all: Vec<&str> = words.split(' ').collect();
+    form.asked().map(|place| all[place - 1]).join(" ")
+}
+
+#[test]
+fn a_recovery_key_works_after_the_three_words() {
+    let mut state = open(vec![chat("a", "bob")]);
+    assert!(state.dispatch(Action::StartRecoveryKey).is_empty());
+    assert!(matches!(state.view().panel, Panel::RecoveryKey));
+    let wrong = Action::RecoveryWords(secret("one two three"));
+    assert!(state.dispatch(wrong).is_empty());
+    assert!(errored(&state));
+    assert!(matches!(state.view().panel, Panel::RecoveryKey));
+    let words = state.key_form.as_ref().unwrap().words();
+    let right = asked_words(&state);
+    let commands = state.dispatch(Action::RecoveryWords(secret(&right)));
+    let [Command::RecoveryKey(key)] = &commands[..] else {
+        panic!("no key")
+    };
+    assert_eq!(key.words().as_str(), words.as_str());
+    assert!(state.key_form.is_none());
+    assert!(matches!(state.view().panel, Panel::None));
+}
+
+#[test]
+fn a_closed_form_drops_the_words() {
+    let mut state = open(vec![chat("a", "bob")]);
+    state.dispatch(Action::StartRecoveryKey);
+    state.dispatch(Action::ClosePanel);
+    assert!(state.key_form.is_none());
+    // another own device makes the key
+    state.backup.primary = Some("Mac".into());
+    state.dispatch(Action::StartRecoveryKey);
+    assert!(state.key_form.is_none() && errored(&state));
+}
+
+#[test]
+fn a_restore_needs_24_good_words() {
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::NeedsSetup);
+    let restore = |words: &str| Action::Restore {
+        file: "/b.tnombackup".into(),
+        words: secret(words),
+    };
+    assert!(state.dispatch(restore("abandon zoo")).is_empty());
+    assert!(errored(&state));
+    let words = im_core::backup::RecoveryKey::generate().unwrap().words();
+    let commands = state.dispatch(restore(&words));
+    assert!(matches!(&commands[..], [Command::Restore { .. }]));
 }
 
 #[test]

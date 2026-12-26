@@ -23,10 +23,14 @@ pub(super) fn draw(
     let style = ui.style;
     let width = area.width.saturating_sub(4).min(FORM_WIDTH);
     // a note above the input, wrapped by words to the room of the form
-    let note: Vec<String> = form
+    let mut note: Vec<String> = form
         .note()
         .map(|text| wrap(text, width.saturating_sub(4) as usize))
         .unwrap_or_default();
+    if !form.grid().is_empty() {
+        note.push(String::new());
+        note.extend(form.grid().iter().map(|line| line.to_string()));
+    }
     let height = FORM_HEIGHT + note.len() as u16;
     let rect = Rect {
         x: area.x + (area.width - width) / 2,
@@ -62,7 +66,7 @@ pub(super) fn draw(
         lines.push(Line::styled(format!(" {line}"), style.dim()));
     }
     lines.extend([
-        Line::raw(format!(" {}", fit(label, room))),
+        Line::raw(format!(" {}", fit(&label, room))),
         Line::raw(format!(" {input}")),
         Line::raw(""),
     ]);

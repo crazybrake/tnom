@@ -141,11 +141,11 @@ fn hint(flow: &UnlockFlow) -> &'static str {
             "On your other device open Settings and make a link code."
         }
         Screen::LinkSas => onboard::COMPARE,
-        // the first start says that there is no backup (NO_BACKUP)
+        // the first start says what a backup is for (NO_BACKUP)
         Screen::NewPassword => {
             "The password encrypts the profile. Use 12 bytes or more. \
-             There is no backup. If you lose all your devices, this \
-             profile and its chats are gone."
+             Without a backup, a lost device is a lost profile. After \
+             your first chat you can make a recovery key."
         }
         Screen::TouchIdOffer => {
             if cfg!(target_os = "ios") {
@@ -462,7 +462,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_start_says_there_is_no_backup() {
+    fn the_first_start_says_what_a_backup_is_for() {
         let settings = crate::model::settings::GuiSettings::default();
         let (mut flow, _) = UnlockFlow::new(true, &settings);
         flow.screen = Screen::NewPassword;

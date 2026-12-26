@@ -39,6 +39,9 @@ fn chat_state(chat: &ChatView, style: Style) -> Span<'static> {
     if chat.saved {
         return Span::styled("notes to self", style.dim());
     }
+    if chat.restored {
+        return Span::styled("from a backup, only to read", style.dim());
+    }
     if chat.setup == Setup::Pending {
         return Span::styled("… setup pending", style.warning());
     }
@@ -246,6 +249,7 @@ fn suggestion_lines(
 fn draw_composer(
     frame: &mut Frame,
     area: Rect,
+    state: &AppState,
     ui: &UiState,
     inner_width: u16,
 ) {
@@ -283,6 +287,13 @@ fn draw_composer(
             ])
         })
         .collect();
+    // the line takes only commands in a chat of a backup
+    let restored = state.active_chat().is_some_and(|chat| chat.restored);
+    let lines = if restored && ui.composer.text().is_empty() {
+        vec![Line::styled(" › Only to read · / for commands", style.dim())]
+    } else {
+        lines
+    };
     frame.render_widget(Paragraph::new(lines), inner);
     frame.set_cursor_position(Position::new(
         inner.x + 3 + column,
@@ -409,7 +420,7 @@ pub(super) fn draw_main(
             inner,
         );
     } else {
-        draw_composer(frame, chunks[4], ui, inner_width);
+        draw_composer(frame, chunks[4], state, ui, inner_width);
     }
     frame.render_widget(Paragraph::new(shown), chunks[5]);
     frame.render_widget(

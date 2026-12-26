@@ -73,11 +73,15 @@ pub struct BackupView {
     pub folder: Option<PathBuf>,
     /// The last archive of any own device.
     pub last: Option<u64>,
+    /// The last archive of this device in the folder.
+    pub written: Option<u64>,
     /// The worker sets it; the core writes no file.
     pub problem: Option<BackupProblem>,
     /// Offer to make a key. With `key`, a removed device knows the old
     /// one.
     pub offer: bool,
+    /// A removed own device knows the key.
+    pub stale: bool,
     pub remind: bool,
     /// This device has to write an archive into the folder now.
     pub due: bool,
@@ -309,12 +313,14 @@ impl Client {
             key,
             primary,
             last: backup.last_any,
+            written: backup.last_own,
             problem: None,
             offer: ask && backup.later_at.is_none(),
             remind,
             due: key
                 && backup.folder.is_some()
                 && backup.last_own.is_none_or(|at| old(at, now)),
+            stale: backup.stale,
             folder: backup.folder,
         })
     }

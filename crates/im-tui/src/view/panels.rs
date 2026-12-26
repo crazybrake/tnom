@@ -615,7 +615,10 @@ pub(super) fn draw(
         Panel::Status => draw_status(frame, area, state, ui),
         Panel::Debug => draw_debug(frame, area, state, style),
         // The form view draws the hidden inputs.
-        Panel::Enroll | Panel::LinkPassword | Panel::RemovePassword => {}
+        Panel::Enroll
+        | Panel::LinkPassword
+        | Panel::RemovePassword
+        | Panel::RecoveryKey => {}
         Panel::Devices => draw_devices(frame, area, state, style),
         Panel::Members | Panel::Requests | Panel::Invites => {
             draw_group_panel(frame, area, state, style);

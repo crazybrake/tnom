@@ -149,6 +149,23 @@ pub enum Action {
     AskHistory,
     /// Opens saved messages; the chat comes at its first open.
     OpenSaved,
+    /// The state of the backups (`/backup`).
+    ShowBackup,
+    /// Makes a new recovery key and shows its words once.
+    StartRecoveryKey,
+    /// The three asked words: the key starts to work.
+    RecoveryWords(Zeroizing<String>),
+    BackupFolder(std::path::PathBuf),
+    BackupNow,
+    BackupLater,
+    /// Reads the chats of a backup file into a new profile.
+    Restore {
+        file: std::path::PathBuf,
+        words: Zeroizing<String>,
+    },
+    /// From the restored chats to the setup of a server, and back.
+    ShowSetup,
+    ReadRestored,
     /// Asks a member of the active group for access to its server. In
     /// a direct chat the name is empty or names the other person.
     AskAccess(String),

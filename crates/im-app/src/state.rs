@@ -1,11 +1,12 @@
 mod personal_invitation;
 
 use crate::action::Action;
-use crate::commands::{self, help_lines, Parsed, Place, SecretKind};
+use crate::commands::{self, help_lines, Parsed, Place};
 pub use crate::search::{find, Hit};
 use crate::text::{clean_text, preview_line};
 use crate::view::{CodeConfirm, JoinConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
+use im_core::backup::RecoveryKey;
 use im_core::client::Bridges;
 use im_core::client::{
     preview_code, AccessProblem, AskView, ChatId, ChatView, CodePreview,
@@ -72,8 +73,12 @@ const BUSY_TEXT: &str =
     "The profile is open in another client; close it first";
 
 pub enum Phase {
-    Locked { first: bool },
+    Locked {
+        first: bool,
+    },
     NeedsSetup,
+    /// Chats of a backup in a profile with no server: only to read.
+    Reading,
     Open,
     Stopped,
 }
@@ -103,6 +108,21 @@ pub enum Panel {
     LinkPassword,
     /// A hidden input for the profile password of a device removal.
     RemovePassword,
+    /// The words of a new recovery key, then the three asked ones.
+    RecoveryKey,
+}
+
+impl Panel {
+    /// A form with a hidden or secret input takes the whole keyboard.
+    pub fn is_form(&self) -> bool {
+        matches!(
+            self,
+            Self::Enroll
+                | Self::LinkPassword
+                | Self::RemovePassword
+                | Self::RecoveryKey
+        )
+    }
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
@@ -117,6 +137,9 @@ pub const STATUS_HINT: &str = "/status";
 /// The terminal commands that answer an ask or an offer.
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
 pub const REFUSE_HINT: &str = "/access refuse";
+/// The terminal command that goes from the restored chats to a server.
+const SETUP_HINT: &str = "/setup";
+const SETUP_FIRST: &str = "Set up a server first";
 /// The answer in a chat that came from a backup.
 pub const ONLY_TO_READ: &str =
     "This chat is from a backup. You can only read it";
@@ -198,8 +221,8 @@ pub struct AppState {
     pub bridges: Bridges,
     /// The backups of the profile, as the worker last told.
     pub backup: im_core::client::BackupView,
-    /// The restored chats while the profile has no server.
-    pub offline_chats: Vec<ChatView>,
+    /// The new recovery key while `Panel::RecoveryKey` is open.
+    pub key_form: Option<crate::recovery::KeyForm>,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
     /// The self log notice showed while `self_log_closed` is on.
@@ -273,6 +296,29 @@ fn is_command_text(text: &str) -> bool {
         || (text.starts_with('/')
             && !text.starts_with("//")
             && !text.contains('\n'))
+}
+
+/// The actions that work with no server, on the restored chats.
+fn reads(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Help(_)
+            | Action::DismissNotice
+            | Action::ShowChats
+            | Action::Open(_)
+            | Action::SelectChat(_)
+            | Action::Unselect
+            | Action::Search(_)
+            | Action::SearchNext
+            | Action::SearchPrevious
+            | Action::ClosePanel
+            | Action::Status
+            | Action::Debug
+            | Action::Quit
+            | Action::EditDraft(_)
+            | Action::MarkRead
+            | Action::ShowSetup
+    )
 }
 
 /// A name as one word of a command: a space becomes a "-".
@@ -349,7 +395,7 @@ impl AppState {
             tor: TorStatus::Off,
             bridges: Bridges::Off,
             backup: Default::default(),
-            offline_chats: Vec::new(),
+            key_form: None,
             path,
             notice: None,
             notice_chat: None,
@@ -610,11 +656,23 @@ impl AppState {
         let was_pending = self.action_pending;
         self.current = id;
         let commands = self.dispatch_current(action);
+        // the words go when their form closes
+        let open =
+            |view: &ViewState| matches!(view.panel, Panel::RecoveryKey);
+        if !self.views.values().any(open) {
+            self.key_form = None;
+        }
         if self.action_pending && !was_pending {
             self.sender = id;
         }
         self.current = ViewId::MAIN;
         commands
+    }
+
+    /// The chat list and a chat show: in an open profile, and with no
+    /// server when there are restored chats.
+    pub fn shows_chats(&self) -> bool {
+        matches!(self.phase, Phase::Open | Phase::Reading)
     }
 
     pub fn active_chat(&self) -> Option<&ChatView> {
@@ -1281,6 +1339,13 @@ impl AppState {
             Some(Notice { text: text.into(), error: true, hint: None });
     }
 
+    /// The terminal command that goes with the notice.
+    fn hint(&mut self, hint: &'static str) {
+        if let Some(notice) = self.notice.as_mut() {
+            notice.hint = Some(hint);
+        }
+    }
+
     fn select(&mut self, id: ChatId) {
         let view = self.current;
         self.select_in(view, id);
@@ -1505,7 +1570,6 @@ impl AppState {
             Event::Ready(snapshot) => {
                 self.connection_pending = true;
                 self.phase = Phase::Open;
-                self.offline_chats.clear();
                 // a return of before the open shows no notice
                 self.returns_seen = snapshot
                     .returns
@@ -1934,8 +1998,12 @@ impl AppState {
                         "{count} chats are back. You can read them"
                     ),
                 };
-                self.offline_chats = chats;
+                let mut snapshot = self.snapshot.clone();
+                snapshot.chats = chats;
+                self.phase = Phase::Reading;
+                self.adopt(snapshot);
                 self.say(back);
+                self.hint(SETUP_HINT);
             }
             Event::RestoreFailed(problem) => self.fail(problem),
         }
@@ -2168,9 +2236,9 @@ impl AppState {
         let Some(kind) = commands::secret_kind(text) else {
             return false;
         };
-        if kind == SecretKind::LinkCode {
+        if let Some(reason) = commands::never_sent(kind) {
             self.cur_mut().code_confirm = None;
-            self.fail(commands::LINK_CODE_REFUSED);
+            self.fail(reason);
             return true;
         }
         let Some(chat) = self.active_chat() else {
@@ -2313,6 +2381,11 @@ impl AppState {
     }
 
     fn dispatch_current(&mut self, action: Action) -> Vec<Command> {
+        if matches!(self.phase, Phase::Reading) && !reads(&action) {
+            self.fail(SETUP_FIRST);
+            self.hint(SETUP_HINT);
+            return Vec::new();
+        }
         if let Some(commands) = self.restored_answer(&action) {
             return commands;
         }
@@ -2759,6 +2832,84 @@ impl AppState {
             Action::OpenSaved => {
                 self.action_pending = true;
                 return vec![Command::OpenSaved];
+            }
+            Action::ShowBackup => {
+                let lines =
+                    crate::recovery::lines(&self.backup, unix_now());
+                self.cur_mut().panel = Panel::Help(lines);
+            }
+            Action::StartRecoveryKey => {
+                if let Some(name) = &self.backup.primary {
+                    let name = clean_text(name);
+                    self.fail(format!(
+                        "Make the recovery key on {name}, your main device"
+                    ));
+                    return Vec::new();
+                }
+                match crate::recovery::KeyForm::new() {
+                    Ok(form) => {
+                        self.key_form = Some(form);
+                        self.cur_mut().panel = Panel::RecoveryKey;
+                    }
+                    Err(_) => self.fail("No recovery key could be made"),
+                }
+            }
+            Action::RecoveryWords(text) => {
+                let Some(form) = self.key_form.take() else {
+                    return Vec::new();
+                };
+                if !form.check(&text) {
+                    self.key_form = Some(form);
+                    self.fail(crate::recovery::WRONG_WORDS);
+                    return Vec::new();
+                }
+                self.cur_mut().panel = Panel::None;
+                self.say(crate::recovery::KEY_WORKS);
+                if self.backup.folder.is_none() {
+                    self.hint("/backup folder PATH");
+                }
+                return vec![Command::RecoveryKey(form.into_key())];
+            }
+            Action::BackupFolder(folder) => {
+                return vec![Command::BackupFolder(folder)];
+            }
+            Action::BackupNow => {
+                if !self.backup.key {
+                    self.fail("Make a recovery key first");
+                    self.hint("/backup key");
+                    return Vec::new();
+                }
+                if self.backup.folder.is_none() {
+                    self.fail("Choose a folder for the backups first");
+                    self.hint("/backup folder PATH");
+                    return Vec::new();
+                }
+                return vec![Command::BackupNow];
+            }
+            Action::BackupLater => return vec![Command::BackupLater],
+            Action::Restore { file, words } => {
+                if !matches!(self.phase, Phase::NeedsSetup) {
+                    self.fail("Restore works in a new profile only");
+                    return Vec::new();
+                }
+                return match RecoveryKey::parse(&words) {
+                    Ok(key) => vec![Command::Restore { file, key }],
+                    Err(_) => {
+                        self.fail(crate::recovery::NOT_THE_KEY);
+                        Vec::new()
+                    }
+                };
+            }
+            Action::ShowSetup => match self.phase {
+                Phase::Reading => self.phase = Phase::NeedsSetup,
+                _ => self.fail("This profile has a server"),
+            },
+            Action::ReadRestored => {
+                if matches!(self.phase, Phase::NeedsSetup)
+                    && !self.snapshot.chats.is_empty()
+                {
+                    self.phase = Phase::Reading;
+                }
             }
             Action::EnrollCode(code) => {
                 if code.connection.endpoint != self.snapshot.server {

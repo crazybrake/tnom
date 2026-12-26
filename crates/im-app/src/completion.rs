@@ -141,6 +141,12 @@ fn arguments(
             ("no-bridges", false),
             ("bridge", true),
         ]),
+        ("backup", []) => words(&[
+            ("key", false),
+            ("folder", true),
+            ("now", false),
+            ("later", false),
+        ]),
         ("set", []) => words(&[("code-warning", true)]),
         ("set", ["code-warning"]) => {
             words(&[("on", false), ("off", false)])

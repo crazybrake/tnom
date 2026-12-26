@@ -580,6 +580,32 @@ TNOM_PT_DIR=target/pt/aarch64-apple-darwin tnom --snowflake
 `cargo run -p im-gui` puts the programs into the app and signs them. a
 server: see [a tnom server in the Tor network](tor-server.md).
 
+## backup and restore
+
+a backup is a file with your chats and their messages. it has no keys and
+no server address, so it brings the history back, not the membership in the
+chats. the format is in [storage.md](storage.md#archive-of-a-profile).
+
+1. make a recovery key on your main device: `/backup key`. it shows 24
+   words one time. write them on paper and type the three asked words. the
+   key works after that.
+1. choose a folder: `/backup folder ~/Backups`. the client writes a file at
+   once, then one each 7 days while it runs, and keeps the last two.
+   default: no folder and no backup.
+1. keep the words apart from the file. who has both can read all messages.
+   with no words nobody can open the file.
+
+each own device writes its own files with the same key. a new recovery key
+does not open the old files: keep the old words as long as you keep them.
+after you remove a device, make a new key, as the removed device knows the
+old one.
+
+to restore, start a new profile, type `restore` at the server prompt, then
+the path of the file and the 24 words. it needs no server. the chats show
+with "from a backup, only to read"; `/leave` removes one from this device.
+`/setup` goes on to a server, a voucher, or a link. when you link this
+profile to a device that you still have, each old chat joins its live chat.
+
 ## the terminal client
 
 the terminal client supports slash commands, invitations, bidirectional
@@ -633,6 +659,12 @@ bugs are tracked in
 | `/device confirm`, `/device reject` | decide a link after the compare |
 | `/device history` | ask the primary again for the older messages |
 | `/saved` | open saved messages: notes to self on each own device |
+| `/backup` | show the recovery key, the folder, the age of the last backup, and a problem |
+| `/backup key` | make a recovery key: write 24 words on paper, then type three of them. only the main device can do it |
+| `/backup folder PATH` | choose the folder for the backups (default: none); `~/` works. for example `/backup folder ~/Backups` |
+| `/backup now` | write a backup at once |
+| `/backup later` | no recovery key now; one reminder comes after a week |
+| `/setup` | after a restore: go from the old chats to the setup of a server; `read` at the server prompt goes back |
 | `/access ask [NAME]` | ask a member (or the other person) for access to this server |
 | `/access offer [NAME]` | offer a member (or the other person) access on a server of yours |
 | `/access accept [NAME]`, `/access refuse [NAME]` | answer an ask or offer |

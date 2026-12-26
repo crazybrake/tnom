@@ -8,6 +8,7 @@ pub mod completion;
 mod connections;
 pub mod history;
 pub mod onboard;
+pub mod recovery;
 pub mod search;
 pub mod session;
 pub mod state;

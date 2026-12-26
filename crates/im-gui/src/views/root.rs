@@ -33,7 +33,7 @@ fn seen(phase: &Phase) -> Seen {
     match phase {
         Phase::Locked { .. } => Seen::Locked,
         Phase::NeedsSetup => Seen::NeedsSetup,
-        Phase::Open => Seen::Open,
+        Phase::Open | Phase::Reading => Seen::Open,
         Phase::Stopped => Seen::Stopped,
     }
 }

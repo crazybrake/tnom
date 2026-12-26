@@ -221,11 +221,10 @@ impl ComposerView {
             return false;
         }
         if command == 3 {
-            if im_app::commands::secret_kind(text)
-                == Some(im_app::commands::SecretKind::LinkCode)
-            {
-                self.model.refused =
-                    Some(im_app::commands::LINK_CODE_REFUSED);
+            let reason = im_app::commands::secret_kind(text)
+                .and_then(im_app::commands::never_sent);
+            if reason.is_some() {
+                self.model.refused = reason;
                 cx.notify();
                 return false;
             }

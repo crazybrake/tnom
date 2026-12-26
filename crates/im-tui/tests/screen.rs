@@ -434,7 +434,7 @@ fn form_masks_secret_fields() {
     let label = wizard.label();
     ui.form = Some(wizard);
     let text = screen(80, 20, &state, &mut ui).join("\n");
-    assert!(text.contains(label), "{text}");
+    assert!(text.contains(&*label), "{text}");
     assert!(!text.contains("topsecret"), "{text}");
     assert!(text.contains("•••"), "{text}");
 }
@@ -551,7 +551,7 @@ fn chat_picker_filters_by_name_and_shows_unread() {
 fn help_panel_lists_each_registry_entry() {
     let (mut state, mut ui) = open(vec![chat("a", "bob")]);
     state.dispatch(im_app::action::Action::Help(None));
-    let text = screen(80, 24, &state, &mut ui).join("\n");
+    let text = screen(80, 28, &state, &mut ui).join("\n");
     let place = state.place();
     for spec in im_app::commands::REGISTRY {
         let shown = text.contains(&format!("/{} ", spec.name));
@@ -1520,4 +1520,84 @@ fn long_sync_status_details_remain_reachable_by_scrolling() {
     let last = screen(40, 12, &state, &mut ui).join("\n");
     assert!(last.contains("Waiting for history server"), "{last}");
     assert_ne!(first, last);
+}
+
+/// The first start at the server prompt, with the password typed.
+fn at_the_server() -> im_tui::setup::Wizard {
+    let mut form = im_tui::setup::Wizard::new(true);
+    for _ in 0..2 {
+        form.paste("a long password");
+        assert!(matches!(form.submit(), Ok(None)));
+    }
+    form
+}
+
+#[test]
+fn the_words_show_one_time_and_need_a_check() {
+    use im_app::action::Action;
+    use im_tui::setup::Wizard;
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.dispatch(Action::StartRecoveryKey);
+    let key = state.key_form.as_ref().unwrap();
+    let (words, asked) = (key.words(), key.asked());
+    ui.form = Some(Wizard::recovery(key));
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    for (at, word) in words.split(' ').enumerate() {
+        assert!(text.contains(&format!("{:>2} {word}", at + 1)), "{text}");
+    }
+    assert!(text.contains("I wrote them down"), "{text}");
+    let form = ui.form.as_mut().unwrap();
+    assert!(matches!(form.submit(), Ok(None)));
+    let text = screen(80, 24, &state, &mut ui).join("\n");
+    let [a, b, c] = asked;
+    let label = format!("Type the words {a}, {b}, and {c}:");
+    assert!(text.contains(&label), "{text}");
+    let first = words.split(' ').next().unwrap();
+    assert!(!text.contains(&format!(" 1 {first}")), "{text}");
+    let form = ui.form.as_mut().unwrap();
+    form.paste("one two three");
+    let Ok(Some(Action::RecoveryWords(typed))) = form.submit() else {
+        panic!("expected the words")
+    };
+    assert_eq!(typed.as_str(), "one two three");
+}
+
+#[test]
+fn restore_asks_for_the_file_and_the_words() {
+    use im_app::action::Action;
+    use im_tui::setup::Wizard;
+    // the profile is made first, with no server
+    let mut form = at_the_server();
+    form.paste("restore");
+    let made = form.submit();
+    assert!(matches!(made, Ok(Some(Action::Unlock { setup: None, .. }))));
+    assert!(form.wants_restore());
+    let mut form = Wizard::restore();
+    form.paste("/no/such/file");
+    assert!(form.submit().is_err());
+    let file = tempfile::NamedTempFile::new().unwrap();
+    form.input.clear();
+    form.paste(&format!("'{}'", file.path().display()));
+    assert!(matches!(form.submit(), Ok(None)));
+    form.paste("abandon ability");
+    let Ok(Some(Action::Restore { file: path, words })) = form.submit()
+    else {
+        panic!("expected a restore")
+    };
+    assert_eq!(path, file.path());
+    assert_eq!(words.as_str(), "abandon ability");
+}
+
+#[test]
+fn a_restored_chat_has_a_mark_and_no_composer() {
+    let mut old = chat("a", "Old friend");
+    old.restored = true;
+    old.messages =
+        vec![message("long ago", false, Delivery::PeerReceived)];
+    let (state, mut ui) = open(vec![old]);
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("from a backup, only to read"), "{text}");
+    assert!(text.contains("long ago"), "{text}");
+    assert!(text.contains("/ for commands"), "{text}");
+    assert!(!text.contains("unverified"), "{text}");
 }

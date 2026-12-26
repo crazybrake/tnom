@@ -10,6 +10,8 @@ use zeroize::Zeroizing;
 
 const LIST: &str = include_str!("english.txt");
 const WORDS: usize = 24;
+/// The terminal shows the words in columns of six.
+const SCREEN_COLUMNS: usize = 4;
 const WORD_BITS: usize = 11;
 
 const ARCHIVE_LABEL: &[u8] = b"tnom-backup-archive-v1";
@@ -94,6 +96,30 @@ pub struct BackupKeys {
     pub id: [u8; 8],
 }
 
+/// The words of a text. Numbers from 1 to 24 give the order when each
+/// word has one; the lines of a frame do not count.
+fn in_order(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut numbers = Vec::new();
+    let breaks = |c: char| c.is_whitespace() || "│|.):,".contains(c);
+    for part in text.split(breaks).filter(|part| !part.is_empty()) {
+        let word = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        if let Ok(number) = part[..part.len() - word.len()].parse() {
+            numbers.push((number, words.len()));
+        }
+        if !word.is_empty() {
+            words.push(word);
+        }
+    }
+    let each = numbers.iter().enumerate().all(|(at, n)| n.1 == at);
+    numbers.sort_unstable();
+    let full = numbers.iter().map(|n: &(usize, usize)| n.0).eq(1..=WORDS);
+    if each && full && words.len() == WORDS {
+        return numbers.iter().map(|n| words[n.1]).collect();
+    }
+    words
+}
+
 /// The recovery key itself, while the person writes it down or types it.
 pub struct RecoveryKey(Zeroizing<[u8; 32]>);
 
@@ -131,19 +157,37 @@ impl RecoveryKey {
         text
     }
 
-    /// Reads the words as a person types them: any case, any space.
+    /// Reads the words as a person types them: any case, any space. The
+    /// words can also come from the screen, with numbers or by its rows.
     pub fn parse(text: &str) -> Result<Self, WordsError> {
-        let count = text.split_whitespace().count();
-        if count != WORDS {
-            return Err(WordsError::Count(count));
+        let words = in_order(text);
+        if words.len() != WORDS {
+            return Err(WordsError::Count(words.len()));
         }
         let list: Vec<&str> = LIST.lines().collect();
-        let mut bits = Zeroizing::new([0u8; 33]);
-        for (place, word) in text.split_whitespace().enumerate() {
+        let mut places = Zeroizing::new([0; WORDS]);
+        for (at, word) in words.iter().enumerate() {
             let word = Zeroizing::new(word.to_ascii_lowercase());
-            let index = list
+            places[at] = list
                 .binary_search(&word.as_str())
-                .map_err(|_| WordsError::Unknown(place + 1))?;
+                .map_err(|_| WordsError::Unknown(at + 1))?;
+        }
+        Self::from_places(&places).or_else(|error| {
+            // a copy of the screen goes by rows, the numbers by columns
+            let rows = WORDS / SCREEN_COLUMNS;
+            let mut turned = Zeroizing::new([0; WORDS]);
+            for (at, place) in places.iter().enumerate() {
+                let (row, column) =
+                    (at / SCREEN_COLUMNS, at % SCREEN_COLUMNS);
+                turned[column * rows + row] = *place;
+            }
+            Self::from_places(&turned).map_err(|_| error)
+        })
+    }
+
+    fn from_places(places: &[usize; WORDS]) -> Result<Self, WordsError> {
+        let mut bits = Zeroizing::new([0u8; 33]);
+        for (place, index) in places.iter().enumerate() {
             for bit in 0..WORD_BITS {
                 let at = place * WORD_BITS + bit;
                 let set = index >> (WORD_BITS - 1 - bit) & 1;
@@ -234,6 +278,39 @@ mod tests {
         let text = phrase("Abandon", "ART").replacen(' ', "\n  ", 3);
         let read = RecoveryKey::parse(&format!("  {text}\r\n")).unwrap();
         assert_eq!(*read.words(), phrase("abandon", "art"));
+    }
+
+    #[test]
+    fn words_copied_from_the_screen_are_read_by_their_numbers() {
+        let made = RecoveryKey::generate().unwrap();
+        let text = made.words();
+        let words: Vec<&str> = text.split(' ').collect();
+        // four columns, as the terminal shows them, with its frame
+        let mut grid = String::new();
+        for row in 0..6 {
+            grid.push_str("│ ");
+            for at in (row..24).step_by(6) {
+                grid.push_str(&format!("{:>2} {:<10}", at + 1, words[at]));
+            }
+            grid.push_str(" │\n");
+        }
+        let read = RecoveryKey::parse(&grid).unwrap();
+        assert_eq!(*read.words(), *text);
+        // the same with the numbers taken out by hand
+        let bare: String =
+            grid.chars().filter(|c| !c.is_ascii_digit()).collect();
+        let read = RecoveryKey::parse(&bare).unwrap();
+        assert_eq!(*read.words(), *text);
+        let list: String =
+            (1..=24).map(|n| format!("{n}. {}\n", words[n - 1])).collect();
+        let read = RecoveryKey::parse(&list).unwrap();
+        assert_eq!(*read.words(), *text);
+        let wrong = list.replacen(words[6], "zaphod", 1);
+        let place = words.iter().position(|w| *w == words[6]).unwrap();
+        assert_eq!(
+            RecoveryKey::parse(&wrong).err().unwrap(),
+            WordsError::Unknown(place + 1)
+        );
     }
 
     #[test]

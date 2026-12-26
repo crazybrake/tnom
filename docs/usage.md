@@ -617,7 +617,8 @@ to restore in the terminal, start a new profile with the file:
 password and the 24 words. with no option, type `restore` at the server
 prompt, then the path of the file and the words. the arrows, Home, End,
 Delete, and the keys Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, and Ctrl-K edit a line
-of each form. it needs no server. the chats show with "from a backup, only
+of each form. the words can also be a copy of the screen, with or without
+the numbers. it needs no server. the chats show with "from a backup, only
 to read"; `/leave` removes one from this device. `/setup` goes on to a
 server, a voucher, or a link. when you link this profile to a device that
 you still have, each old chat joins its live chat.

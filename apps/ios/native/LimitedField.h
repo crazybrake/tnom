@@ -1,5 +1,8 @@
 #import <UIKit/UIKit.h>
 
+// MAX_OWN_NAME of the core: an own name and an alias, in UTF-8 bytes.
+static const NSUInteger ImOwnNameBytes = 128;
+
 // A text above the limit never gets into a field. Call it from
 // textField:shouldChangeCharactersInRange:replacementString:. A paste
 // puts in the part that fits, with no part of a character. The limit is

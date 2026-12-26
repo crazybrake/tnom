@@ -1084,8 +1084,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   line of the names in a bubble is cut with an ellipsis, the own name
   first; the member list shows both whole. the limits are `MAX_OWN_NAME`
   (128 bytes, also an alias) and `MAX_DEVICE_NAME` (32) in
-  `im-core/src/group/extension.rs`. an own name that is the same as the
-  shown name is left out when no other member uses it (`own_name_beside`,
+  `im-core/src/group/extension.rs`; the native iOS pages use
+  `ImOwnNameBytes` (`LimitedField.h`), and
+  `the_ios_pages_have_the_name_limit_of_the_core` compares the two. an own
+  name that is the same as the shown name is left out when no other member
+  uses it (`own_name_beside`,
   `an_own_name_equal_to_the_shown_name_is_left_out`). the terminal writes
   `~Ann` or `~Ann!` (`member_hint` in `im-app/src/text.rs`). tests:
   `long_names_take_one_line_of_the_bubble`,

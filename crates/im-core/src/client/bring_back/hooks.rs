@@ -57,6 +57,35 @@ impl Client {
         made.ok_or_else(|| undone.unwrap_err())
     }
 
+    /// The same with a second group, and this client goes on in it: its
+    /// next records in the log are of the false group.
+    pub fn go_into_false_group(
+        &mut self,
+        id: &str,
+        request: &[u8],
+    ) -> Result<Blob> {
+        self.vault.transaction(|conn| {
+            let state = State::load(conn)?;
+            let chat = &state.chats[state.chat_index(id)?];
+            false_answer(conn, chat, request, FalseAnswer::Pair)
+        })
+    }
+
+    /// Notes a member as a person whose welcome found its answer slot
+    /// answered: the next sync removes it.
+    pub fn note_refused_joiner(
+        &mut self,
+        id: &str,
+        member: &MemberId,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            state.chats[index].refused_joiners.push(member.clone());
+            state.save(conn)
+        })
+    }
+
     /// Fixes the wait before a member of this thread brings a person
     /// back; none is the random wait.
     pub fn set_return_wait(wait: Option<Duration>) {
@@ -258,6 +287,7 @@ fn false_answer(
     let package = valid_package(request.package.data())?;
     let (_, welcome) =
         chat_crypto::add_member(conn, &made, &signer, &package)?;
+    chat_crypto::merge_pending(conn, &made)?;
     let welcome = welcome_record(chat, chat.cursor, &Blob::new(welcome)?);
     let log = chat.log.clone().ok_or_else(invalid)?;
     let answer = Answer {

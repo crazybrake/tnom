@@ -131,6 +131,23 @@ fn a_quiet_return_and_a_replaced_chat_have_their_step() {
 }
 
 #[test]
+fn a_manager_with_no_proof_keeps_the_return() {
+    // the maker of a false group can claim to be a manager too
+    let mut state = joined(&id(1));
+    let one = &mut state.returning[0];
+    one.maker = Some(id(2));
+    one.unopened = None;
+    for now in [9, ASK_LIFE] {
+        assert!(matches!(next(&state, now), Next::Wait | Next::Shorten));
+    }
+    state.returning[0].maker = None;
+    assert_eq!(next(&state, 9), Next::End);
+    state.returning[0].maker = Some(id(2));
+    state.chats[0].manage = None;
+    assert_eq!(next(&state, 9), Next::End);
+}
+
+#[test]
 fn a_new_request_ends_the_ones_that_are_over() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut vault =
@@ -183,7 +200,8 @@ fn a_copy_of_the_keys_takes_the_newest_tokens() -> Result<()> {
         };
         let old = (Fixed([3; 32]), Some(Fixed([4; 32])));
         assert!(tokens(&state)? == old);
-        let spare = Tokens { write: Fixed([8; 32]), manage: None };
+        let spare =
+            Tokens { write: Fixed([8; 32]), manage: None, older: false };
         state.returning[0].spare = Some(spare);
         let new = (Fixed([8; 32]), Some(Fixed([4; 32])));
         assert!(tokens(&state)? == new);
@@ -230,13 +248,19 @@ fn a_chat_that_waits_again_keeps_the_newest_tokens() -> Result<()> {
         let commit = record(9, b"commit");
         assert!(judge(conn, &mut state, 0, &commit, Err(&own))?);
         let one = &state.returning[0];
-        assert!(!one.joined && one.spare.is_none() && one.cursor == 3);
+        assert!(!one.joined && one.cursor == 3);
+        // a false group can hold that commit too
+        let spare = one.spare.as_ref().map(|spare| &spare.write);
+        assert!(spare == Some(&Fixed([3; 32])));
         assert!(one.log.write == new.0);
         assert!(one.manage.as_ref() == Some(&new.1));
         assert!(state.chats[0].lost && !state.chats[0].replaced);
         // a late copy of the commit does not end the return
         assert!(judge(conn, &mut state, 0, &commit, Err(&own))?);
         assert_eq!(state.returning.len(), 1);
+        // a new copy of the keys takes the newest ones
+        let copy = KeyCopy::of(conn, &state)?;
+        assert!(copy.chats[0].log.write == new.0);
         // the return of another device ends it, in the same change
         state.returning[0].joined = true;
         state.chats[0].leaf = Some(root.clone());

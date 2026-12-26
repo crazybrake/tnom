@@ -4,8 +4,9 @@
 use super::access::{team, Team};
 use super::repeat::{append, lie, requests};
 use super::*;
-use crate::common::Fault;
-use crate::{four, Four, DAY};
+use crate::common::devices::{link, settle};
+use crate::common::{Fault, PASSWORD};
+use crate::{four, records, Four, DAY};
 use im_core::client::FalseAnswer;
 use im_wire::{Blob, Operation};
 
@@ -216,4 +217,130 @@ fn a_chat_that_opens_nothing_asks_again() -> Result<()> {
     sync_all(&mut [&mut carol, &mut bob, &mut back])?;
     assert_eq!(back.returning()?, 0);
     both_talk((&mut bob, &ids[1]), (&mut back, &chat.id))
+}
+
+/// Alice, the only manager, is lost, and her new client wrote its
+/// request.
+fn lost_owner(fixture: &Fixture, mut alice: Client) -> Result<Client> {
+    alice.set_recovery_key(&words(7))?;
+    let file = file_of(&alice)?;
+    drop(alice);
+    let (mut back, _) = restored(fixture, "new", &file, &words(7))?;
+    back.sync()?;
+    Ok(back)
+}
+
+#[test]
+fn a_device_change_in_a_false_group_changes_no_token() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Team { alice, bob, mut carol, ids } = team(&fixture)?;
+    drop(bob);
+    fixture.register("b")?;
+    let mut bob = fixture.reopen("b")?;
+    bob.set_link_pause(std::time::Duration::ZERO);
+    let mut back = lost_owner(&fixture, alice)?;
+    let request = records(&fixture, b"IMRQ").pop().expect("a request");
+    let lie = bob.go_into_false_group(&ids[1], request.data())?;
+    append(&fixture, (&mut bob, &ids[1]), lie)?;
+    back.sync()?;
+    let id = named_chat(&back, "Team")?.id;
+    let write = back.log_write(&id)?.1;
+    // the maker takes a second device into its group, and out again
+    let mut phone = fixture.client("phone")?;
+    link(&mut bob, &mut phone, &mut [&mut back], "Phone")?;
+    settle(&mut [&mut bob, &mut phone, &mut back])?;
+    assert_eq!(back.leaf_count(&id)?, 3);
+    let devices = bob.snapshot()?.devices;
+    let gone = devices.iter().find(|one| !one.primary).unwrap();
+    bob.remove_device(&gone.leaf, PASSWORD)?;
+    settle(&mut [&mut bob, &mut back])?;
+    assert_eq!(back.leaf_count(&id)?, 2);
+    assert!(back.log_write(&id)?.1 == write);
+    // the log still takes a record of a real member
+    let junk = Blob::new(vec![9])?;
+    append(&fixture, (&mut carol, &ids[2]), junk)
+}
+
+#[test]
+fn a_return_by_the_maker_changes_no_token() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Four { alice, bob, carol, dave, ids } = four(&fixture)?;
+    drop(alice);
+    fixture.register("a")?;
+    let alice = fixture.reopen("a")?;
+    let (mut bob, mut carol) = (bob, carol);
+    let mut back = lost_owner(&fixture, alice)?;
+    bob.sync()?;
+    back.sync()?;
+    // bob made the welcome, and he brings dave back too. alice cannot
+    // tell this from a false group
+    let mut other = crate::ask_back(&fixture, &dave, &ids[3], "other")?;
+    settle(&mut [&mut bob, &mut back])?;
+    let id = named_chat(&back, "Team")?.id;
+    assert_eq!(crate::lines(&back, &id)?.len(), 1);
+    assert_eq!(fixture.rotations(), 0);
+    // carol proves the group: one change of the tokens for all
+    carol.sync()?;
+    carol.send(ids[2].clone(), "welcome back")?;
+    carol.sync()?;
+    settle(&mut [&mut back, &mut bob, &mut carol])?;
+    assert_eq!(fixture.rotations(), 1);
+    let own = other.join()?;
+    both_talk((&mut bob, &ids[1]), (&mut back, &id))?;
+    both_talk((&mut carol, &ids[2]), (&mut other.client, &own))
+}
+
+#[test]
+fn a_refused_joiner_waits_for_the_proof() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Four { alice, mut bob, mut carol, dave, ids } = four(&fixture)?;
+    drop(alice);
+    fixture.register("a")?;
+    let alice = fixture.reopen("a")?;
+    let mut back = lost_owner(&fixture, alice)?;
+    bob.sync()?;
+    back.sync()?;
+    let id = named_chat(&back, "Team")?.id;
+    // the removal of dave changes the tokens, and no person asks for it
+    back.note_refused_joiner(&id, &dave.root_of_chat(&ids[3])?)?;
+    settle(&mut [&mut back, &mut bob])?;
+    assert_eq!(fixture.rotations(), 0);
+    assert_eq!(view(&back, &id)?.members.len(), 4);
+    carol.sync()?;
+    carol.send(ids[2].clone(), "welcome back")?;
+    carol.sync()?;
+    settle(&mut [&mut back, &mut bob, &mut carol])?;
+    assert_eq!(view(&back, &id)?.members.len(), 3);
+    assert!(fixture.rotations() > 0);
+    both_talk((&mut carol, &ids[2]), (&mut back, &id))
+}
+
+#[test]
+fn the_tokens_of_a_false_group_stay_known() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (mut back, mut bob, b) = super::repeat::lost(&fixture)?;
+    back.sync()?;
+    // the real answer is after the false one, with the old tokens
+    lie(&fixture, (&mut bob, &b), FalseAnswer::Fork)?;
+    bob.sync()?;
+    bob.send(b.clone(), "x")?;
+    bob.push()?;
+    let text = last_record(&fixture);
+    // a direct chat changes the tokens at once, in the false group too
+    settle(&mut [&mut back])?;
+    assert_eq!((fixture.rotations(), back.returning()?), (1, 0));
+    let id = named_chat(&back, "Bob")?.id;
+    for _ in 0..3 {
+        append(&fixture, (&mut back, &id), text.clone())?;
+    }
+    settle(&mut [&mut back, &mut bob])?;
+    assert_eq!((requests(&fixture), back.returning()?), (1, 0));
+    assert_eq!(fixture.rotations(), 2);
+    both_talk((&mut bob, &b), (&mut back, &id))?;
+    assert!(bob.log_write(&b)?.1 == back.log_write(&id)?.1);
+    Ok(())
 }

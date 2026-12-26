@@ -3,6 +3,7 @@
 
 use super::access::{team, Team};
 use super::*;
+use crate::common::devices::{link, settle};
 use im_core::client::{ClientProblem, Delivery, Problem};
 
 /// The problem that a refused action names.
@@ -141,5 +142,34 @@ fn a_replaced_client_drops_what_waits() -> Result<()> {
     let id = named_chat(&phone, "Bob")?.id;
     both_talk((&mut bob, &b), (&mut phone, &id))?;
     assert!(!said(&named_chat(&phone, "Bob")?).contains(&"too late"));
+    Ok(())
+}
+
+#[test]
+fn a_replaced_group_goes_from_each_old_device() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Team { mut alice, mut bob, mut carol, ids } = team(&fixture)?;
+    alice.set_link_pause(std::time::Duration::ZERO);
+    let mut phone = fixture.client("phone")?;
+    let others = &mut [&mut bob, &mut carol];
+    link(&mut alice, &mut phone, others, "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob, &mut carol])?;
+    alice.set_recovery_key(&words(7))?;
+    let file = file_of(&alice)?;
+    let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
+    sync_all(&mut [&mut back, &mut bob])?;
+    settle(&mut [&mut alice, &mut phone])?;
+    let old = named_chat(&phone, "Team")?;
+    assert_eq!(old.problem, Some(Problem::Replaced));
+    alice.leave(ids[0].clone())?;
+    settle(&mut [&mut alice, &mut phone])?;
+    drop(phone);
+    // it is deleted, not hidden, and nothing goes into the log
+    let state = fixture.read_state("phone")?;
+    assert_eq!(state["chats"].as_array().unwrap().len(), 0);
+    let id = named_chat(&back, "Team")?.id;
+    both_talk((&mut bob, &ids[1]), (&mut back, &id))?;
+    assert_eq!(bob.leaf_count(&ids[1])?, 3);
     Ok(())
 }

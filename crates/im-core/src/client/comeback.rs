@@ -111,8 +111,9 @@ pub(super) struct Returning {
     /// The other members that the archive knows, for the same proof.
     #[serde(default)]
     pub known: Vec<MemberId>,
-    /// The tokens of a false group. They follow when the log refuses
-    /// the ones of `log`.
+    /// Other tokens of the chat, of a false group or of before it. They
+    /// follow when the log refuses the ones of `log` or, after a join,
+    /// the manage token of the chat.
     #[serde(default)]
     pub spare: Option<Tokens>,
 }
@@ -123,14 +124,20 @@ pub(super) struct Returning {
 pub(super) struct Tokens {
     pub write: Token,
     pub manage: Option<Token>,
+    /// The ones of `log` came later.
+    #[serde(default)]
+    pub older: bool,
 }
 
 impl Tokens {
     /// The ones of a live chat; none for a reader.
     fn of(chat: &Chat) -> Option<Self> {
         let write = chat.log.as_ref()?.write.clone();
-        (write != Fixed([0; 32]))
-            .then(|| Self { write, manage: chat.manage.clone() })
+        (write != Fixed([0; 32])).then(|| Self {
+            write,
+            manage: chat.manage.clone(),
+            older: false,
+        })
     }
 
     fn go_into(self, one: &mut Returning) {
@@ -251,8 +258,15 @@ pub(super) fn judge(
         if !one.asks.iter().any(|ask| ask.leaf == *leaf) {
             return Ok(false);
         }
-        // the answer to the other request can be with older tokens
-        if let Some(tokens) = Tokens::of(chat) {
+        // the answer to the other request can be with older tokens. a
+        // false group can hold this commit too, so the ones before stay
+        let tokens = Tokens::of(chat);
+        if let Some(tokens) =
+            tokens.filter(|tokens| tokens.write != one.log.write)
+        {
+            let write = one.log.write.clone();
+            let manage = one.manage.clone();
+            one.spare = Some(Tokens { write, manage, older: true });
             tokens.go_into(one);
         }
     } else if error.is::<chat_crypto::SelfRemoved>() {
@@ -273,8 +287,9 @@ pub(super) fn judge(
             ask.over = true;
         }
         // a bad member gave these, but they can be the new ones
-        one.spare = Tokens::of(chat)
+        let tokens = Tokens::of(chat)
             .filter(|tokens| tokens.write != one.log.write);
+        one.spare = tokens.or(one.spare.take());
     }
     one.joined = false;
     one.state = ReturnState::Waiting;
@@ -287,6 +302,43 @@ pub(super) fn judge(
     chat.lost = true;
     drop_sealed(state, index);
     Ok(true)
+}
+
+/// Whether the chat came back by a welcome whose maker can have made a
+/// false group, and no other member proved it.
+pub(super) fn unproved(state: &State, index: usize) -> bool {
+    let gid = state.chats[index].group.as_deref();
+    state.returning.iter().any(|one| {
+        one.joined && one.maker.is_some() && gid == Some(one.gid.data())
+    })
+}
+
+/// Holds a start of new tokens in a chat with no proof. True when it
+/// waits. A start that goes on does the one of the return too.
+pub(super) fn holds_start(state: &mut State, index: usize) -> bool {
+    let held = unproved(state, index);
+    let gid = state.chats[index].group.as_deref();
+    let mut all = state.returning.iter_mut();
+    let of_chat =
+        |one: &&mut Returning| one.joined && gid == Some(one.gid.data());
+    if let Some(one) = all.find(of_chat) {
+        one.rotate = held;
+    }
+    held
+}
+
+/// Another manage token for a chat whose server refused `refused`. It is
+/// given one time.
+pub(super) fn spare_manage(
+    state: &mut State,
+    index: usize,
+    refused: &Token,
+) -> Option<Token> {
+    let gid = state.chats[index].group.as_deref();
+    let mut all = state.returning.iter_mut();
+    let one = all.find(|one| one.joined && gid == Some(one.gid.data()))?;
+    let manage = one.spare.as_mut()?.manage.take();
+    manage.filter(|manage| manage != refused)
 }
 
 /// The highest number of a request of this client in a chat; 0 when it
@@ -375,8 +427,15 @@ impl Returning {
             && (self.known.is_empty() || self.known.contains(sender))
     }
 
-    /// Takes the tokens of the false group. False when there are none.
-    pub fn take_spare(&mut self) -> bool {
+    /// The newest tokens that this client knows go into `log`.
+    pub fn take_newest(&mut self) {
+        if self.spare.as_ref().is_some_and(|spare| !spare.older) {
+            self.take_spare();
+        }
+    }
+
+    /// Takes the other tokens. False when there are none.
+    fn take_spare(&mut self) -> bool {
         let Some(tokens) = self.spare.take() else { return false };
         tokens.go_into(self);
         true
@@ -605,7 +664,6 @@ fn join(
     one.answer = seq;
     one.maker = maker;
     one.known = known;
-    one.spare = None;
     one.joined = true;
     one.own_name = own_name;
     one.rotate = rotate;
@@ -654,7 +712,10 @@ fn next_step(state: &State, gid: &Blob, now: u64) -> Result<Next> {
     let Some(chat) = chat.filter(|chat| !chat.replaced) else {
         return Ok(Next::End);
     };
-    let rotate = one.rotate && chat.manage.is_some();
+    // a member can still start new tokens in a false group, so a manager
+    // waits for the proof also with nothing to do
+    let rotate =
+        chat.manage.is_some() && (one.rotate || one.maker.is_some());
     let over = one.asks.last().is_none_or(|ask| is_over(ask, now));
     if over && !rotate {
         return Ok(Next::End);
@@ -662,12 +723,20 @@ fn next_step(state: &State, gid: &Blob, now: u64) -> Result<Next> {
     if over && !(one.asks.is_empty() && one.own_name.is_none()) {
         return Ok(Next::Shorten);
     }
+    let writes = may_send(chat) && !reads_only(chat);
+    let due = one.rotate && chat.manage.is_some() && one.maker.is_none();
+    // the write token of the chat can be an old one: no commit goes out
+    // before the new tokens
+    let spare = one.spare.as_ref().is_some_and(|one| one.manage.is_some());
+    if due && spare && writes && chat.rotation.is_none() {
+        return Ok(Next::Rotate);
+    }
     let free = chat.pending_commit.is_none() && chat.rotation.is_none();
-    if free && may_send(chat) && !reads_only(chat) {
+    if free && writes {
         if !over && chat.link_number < one.number {
             return Ok(Next::Rekey(next_number(one.number, now)?));
         }
-        if rotate && one.maker.is_none() {
+        if due {
             return Ok(Next::Rotate);
         }
         if let Some(name) = &one.own_name {
@@ -720,7 +789,7 @@ fn settle(
             return Ok(if started { Work::Started } else { Work::None });
         }
         Next::Rotate => {
-            super::direct_tokens::start_after_return(chat)?;
+            super::direct_tokens::set_new(chat)?;
             find_mut(state, gid)?.rotate = false;
             return Ok(Work::Started);
         }

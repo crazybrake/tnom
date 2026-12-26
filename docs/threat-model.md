@@ -214,14 +214,18 @@ authenticity in that case.
   records that it must be able to open does. a false group that claims a
   higher epoch than the real one is never found out: the person sees a
   quiet chat with the bad member.
-- control: a false group of one bad member changes no token, so the real
-  members can still write. the only manager of a group changes the tokens
-  after the return only when a second member wrote that the archive knows.
+- control: a false group of one bad member changes no token by itself, also
+  with a device change or a return in it, so the real members can still
+  write. the only manager of a group changes the tokens after the return
+  only when a second member wrote that the archive knows.
 - limit: so in a quiet group the lost devices keep the tokens until
   somebody writes. they show only ciphertext, and let the lost device write
   records that no member opens. a group in which only the maker of the
   welcome is left of the members in the archive keeps them until the person
   removes a member or a device.
+- limit: a removal that the person asks for changes the tokens at once,
+  also in a group with no such proof. in a false group it shuts the real
+  members out.
 - limit: there is no limit on the returns of one person. who has the root
   key and the write token can make a return about each 10 seconds; each one
   costs the members a commit, a line in the chat, and a token change, and

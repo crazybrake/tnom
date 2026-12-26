@@ -764,7 +764,8 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
     if let Some(index) = chat_of(state, gid) {
         let chat = &mut state.chats[index];
         let id = chat.id.clone();
-        if chat.kind == GroupKind::Direct {
+        // a lost or replaced device has no leaf that could leave
+        if chat.kind == GroupKind::Direct || chat.lost {
             super::group::delete_chat(conn, state, &id)?;
         } else {
             chat.departing = true;

@@ -721,7 +721,9 @@ impl Client {
         let state = self.state()?;
         let index = state.chat_index(id)?;
         let chat = &state.chats[index];
+        // the removal changes the tokens, and nobody asked for it
         if chat.refused_joiners.is_empty()
+            || super::comeback::unproved(&state, index)
             || chat.pending_commit.is_some()
             || chat.rotation.is_some()
         {
@@ -1422,15 +1424,10 @@ fn merged(
         || own.as_ref().is_some_and(|(p, _)| p.returned.is_some());
     let rotates = ((departed_manager || device_gone) && owner)
         || (back && group.holds_manage(&chat.own));
-    if rotates && chat.rotation.is_none() {
-        if let Some(old_manage) = chat.manage.clone() {
-            chat.rotation = Some(Rotation {
-                write: token()?,
-                manage: token()?,
-                old_manage,
-            });
-        }
+    if rotates {
+        super::direct_tokens::start_by_itself(state, index)?;
     }
+    let chat = &mut state.chats[index];
     chat.requests.retain(|request| {
         !group.roles.contains_key(&request.member)
             && group
@@ -1985,7 +1982,8 @@ impl Client {
         else {
             return Ok(());
         };
-        let step = if matches!(chat.stage, Stage::Closed) {
+        // a lost chat has no own leaf that could leave
+        let step = if matches!(chat.stage, Stage::Closed) || chat.lost {
             chat_crypto::Departure::Gone
         } else if chat.ready() && chat.writable {
             self.vault.transaction(|conn| {
@@ -2251,9 +2249,21 @@ impl Client {
                 if !refused {
                     return Err(second);
                 }
-                return self.vault.transaction(|conn| {
+                let again = self.vault.transaction(|conn| {
                     let mut state = State::load(conn)?;
+                    let other = super::comeback::spare_manage(
+                        &mut state,
+                        index,
+                        &rotation.old_manage,
+                    );
                     let chat = &mut state.chats[index];
+                    if let (Some(other), Some(rotation)) =
+                        (other, chat.rotation.as_mut())
+                    {
+                        rotation.old_manage = other;
+                        state.save(conn)?;
+                        return Ok(true);
+                    }
                     chat.rotation = None;
                     if let Some(lost) = chat
                         .pending_commit
@@ -2268,8 +2278,11 @@ impl Client {
                             chat.problem = Some(Problem::Changed);
                         }
                     }
-                    state.save(conn)
-                });
+                    state.save(conn)?;
+                    Ok(false)
+                })?;
+                // the return has one spare token, so this ends
+                return if again { self.rotate(id) } else { Ok(()) };
             }
         }
         #[cfg(feature = "test-hooks")]

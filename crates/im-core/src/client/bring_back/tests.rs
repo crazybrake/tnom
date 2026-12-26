@@ -168,18 +168,24 @@ fn the_caps_of_the_lost_person_are_not_told() {
 
 #[test]
 fn a_return_changes_the_tokens_with_no_caps_of_the_peer() -> Result<()> {
-    use crate::client::direct_tokens::{start, start_after_return};
-    let mut own = chat(vec![]);
+    use crate::client::direct_tokens::{start, start_by_itself};
+    let mut state = crate::client::transfer::tests::primary_state(
+        &MemberId(Fixed([1; 32])),
+    );
+    state.chats.push(chat(vec![]));
     // only the holder of the manage token can do it
-    start_after_return(&mut own)?;
-    assert!(own.rotation.is_none());
-    own.manage = Some(Fixed([9; 32]));
-    start(&mut own)?;
-    assert!(own.rotation.is_none(), "an old client takes no new token");
-    start_after_return(&mut own)?;
-    let first = own.rotation.clone().expect("a rotation").write;
+    start_by_itself(&mut state, 0)?;
+    assert!(state.chats[0].rotation.is_none());
+    state.chats[0].manage = Some(Fixed([9; 32]));
+    start(&mut state, 0)?;
+    assert!(
+        state.chats[0].rotation.is_none(),
+        "an old client takes no new token"
+    );
+    start_by_itself(&mut state, 0)?;
+    let first = state.chats[0].rotation.clone().expect("a rotation").write;
     // one that did not end covers this return too
-    start_after_return(&mut own)?;
-    assert!(own.rotation.unwrap().write == first);
+    start_by_itself(&mut state, 0)?;
+    assert!(state.chats[0].rotation.as_ref().unwrap().write == first);
     Ok(())
 }

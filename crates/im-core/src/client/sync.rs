@@ -1321,10 +1321,10 @@ fn merge_own(
     chat.refresh_devices(conn)?;
     let after = super::direct_tokens::leaves(conn, chat)?;
     if returned.is_some() {
-        super::direct_tokens::start_after_return(chat)?;
+        super::direct_tokens::start_by_itself(state, index)?;
     } else if pending.rekey.is_none() && !before.is_subset(&after) {
         // A rekey changes the own leaf, but removes no device.
-        super::direct_tokens::start(chat)?;
+        super::direct_tokens::start(state, index)?;
     }
     // The log accepted the add, so the welcome can go.
     let at = (record.seq, record.stored_at);
@@ -1401,13 +1401,15 @@ fn receive(
             let commit = (record.seq, record.stored_at);
             if let Some(root) = &returned {
                 chat.note_return(root, commit);
-                return super::direct_tokens::start_after_return(chat);
+                return super::direct_tokens::start_by_itself(
+                    state, index,
+                );
             }
             chat.note_devices(&devices, commit, 0);
             // A removed device kept the tokens: the holder of the
             // manage token rotates them.
             if super::direct_tokens::lost_leaf(&devices) {
-                super::direct_tokens::start(chat)?;
+                super::direct_tokens::start(state, index)?;
             }
             return Ok(());
         }

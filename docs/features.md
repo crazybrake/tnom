@@ -2218,7 +2218,8 @@ protocol, stored state, or live acceptance marks.
   (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
   `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,
   `PendingCommit.returned`, `Held::Answer` in `client/tree_object.rs`,
-  `start_after_return` in `client/direct_tokens.rs`,
+  `start_by_itself` in `client/direct_tokens.rs` (each start of new tokens
+  that no person asked for; `comeback::holds_start` holds it),
   `GroupEvent::Returned`, `ChatView.return_waits` (no screen shows it yet),
   and `waits_for_time` in `client/watch.rs`. rules: one request of each
   person; the caps of the lost person do not count; the answer is stored

@@ -1362,6 +1362,12 @@ error of one chat or server stops no other:
   one: the maker of a false group can add a new person of its own. a group
   of two persons that had more members in the archive waits too, as the
   maker can hide the others.
+- until that proof each other start of new tokens that no person asked for
+  waits too: after a leave, after a removed device, after the return of
+  another person, and with the removal of a person whose welcome was
+  refused. they give one rotation after the proof. a change that the person
+  asks for, such as the removal of a member or of an own device, rotates at
+  once.
 - when a return for another own request takes the leaf before that, the
   client joins again with the answer to that request, with the newest
   tokens of the chat, and the chat goes on.
@@ -1371,7 +1377,9 @@ error of one chat or server stops no other:
   is over does not count. the client then reads the log again from the
   answer that it joined with, for a real answer to the same request, and
   makes a new request. the write token of the copy goes first; when the log
-  refuses it, the one of the false answer.
+  refuses it, the one of the false answer. the tokens that are left stay
+  until the return ends: when the server refuses the manage token of a
+  rotation, the client tries the other one.
 
 an old device of the person that reads the commit of the return stops in
 that chat with the problem `Replaced`: it drops its commit, its rotation,

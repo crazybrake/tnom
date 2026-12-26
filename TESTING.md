@@ -17,6 +17,12 @@ checks passed. this run does not update the older coverage measurements.
 keeps the Simulator results and the intermittent search check separate from
 physical-phone acceptance.
 
+on 2026-12-26, part 1 of the backup (`f3863b9`) passed the full workspace:
+2531 tests passed, 17 ignored, no failures; Clippy is clean and the iPhone
+device build works. in the native Settings tests, four UI tests failed in
+one run and passed in two repeats with the same build; the cause is not
+known.
+
 ## kinds of tests
 
 - unit tests: in each source file, in a `#[cfg(test)]` module. they check

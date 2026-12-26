@@ -544,6 +544,7 @@ mod tests {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
             own: None,
         }
     }

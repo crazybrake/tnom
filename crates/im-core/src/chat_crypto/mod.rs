@@ -256,6 +256,7 @@ pub(crate) fn create_group(
 ) -> Result<Vec<u8>> {
     new_group(
         conn,
+        random_bytes::<32>()?.to_vec(),
         signer,
         credential,
         leaf_capabilities(),
@@ -263,17 +264,32 @@ pub(crate) fn create_group(
     )
 }
 
-/// Creates a group with one leaf, a new random ID, and these context
+/// The same with the ID of another group, as a bad member can do it.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn create_group_as(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    credential: CredentialWithKey,
+    state: &GroupState,
+) -> Result<Vec<u8>> {
+    let extensions = extension::context_extensions(state, false)?;
+    let capabilities = leaf_capabilities();
+    let gid = gid.to_vec();
+    new_group(conn, gid, signer, credential, capabilities, extensions)
+}
+
+/// Creates a group with one leaf, this ID, and these context
 /// extensions.
 fn new_group(
     conn: &Connection,
+    gid: Vec<u8>,
     signer: &SignatureKeyPair,
     credential: CredentialWithKey,
     capabilities: Capabilities,
     extensions: Extensions<GroupContext>,
 ) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
-    let gid = random_bytes::<32>()?.to_vec();
     let config =
         MlsGroupCreateConfig::builder()
             .ciphersuite(SUITE)

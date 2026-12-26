@@ -1,5 +1,6 @@
 use super::{
     chain::ChainPoint,
+    comeback::Returning,
     gateway::{Gateway, GatewayId},
     transfer::{ChatOffer, SelfApp},
     ClientProblem, ConnectionInfo, Delivery, Problem,
@@ -49,6 +50,10 @@ pub(super) struct State {
     /// profile read it; a profile of before this field has it on.
     #[serde(default = "warning_on")]
     pub code_warning: bool,
+    /// The chats of a restored backup into which this client comes
+    /// back.
+    #[serde(default)]
+    pub returning: Vec<Returning>,
 }
 
 fn warning_on() -> bool {
@@ -74,6 +79,8 @@ struct StoredState {
     own: Option<OwnDevices>,
     #[serde(default = "warning_on")]
     code_warning: bool,
+    #[serde(default)]
+    returning: Vec<Returning>,
 }
 
 impl From<StoredState> for State {
@@ -91,6 +98,7 @@ impl From<StoredState> for State {
             last_chat: old.last_chat,
             own: old.own,
             code_warning: old.code_warning,
+            returning: old.returning,
         };
         state.close_old_joins();
         for chat in &mut state.chats {
@@ -616,6 +624,9 @@ pub(super) enum GroupEvent {
     Returned {
         root: MemberId,
     },
+    /// This client came back into the chat with a restored backup. The
+    /// messages between the archive and this line are lost.
+    CameBack,
     /// A member sent a record that this version cannot read: a kind
     /// or a version from a newer client.
     Newer {
@@ -1205,7 +1216,8 @@ impl State {
             .all(|g| g.enrollment.is_none() && g.registration.is_none())
             && self.own.is_none()
             && self.chats.is_empty()
-            && self.outbox.is_empty())
+            && self.outbox.is_empty()
+            && self.returning.is_empty())
     }
 
     pub fn load(conn: &Connection) -> Result<Self> {
@@ -2042,6 +2054,7 @@ mod tests {
             last_chat: None,
             own: None,
             code_warning: true,
+            returning: Vec::new(),
         };
         let mut json = serde_json::to_value(&state).unwrap();
         json["chats"] = serde_json::json!([value]);

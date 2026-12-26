@@ -294,7 +294,19 @@ fn an_archive_has_a_message_once() -> Result<()> {
     let (alice, _bob, file) = full_profile(&fixture)?;
     drop(alice);
     // a chat is live again, but its old entries still wait
-    restore(&mut vault(&fixture, "a")?, &file[..], &key(7))?;
+    let mut other = new_vault(&fixture, "new")?;
+    restore(&mut other, &file[..], &key(7))?;
+    let records = other.transaction(|conn| {
+        let read = |key: String| -> Result<(String, Value)> {
+            let value = record_get(conn, &key)?.unwrap();
+            Ok((key, value))
+        };
+        let keys = record_keys(conn, "restored/")?.into_iter();
+        keys.map(read).collect::<Result<Vec<_>>>()
+    })?;
+    vault(&fixture, "a")?.transaction(|conn| {
+        records.iter().try_for_each(|(k, v)| record_put(conn, k, v))
+    })?;
     let alice = fixture.reopen("a")?;
     let parts = parts(&archive(&alice)?)?;
     let direct = chats(&parts).into_iter().find(|c| c["label"] == "Chat");
@@ -627,7 +639,7 @@ fn a_restore_gives_the_history_with_no_server() -> Result<()> {
     let fixture = Fixture::new()?;
     let (alice, _bob, file) = full_profile(&fixture)?;
     let mut vault = new_vault(&fixture, "new")?;
-    assert_eq!(restore(&mut vault, &file[..], &key(7))?, 3);
+    assert_eq!(restore(&mut vault, &file[..], &key(7))?.chats, 3);
     drop(vault);
     let vault = self::vault(&fixture, "new")?;
     let restored = restored_views(&vault)?;
@@ -707,7 +719,10 @@ fn a_part_of_a_later_version_is_skipped_or_asks_for_an_update(
     parts[0]["manifest"]["later"] = json!(1);
     parts.insert(1, json!({"later": {"a": 1}}));
     let mut vault = new_vault(&fixture, "new")?;
-    assert_eq!(restore(&mut vault, &made_of(&parts)?[..], &key(7))?, 3);
+    assert_eq!(
+        restore(&mut vault, &made_of(&parts)?[..], &key(7))?.chats,
+        3
+    );
     let history = parts.iter_mut().find(|p| p.get("history").is_some());
     history.unwrap()["history"]["entries"][0]["event"] =
         json!({"Later": 1});
@@ -874,7 +889,7 @@ fn each_own_device_writes_the_copy_of_the_primary() -> Result<()> {
     assert_eq!(copied.len(), 2, "the notes are no chat to come back to");
     let file = archive(&phone)?;
     let mut new = new_vault(&fixture, "new")?;
-    assert_eq!(restore(&mut new, &file[..], &key(7))?, 3);
+    assert_eq!(restore(&mut new, &file[..], &key(7))?.chats, 3);
     let parts = parts(&file)?;
     for chat in chats(&parts).iter().filter(|c| c["saved"] == false) {
         let one = copied.iter().find(|c| c["gid"] == chat["gid"]).unwrap();

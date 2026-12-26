@@ -2197,26 +2197,40 @@ protocol, stored state, or live acceptance marks.
   `im-evidence/tests/backup.rs`.
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device change
   needs the root of the leaf.
-- return of a person, the work of a member (no client writes a request
-  yet): `client/return_record.rs` (request `IMRQ`, answer `IMRA`),
-  `client/bring_back.rs` (`note_record`, `bring_back_due`, `merged_return`,
-  `queue_answer`), `Chat.returns`, `PendingCommit.returned`, `Held::Answer`
-  in `client/tree_object.rs`, `start_after_return` in
-  `client/direct_tokens.rs`, `GroupEvent::Returned`,
-  `ChatView.return_waits` (no screen shows it yet), and `waits_for_time` in
-  `client/watch.rs`. rules: one request of each person; the caps of the
-  lost person do not count; the answer is stored with the merge; each
-  holder of the manage token rotates; a newer request outlives the merge of
-  an older return (`after_commit`); an answer goes only while its leaf is
-  in the chat (`is_waited`). tests: `im-evidence/tests/comeback.rs`, the
-  unit tests of `return_record.rs` and `bring_back.rs`,
-  `the_return_line_has_its_text` in `client/names.rs`.
+- return of a person, the restored client: `client/comeback.rs`
+  (`state_of`, `comeback_at`, `is_due`, `read_answers`, `join`, `settle`,
+  `judge`), `State.returning`, `restore` in `client/restore.rs`
+  (`Restore`), `ChatView.returning` and `Client::returning` (no screen
+  shows them yet), `Problem::Replaced`, `GroupEvent::CameBack`. rules: one
+  chat stops no other; a request is stored before it is sent; at most 3 in
+  24 hours; the primary keeps the root at a rekey (`adopt::rekeyed`); the
+  return goes on after each stop; the next copy of the keys has each chat
+  that waits. tests: `im-evidence/tests/comeback/` (`start.rs` the restore,
+  `full.rs` the whole way, `repeat.rs` stops, weeks, and false answers with
+  `Client::false_answer`, `access.rs` tokens, servers, and own devices), a
+  part of the test file `comeback.rs`.
+- return of a person, the work of a member: `client/return_record.rs`
+  (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
+  `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,
+  `PendingCommit.returned`, `Held::Answer` in `client/tree_object.rs`,
+  `start_after_return` in `client/direct_tokens.rs`,
+  `GroupEvent::Returned`, `ChatView.return_waits` (no screen shows it yet),
+  and `waits_for_time` in `client/watch.rs`. rules: one request of each
+  person; the caps of the lost person do not count; the answer is stored
+  with the merge; each holder of the manage token rotates; a newer request
+  outlives the merge of an older return (`after_commit`); an answer goes
+  only while its leaf is in the chat (`is_waited`); a welcome that waits
+  for its tree keeps its leaf (`a_late_answer_is_not_for_a_newer_leaf`).
+  tests: `im-evidence/tests/comeback.rs`, the unit tests of
+  `return_record.rs` and `bring_back.rs`, `the_return_line_has_its_text` in
+  `client/names.rs`.
 - return of a person, the commit: `return_of` in `group/device.rs`,
   `comes_back` in `group/rules.rs` (`RuleError::Return`), `bring_back` and
   `judge_return` in `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an
-  old leaf, which `replaced` in `client/transfer.rs` skips. tests: unit
-  tests in `group/rules.rs`, `chat_crypto/tests/returns.rs` (also the link
-  and the number at an update and a rekey, `keeps_link`), and
+  old leaf, which `replaced` in `client/transfer.rs` skips, with
+  `Problem::Replaced`. tests: unit tests in `group/rules.rs`,
+  `chat_crypto/tests/returns.rs` (also the link and the number at an update
+  and a rekey, `keeps_link`), and
   `a_return_drops_the_own_commit_in_a_group` in
   `client/sync/own_device.rs`.
 - MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),

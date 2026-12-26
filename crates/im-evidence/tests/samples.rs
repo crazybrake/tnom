@@ -235,7 +235,7 @@ fn the_sample_archive_of_version_1_reads() -> Result<()> {
     let file = fs::read(samples_dir().join("archive-1.tnombackup"))?;
     let root = tempfile::tempdir()?;
     let mut vault = Vault::create(&root.path().join("new"), PASSWORD)?;
-    assert_eq!(restore(&mut vault, &file[..], &archive_key())?, 3);
+    assert_eq!(restore(&mut vault, &file[..], &archive_key())?.chats, 3);
     let chats = restored_views(&vault)?;
     let lines = |label: &str| -> Vec<(String, Option<String>)> {
         let chat = chats.iter().find(|chat| chat.label == label);

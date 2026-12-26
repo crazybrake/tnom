@@ -21,7 +21,40 @@ pub struct LostLeaf {
     leaf: MemberId,
 }
 
+/// What is wrong with the answer of a bad member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FalseAnswer {
+    /// The seal does not open.
+    Sealed,
+    /// The welcome is of a group with another ID.
+    OtherGroup,
+    /// The group has the right ID and an unknown person.
+    UnknownPeer,
+    /// The roles of the group do not have the lost person.
+    NoRoot,
+    /// A second group of the right persons, with the right ID.
+    Fork,
+}
+
 impl Client {
+    /// An answer of a bad member to a request record. It does not
+    /// change this client.
+    pub fn false_answer(
+        &mut self,
+        id: &str,
+        request: &[u8],
+        kind: FalseAnswer,
+    ) -> Result<Blob> {
+        let mut made = None;
+        let undone = self.vault.transaction(|conn| {
+            let state = State::load(conn)?;
+            let chat = &state.chats[state.chat_index(id)?];
+            made = Some(false_answer(conn, chat, request, kind)?);
+            Err::<(), _>(anyhow!("undone"))
+        });
+        made.ok_or_else(|| undone.unwrap_err())
+    }
+
     /// Fixes the wait before a member of this thread brings a person
     /// back; none is the random wait.
     pub fn set_return_wait(wait: Option<Duration>) {
@@ -174,4 +207,61 @@ impl Client {
             Ok(answer.and_then(form))
         })
     }
+}
+
+fn false_answer(
+    conn: &Connection,
+    chat: &Chat,
+    request: &[u8],
+    kind: FalseAnswer,
+) -> Result<Blob> {
+    let gid = chat.group.as_ref().ok_or_else(invalid)?;
+    let request = read_request(gid, request).ok_or_else(invalid)?;
+    let real = chat.own_leaf();
+    let (signer, credential) = if kind == FalseAnswer::UnknownPeer {
+        let (signer, credential, _) = new_identity(conn)?;
+        (signer, credential)
+    } else {
+        let key = real.0 .0.to_vec();
+        let credential = openmls::prelude::CredentialWithKey {
+            credential: openmls::prelude::BasicCredential::new(
+                key.clone(),
+            )
+            .into(),
+            signature_key: key.into(),
+        };
+        (load_signer(conn, real)?, credential)
+    };
+    let mut group = chat_crypto::state(conn, gid)?;
+    if kind == FalseAnswer::NoRoot {
+        group.roles.remove(&request.root);
+        group.roles.insert(chat.own.clone(), crate::group::Role::Owner);
+    }
+    let false_gid = if kind == FalseAnswer::OtherGroup {
+        vec![7; 32]
+    } else {
+        gid.clone()
+    };
+    chat_crypto::forget(conn, gid)?;
+    let made = chat_crypto::create_group_as(
+        conn, &false_gid, &signer, credential, &group,
+    )?;
+    let package = valid_package(request.package.data())?;
+    let (_, welcome) =
+        chat_crypto::add_member(conn, &made, &signer, &package)?;
+    let welcome = welcome_record(chat, chat.cursor, &Blob::new(welcome)?);
+    let log = chat.log.clone().ok_or_else(invalid)?;
+    let answer = Answer {
+        welcome: Blob::new(welcome)?,
+        access: WelcomeAccess { write: log.write, manage: None },
+        caps: Vec::new(),
+    };
+    let plain = serde_json::to_vec(&answer)?;
+    let leaf = &request.leaf;
+    let leaves = [(leaf.clone(), leaf.clone())].into_iter().collect();
+    let aad: &[u8] = if kind == FalseAnswer::Sealed { b"" } else { gid };
+    let sealed =
+        chat_crypto::seal_to_leaf(conn, aad, &leaves, leaf, &plain)?;
+    let head = [b"IMRA".as_slice(), leaf.0 .0.as_slice()].concat();
+    Blob::new([head, sealed].concat())
 }

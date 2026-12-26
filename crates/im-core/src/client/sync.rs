@@ -626,39 +626,13 @@ impl Client {
         let ids: Vec<String> =
             self.state()?.chats.iter().map(|c| c.id.clone()).collect();
         for id in ids {
-            let state = self.state()?;
-            let index = state.chat_index(&id)?;
-            let result = match state.chats[index].stage.clone() {
-                Stage::Creating { .. } => self.accept_join(&id),
-                Stage::PreparingGroupJoin { .. } => self.resume_join(&id),
-                // A group attempt posts its saved request first, if the
-                // server may not have it yet.
-                Stage::Joining { expires_at, .. } => self
-                    .resume_join(&id)
-                    .and_then(|()| self.await_welcome(&id, expires_at)),
-                // Saved messages have no log: notes go by the self group.
-                Stage::Ready if state.chats[index].saved => Ok(()),
-                Stage::Ready
-                    if state.chats[index].kind
-                        == crate::group::GroupKind::Group =>
-                {
-                    self.sync_group(&id)
-                }
-                Stage::Ready => self.sync_direct(&id),
-                Stage::Closed => Ok(()),
-            };
-            if let Err(error) = result {
+            if let Err(error) = self.sync_chat(&id) {
                 first.get_or_insert(error);
             }
-            if let Err(error) = self.queue_caps(&id) {
-                first.get_or_insert(error);
-            }
-            if let Err(error) = self.queue_keys(&id) {
-                first.get_or_insert(error);
-            }
-            if let Err(error) = self.depart(&id) {
-                first.get_or_insert(error);
-            }
+        }
+        // The chats of a restored backup: the requests and the answers.
+        if let Err(error) = self.comeback_at(now()?) {
+            first.get_or_insert(error);
         }
         // The trees of large groups: the uploads of own adds, and the
         // trees that the welcomes of own devices wait for.
@@ -707,6 +681,38 @@ impl Client {
         // redeemed stops no record.
         if let Err(error) = self.sync_asks() {
             first.get_or_insert(error);
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    /// One chat in a pass. The first error is the result; each step gets
+    /// its turn.
+    pub(super) fn sync_chat(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let result = match chat.stage.clone() {
+            Stage::Creating { .. } => self.accept_join(id),
+            Stage::PreparingGroupJoin { .. } => self.resume_join(id),
+            // A group attempt posts its saved request first, if the
+            // server may not have it yet.
+            Stage::Joining { expires_at, .. } => self
+                .resume_join(id)
+                .and_then(|()| self.await_welcome(id, expires_at)),
+            // Saved messages have no log: notes go by the self group.
+            Stage::Ready if chat.saved => Ok(()),
+            Stage::Ready
+                if chat.kind == crate::group::GroupKind::Group =>
+            {
+                self.sync_group(id)
+            }
+            Stage::Ready => self.sync_direct(id),
+            Stage::Closed => Ok(()),
+        };
+        let mut first = result.err();
+        for step in [Self::queue_caps, Self::queue_keys, Self::depart] {
+            if let Err(error) = step(self, id) {
+                first.get_or_insert(error);
+            }
         }
         first.map_or(Ok(()), Err)
     }
@@ -1122,6 +1128,10 @@ impl Client {
                 chat.cursor,
             ));
         }
+        for (gateway, one) in super::comeback::logs(&state) {
+            let log = (one.log, one.read, one.after);
+            logs.entry(gateway).or_default().push(log);
+        }
         for (gateway, logs) in logs {
             self.mailboxes.fetch_together(&state, gateway, &logs);
         }
@@ -1367,6 +1377,11 @@ fn receive(
         &creator.0,
         payload.data(),
     );
+    let error = opened.as_ref().err();
+    if super::comeback::judge(conn, state, index, record.seq, error)? {
+        return Ok(());
+    }
+    let chat = &mut state.chats[index];
     let (plaintext, sender, leaf) = match opened {
         Ok(OpenedDirect { text: Some(text), .. }) => text,
         // MLS drops an own pending commit when another commit merges.

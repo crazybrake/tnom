@@ -110,9 +110,10 @@ enum Held {
     Chat(Outgoing, Token),
     /// A welcome to an own device, by the self group.
     Own(SelfApp),
-    /// The welcome record of a person that comes back. Its answer is
+    /// The welcome record of a person that comes back, and the leaf it
+    /// was made for: a later return can have another one. Its answer is
     /// sealed when the tree is on the server, with the tokens of then.
-    Answer { root: MemberId, welcome: Blob },
+    Answer { leaf: MemberId, welcome: Blob },
 }
 
 /// An upload of the tree of one merged commit.
@@ -420,13 +421,13 @@ pub(super) fn hold_answer(
     chat: &str,
     gateway: GatewayId,
     commit: &[u8],
-    (root, welcome): (&MemberId, &Blob),
+    (leaf, welcome): (&MemberId, &Blob),
 ) -> Result<bool> {
     let Some(mut upload) = upload_for(conn, chat, gateway, commit)? else {
         return Ok(false);
     };
-    let (root, welcome) = (root.clone(), welcome.clone());
-    upload.held.push(Held::Answer { root, welcome });
+    let (leaf, welcome) = (leaf.clone(), welcome.clone());
+    upload.held.push(Held::Answer { leaf, welcome });
     record_put(conn, &up_key(&digest(commit)), &upload)?;
     Ok(true)
 }
@@ -661,7 +662,7 @@ impl Client {
                         }
                     }
                     Held::Own(_) => {}
-                    Held::Answer { root, welcome } => {
+                    Held::Answer { leaf, welcome } => {
                         let welcome = Blob::new(with_tree(
                             welcome.data(),
                             &tree,
@@ -670,7 +671,7 @@ impl Client {
                         // the person can delete the chat before this
                         if let Ok(index) = state.chat_index(&upload.chat) {
                             super::bring_back::queue_answer(
-                                conn, &mut state, index, &root, &welcome,
+                                conn, &mut state, index, &leaf, &welcome,
                             )?;
                         }
                     }

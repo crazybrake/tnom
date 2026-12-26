@@ -318,26 +318,31 @@ pub(super) fn merged_return(
     let chat = &mut state.chats[index];
     chat.note_return(root, (seq, at));
     let welcome = Blob::new(welcome_record(chat, seq, welcome))?;
+    let gid = chat.group.as_ref().ok_or_else(invalid)?;
+    let leaves = chat_crypto::leaf_map(conn, gid)?;
+    let mut leaves = leaves.into_iter();
+    let new = leaves.find(|(_, person)| person == root);
+    let (leaf, _) = new.ok_or_else(invalid)?;
     let held = tree_object::hold_answer(
         conn,
         &chat.id,
         chat.gateway,
         pending.commit.data(),
-        (root, &welcome),
+        (&leaf, &welcome),
     )?;
     if held {
         return Ok(());
     }
-    queue_answer(conn, state, index, root, &welcome)
+    queue_answer(conn, state, index, &leaf, &welcome)
 }
 
-/// Queues the answer for a returned person with the tokens of now. When
-/// this device cannot send, or the person is gone again, there is none.
+/// Queues the answer for a returned leaf with the tokens of now. When
+/// this device cannot send, or the leaf is gone again, there is none.
 pub(super) fn queue_answer(
     conn: &Connection,
     state: &mut State,
     index: usize,
-    root: &MemberId,
+    leaf: &MemberId,
     welcome: &Blob,
 ) -> Result<()> {
     let chat = &state.chats[index];
@@ -346,11 +351,8 @@ pub(super) fn queue_answer(
     }
     let gid = chat.group.as_ref().ok_or_else(invalid)?;
     let leaves = chat_crypto::leaf_map(conn, gid)?;
-    let leaf = leaves.iter().find(|(_, person)| *person == root);
-    let (Some((leaf, _)), Some(access)) = (leaf, access_for(chat, root))
-    else {
-        return Ok(());
-    };
+    let Some(root) = leaves.get(leaf) else { return Ok(()) };
+    let Some(access) = access_for(chat, root) else { return Ok(()) };
     let mut caps = told_caps(chat, root);
     let size = serde_json::to_vec(&caps)?.len();
     if size + in_json(welcome.data().len()) > MAX_ANSWER_JSON {
@@ -464,6 +466,6 @@ impl Client {
 #[cfg(feature = "test-hooks")]
 mod hooks;
 #[cfg(feature = "test-hooks")]
-pub use hooks::LostLeaf;
+pub use hooks::{FalseAnswer, LostLeaf};
 #[cfg(test)]
 mod tests;

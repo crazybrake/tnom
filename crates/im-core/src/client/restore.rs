@@ -2,9 +2,11 @@
 //! archive into the vault, the views, and the way back into a live chat.
 
 use super::backup::{ArchivePart, ArchivedChat};
+use super::comeback::{self, Returning};
 use super::history_move::{chat_for, merge, self_gid, Part};
-use super::state::{Chat, History, Stage, State};
-use super::{message_view, names};
+use super::key_copy::{KeyCopy, SealedCopy};
+use super::state::{Chat, History, Stage, State, STATE};
+use super::{backup_state, message_view, names};
 use super::{ChatId, ChatView, Client, Delivery, Setup, Verification};
 use crate::backup::{FileError, Reader, RecoveryKey};
 use crate::group::Rights;
@@ -30,6 +32,9 @@ const CHUNK: usize = 256;
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct RestoredChat {
     pub id: String,
+    /// The time of the archive.
+    #[serde(default)]
+    pub at: u64,
     #[serde(flatten)]
     pub chat: ArchivedChat,
 }
@@ -37,11 +42,50 @@ pub(super) struct RestoredChat {
 /// What a client keeps in memory of its restored chats.
 pub(super) struct Restored {
     chats: Vec<RestoredChat>,
-    pub(super) views: Vec<ChatView>,
+    views: Vec<ChatView>,
+}
+
+impl Restored {
+    /// The views, each with the state of the return into its chat.
+    pub(super) fn views<'a>(
+        &'a self,
+        returning: &'a [Returning],
+    ) -> impl Iterator<Item = ChatView> + 'a {
+        self.chats.iter().zip(&self.views).map(|(one, view)| {
+            let chat = &one.chat;
+            let mut all = returning.iter();
+            let back =
+                all.find(|back| !chat.saved && back.gid == chat.gid);
+            ChatView {
+                returning: back.map(|back| back.state),
+                ..view.clone()
+            }
+        })
+    }
+}
+
+/// What a restore gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Restore {
+    /// The chats with a history to read.
+    pub chats: usize,
+    /// The chats into which the client comes back by itself. None of
+    /// them: the file has no copy of the keys, and the profile has no
+    /// server yet.
+    pub returning: usize,
 }
 
 pub(super) fn list(conn: &Connection) -> Result<Vec<RestoredChat>> {
     Ok(record_get(conn, LIST)?.unwrap_or_default())
+}
+
+/// The restored chat of a group ID.
+pub(super) fn archived(
+    conn: &Connection,
+    gid: &Blob,
+) -> Result<Option<RestoredChat>> {
+    let mut all = list(conn)?.into_iter();
+    Ok(all.find(|one| !one.chat.saved && one.chat.gid == *gid))
 }
 
 fn prefix(id: &str) -> String {
@@ -92,18 +136,26 @@ fn decode(plain: &[u8]) -> Result<Option<ArchivePart>, FileError> {
     Ok(None)
 }
 
-type Archived = Vec<(ArchivedChat, Vec<History>)>;
+/// The content of an archive.
+struct Archived {
+    made_at: u64,
+    chats: Vec<(ArchivedChat, Vec<History>)>,
+    keys: Option<SealedCopy>,
+}
 
 fn read(
     input: impl Read,
     key: &RecoveryKey,
 ) -> Result<Archived, FileError> {
-    let mut chats: Archived = Vec::new();
-    let mut manifest = false;
+    let mut chats: Vec<(ArchivedChat, Vec<History>)> = Vec::new();
+    let mut manifest = None;
+    let mut keys = None;
     for plain in Reader::new(input, &key.keys())? {
         match decode(&plain?)? {
-            Some(ArchivePart::Manifest { .. }) => manifest = true,
-            _ if !manifest => return Err(FileError::Damaged),
+            Some(ArchivePart::Manifest { made_at, .. }) => {
+                manifest = Some(made_at);
+            }
+            _ if manifest.is_none() => return Err(FileError::Damaged),
             Some(ArchivePart::Chat(chat)) => {
                 chats.push((chat, Vec::new()));
             }
@@ -114,26 +166,31 @@ fn read(
                     .ok_or(FileError::Damaged)?;
                 all.extend(entries);
             }
-            // it only helps a return into the chats, not the history
-            Some(ArchivePart::Keys(_)) | None => {}
+            Some(ArchivePart::Keys(copy)) => keys = Some(copy),
+            None => {}
         }
     }
-    if !manifest {
-        return Err(FileError::Damaged);
-    }
-    Ok(chats)
+    let made_at = manifest.ok_or(FileError::Damaged)?;
+    Ok(Archived { made_at, chats, keys })
 }
 
-/// Puts the chats of an archive into the vault and gives their number.
-/// The whole file is read first: a file that is not good changes
-/// nothing. A second restore replaces the first one.
+/// Puts the chats of an archive into the vault. With a copy of the keys
+/// it also makes the profile, whose client then comes back into the
+/// chats by itself. The whole file is read first, and one transaction
+/// writes all of it: a file that is not good changes nothing. A profile
+/// with a server is refused; without one, a second restore replaces the
+/// first one.
 pub fn restore(
     vault: &mut Vault,
     input: impl Read,
     key: &RecoveryKey,
-) -> Result<usize> {
-    let chats = read(input, key)?;
+) -> Result<Restore> {
+    let Archived { made_at, chats, keys } = read(input, key)?;
+    let copy = keys.map(|sealed| open_copy(sealed, key)).transpose()?;
     vault.transaction(|conn| {
+        let old = record_get::<State>(conn, STATE)?;
+        let new = old.is_none_or(|old| old.unfinished().unwrap_or(false));
+        ensure!(new, "a restore needs a new profile");
         record_delete_prefix(conn, RESTORED)?;
         let mut list = Vec::new();
         for (chat, mut entries) in chats {
@@ -148,16 +205,43 @@ pub fn restore(
                 let key = format!("{}{number}", prefix(&id));
                 record_put(conn, &key, &chunk)?;
             }
-            list.push(RestoredChat { id, chat });
+            list.push(RestoredChat { id, at: made_at, chat });
         }
         record_put(conn, LIST, &list)?;
-        Ok(list.len())
+        let mut returning = 0;
+        if let Some((sealed, copy)) = copy {
+            let state = comeback::state_of(conn, copy)?;
+            // servers with no access and no chat are no profile
+            if !state.unfinished()? {
+                state.save(conn)?;
+                let keys = key.keys();
+                backup_state::restored(conn, &state, keys, sealed)?;
+                returning = state.returning.len();
+            }
+        }
+        Ok(Restore { chats: list.len(), returning })
     })
+}
+
+/// Opens the copy of the keys of a file. The words opened the file, so a
+/// copy that they do not open is damaged.
+fn open_copy(
+    sealed: SealedCopy,
+    key: &RecoveryKey,
+) -> Result<(SealedCopy, KeyCopy), FileError> {
+    let copy = sealed.open(&key.keys()).map_err(|error| match error {
+        FileError::Newer => error,
+        _ => FileError::Damaged,
+    })?;
+    Ok((sealed, copy))
 }
 
 /// The restored chats of a profile, also of one with no server yet.
 pub fn restored_views(vault: &Vault) -> Result<Vec<ChatView>> {
-    Ok(load(vault)?.views)
+    let state = vault.get::<State>(STATE)?;
+    let returning = state.map(|state| state.returning).unwrap_or_default();
+    let views = load(vault)?.views(&returning).collect();
+    Ok(views)
 }
 
 /// Removes a restored chat of a profile with no server yet, and gives
@@ -166,8 +250,23 @@ pub fn delete_restored(
     vault: &mut Vault,
     id: &ChatId,
 ) -> Result<Vec<ChatView>> {
-    vault.transaction(|conn| forget(conn, &[id]))?;
+    vault.transaction(|conn| remove(conn, id))?;
     restored_views(vault)
+}
+
+/// The person removes a restored chat: the client does not come back
+/// into it.
+fn remove(conn: &Connection, id: &str) -> Result<()> {
+    let mut all = list(conn)?.into_iter();
+    let gone = all.find(|one| one.id == id && !one.chat.saved);
+    let has_state = !record_keys(conn, STATE)?.is_empty();
+    if let (Some(one), true) = (gone, has_state) {
+        // with the history of the live chats, which the save writes
+        let mut state = State::load(conn)?;
+        comeback::give_up(conn, &mut state, one.chat.gid.data())?;
+        state.save(conn)?;
+    }
+    forget(conn, &[id])
 }
 
 fn load(vault: &Vault) -> Result<Restored> {
@@ -232,6 +331,7 @@ fn view(one: &RestoredChat, entries: &[History]) -> Result<ChatView> {
         asks: Vec::new(),
         peer_access: None,
         return_waits: Vec::new(),
+        returning: None,
     })
 }
 
@@ -257,7 +357,7 @@ impl Client {
     /// Removes a restored chat from this device.
     pub fn remove_restored(&mut self, id: &ChatId) -> Result<()> {
         ensure!(self.is_restored(id)?, "unknown chat");
-        self.vault.transaction(|conn| forget(conn, &[id]))?;
+        self.vault.transaction(|conn| remove(conn, id))?;
         self.restored.take();
         Ok(())
     }

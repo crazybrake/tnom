@@ -61,7 +61,8 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`client/key_copy.rs`](../crates/im-core/src/client/key_copy.rs): the
   copy of the root keys and log tokens for each archive, and its seal
 - [`client/restore.rs`](../crates/im-core/src/client/restore.rs): the
-  restore of an archive, the read-only chats, and their way into live chats
+  restore of an archive with the profile that comes back, the read-only
+  chats, and their way into live chats
 - [`backup/file.rs`](../crates/im-core/src/backup/file.rs): the format of
   an archive file: the header and the sealed parts
 - [`backup/words.rs`](../crates/im-core/src/backup/words.rs): the recovery
@@ -128,7 +129,10 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`client/bring_back.rs`](../crates/im-core/src/client/bring_back.rs): a
   member brings a lost person back: the kept requests, the wait, the
   commit, the answer; [`hooks.rs`][return-hooks] stands in for the restored
-  client in tests.
+  client and makes false answers in tests.
+- [`client/comeback.rs`](../crates/im-core/src/client/comeback.rs): the
+  restored client comes back into its chats: the requests, the answers, the
+  join, and the work after it.
 - [`client/names.rs`](../crates/im-core/src/client/names.rs): own names,
   aliases, group titles.
 - [`client/history.rs`](../crates/im-core/src/client/history.rs): the

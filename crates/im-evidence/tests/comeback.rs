@@ -1,8 +1,11 @@
 //! The return of a person that lost all devices: a member that is online
-//! brings the person back. The restored client is a new client with the
-//! test calls `ask_back` and `come_back`.
+//! brings the person back. Here the restored client is a new client with
+//! the test calls `ask_back` and `come_back`; `comeback/restored.rs` has
+//! the real one.
 
 mod common;
+#[path = "comeback/restored.rs"]
+mod restored;
 
 use anyhow::Result;
 use common::devices::{contact, events, group_of, sync_all, texts};
@@ -481,6 +484,31 @@ fn a_large_group_brings_a_person_back() -> Result<()> {
     let id = back.join()?;
     both_talk((&mut bob, &ids[1]), (&mut back.client, &id))?;
     both_talk((&mut carol, &ids[2]), (&mut back.client, &id))
+}
+
+#[test]
+fn a_late_answer_is_not_for_a_newer_leaf() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Four { alice, mut bob, mut carol, ids, .. } = four(&fixture)?;
+    ask_back(&fixture, &alice, &ids[0], "new")?;
+    Client::test_tree_inline(Some(0));
+    bob.stop_before_tree_part(true);
+    assert!(bob.sync().is_err());
+    // the person asks again, and carol commits before bob has his tree
+    // on the server
+    let mut client = fixture.client("newer")?;
+    let leaf = client.ask_back(&alice, &ids[0], 2)?;
+    carol.sync()?;
+    assert_eq!(answers(&fixture), 1);
+    assert!(bob.sync().is_err());
+    bob.stop_before_tree_part(false);
+    bob.sync()?;
+    Client::test_tree_inline(None);
+    assert_eq!(answers(&fixture), 1, "the welcome of bob is over");
+    let mut back = Back { client, leaf };
+    let id = back.join()?;
+    both_talk((&mut bob, &ids[1]), (&mut back.client, &id))
 }
 
 #[test]

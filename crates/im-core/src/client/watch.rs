@@ -35,7 +35,7 @@ pub struct WatchPlan {
 
 // The logs that the watch of each gateway covers: each ready chat, each
 // chat whose code waits for a join (the post comes to a box of its
-// log), and the self group.
+// log), each chat into which this client comes back, and the self group.
 fn logs_by_gateway(state: &State) -> BTreeMap<GatewayId, Vec<WatchLog>> {
     let mut by: BTreeMap<GatewayId, Vec<WatchLog>> = BTreeMap::new();
     for chat in &state.chats {
@@ -52,6 +52,9 @@ fn logs_by_gateway(state: &State) -> BTreeMap<GatewayId, Vec<WatchLog>> {
             read: log.read.clone(),
             after: chat.cursor,
         });
+    }
+    for (gateway, log) in super::comeback::logs(state) {
+        by.entry(gateway).or_default().push(log);
     }
     if let Some(own) = &state.own {
         if let Some(log) = &own.log {

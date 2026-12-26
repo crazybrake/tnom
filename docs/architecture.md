@@ -321,8 +321,9 @@ for each open profile:
 - the watchers (`crates/im-app/src/watcher.rs`): after each pass the worker
   gives `Watchers::update` the targets of `Client::watch_plan`: for each
   server with `watch-v1`, each ready chat log, each log whose code waits
-  for a join (the post comes to a box of that log), and the self log, with
-  its cursor. a watcher is one thread with a connection of its own
+  for a join (the post comes to a box of that log), each log in which a
+  restored client waits for its answer, and the self log, with its cursor.
+  a watcher is one thread with a connection of its own
   (`Client::watch_mailbox`, a new connection as `Mailboxes::apart`) that
   sends `watch` with a wait of 60 s (deadline 70 s: a `watch` is the one
   request that is not cut at `TIMEOUT`, `im_net::request_deadline`) and
@@ -557,7 +558,8 @@ existing path.
    (`OwnDevices::skipped_tokens`).
 3. send the outbox (`flush`).
 4. fetch the first page of each ready log, one batch for each gateway
-   (`fetch_ready_logs`).
+   (`fetch_ready_logs`), with the logs in which a restored client waits for
+   an answer.
 5. for each chat by its stage: the join steps, or the read of its log and
    the commits of a group (`sync_group`, `read_log`); caps, key lists, a
    departure. a commit that takes this device from a chat marks it lost
@@ -577,6 +579,14 @@ existing path.
    (`Chat::is_pending_commit`); a group device add that waits reads the log
    before its append, because a refused add is dropped. the add of an own
    device that the list does not have now sends it no welcome (`added`).
+   then, on a restored client, each chat into which it comes back
+   (`comeback_at` in `client/comeback.rs`): read the log for an answer, and
+   join with it, or write a request when one is due. the state is saved
+   before each request and in the transaction of the join. after the join
+   come the rekey, the rotation, and the own name, one commit at a time,
+   each with a sync of the chat. the old history of a chat moves in after
+   that (`join_restored`). `watch` covers these logs, so an answer wakes
+   the client, and the weekly request goes in a pass of the heartbeat.
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`
@@ -667,6 +677,7 @@ before `watch-v1`, within about one second plus the round trips.
 | all records of a server | 8 GiB | `--total-bytes` |
 | the wait before a member brings a person back | a random 0 to 10 s | `RETURN_WAIT`, `client/bring_back.rs` |
 | a request to come back | one for each person of a chat, 14 days, 4096 bytes | `RETURN_LIFE`, `MAX_REQUEST` (`client/return_record.rs`) |
+| the requests of a restored client | one for each chat, again after 7 days or a bad answer, at most 3 in 24 hours | `ASK_AGAIN`, `MAX_ASKS`, `client/comeback.rs` |
 | the client state record | 16 MiB | `MAX_STATE`, `im-core/src/client/state.rs` |
 | chats of a profile | 128 | `MAX_CHATS` |
 | the outbox | 1000 | `MAX_OUTBOX` |

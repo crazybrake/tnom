@@ -64,9 +64,7 @@ pub(super) fn alias<'a>(
 pub(super) fn shown(chat: &Chat, member: &MemberId) -> String {
     if chat.kind == GroupKind::Direct && chat.peer.as_ref() == Some(member)
     {
-        return chat.label.clone().unwrap_or_else(|| {
-            format!("peer {}", hex::encode(&member.0 .0[..4]))
-        });
+        return chat.label.clone().unwrap_or_else(|| unnamed(member));
     }
     alias(chat, member).map_or_else(|| chat.name_of(member), str::to_owned)
 }
@@ -139,6 +137,9 @@ fn line(
              The old devices are removed",
             who(root).0
         ),
+        GroupEvent::CameBack => "Messages between the last backup and \
+             your return are not here"
+            .to_owned(),
         GroupEvent::MovedHere => {
             "Earlier messages are on your other devices".to_owned()
         }
@@ -182,16 +183,36 @@ pub(super) fn title(chat: &Chat) -> Option<String> {
     })
 }
 
+/// Starts the commit of an own name; `user` when the person asked for
+/// it now.
+pub(super) fn start_rename(
+    conn: &rusqlite::Connection,
+    chat: &mut Chat,
+    name: Option<&str>,
+    user: bool,
+) -> Result<()> {
+    let plan = Plan {
+        adds: Vec::new(),
+        removes: Vec::new(),
+        remove_leaves: Vec::new(),
+        state: None,
+        own_name: Some(name.map(str::to_owned)),
+    };
+    start_commit(conn, chat, plan, Vec::new(), Vec::new(), user)
+}
+
+/// The name of a direct chat with no label.
+pub(super) fn unnamed(peer: &MemberId) -> String {
+    format!("peer {}", hex::encode(&peer.0 .0[..4]))
+}
+
 /// The name of a chat in the list and in its header.
 pub(super) fn shown_label(chat: &Chat) -> String {
     if chat.saved {
         return super::saved::SAVED_LABEL.to_owned();
     }
     chat.label.clone().or_else(|| title(chat)).unwrap_or_else(|| {
-        chat.peer.as_ref().map_or_else(
-            || "new chat".to_owned(),
-            |peer| format!("peer {}", hex::encode(&peer.0 .0[..4])),
-        )
+        chat.peer.as_ref().map_or_else(|| "new chat".to_owned(), unnamed)
     })
 }
 
@@ -271,14 +292,7 @@ impl Client {
             {
                 return Ok(links);
             }
-            let plan = Plan {
-                adds: Vec::new(),
-                removes: Vec::new(),
-                remove_leaves: Vec::new(),
-                state: None,
-                own_name: Some(name.map(str::to_owned)),
-            };
-            start_commit(conn, chat, plan, Vec::new(), Vec::new(), true)?;
+            start_rename(conn, chat, name, true)?;
             state.save(conn)?;
             Ok(links)
         })

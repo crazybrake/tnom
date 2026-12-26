@@ -3,9 +3,10 @@
 //! words of the recovery key open it (docs/storage.md, "the copy of the
 //! keys").
 
+use super::gateway::GatewayId;
 use super::state::{Chat, State};
 use super::transfer::transferable;
-use crate::backup::{BackupKeys, Secret32};
+use crate::backup::{BackupKeys, FileError, Secret32};
 use crate::chat_crypto::raw_private;
 use crate::group::{load_signer, GroupKind, LogRef, MemberId};
 use anyhow::{anyhow, Result};
@@ -59,6 +60,15 @@ pub(super) struct CopiedChat {
     pub number: u64,
 }
 
+impl CopiedChat {
+    /// The public key of `root`: the person in this chat.
+    pub fn public_root(&self) -> MemberId {
+        let root =
+            ed25519_dalek::SigningKey::from_bytes(self.root.bytes());
+        MemberId(Fixed(root.verifying_key().to_bytes()))
+    }
+}
+
 /// A `KeyCopy` that only the key of the roots opens.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct SealedCopy {
@@ -79,15 +89,14 @@ impl KeyCopy {
     /// The copy of this moment. A chat whose root is not on this device
     /// stays out.
     pub fn of(conn: &Connection, state: &State) -> Result<Self> {
-        Self::with_roots(state, |chat| root(conn, chat))
+        Self::with_roots(state, |root| root_key(conn, root))
     }
 
     /// A hash of the copy with the public root in place of each root
     /// key. It tells of a change and loads no signer.
     pub fn print(state: &State) -> Result<Hash> {
-        let public = |chat: &Chat| Zeroizing::new(chat.own.0 .0);
-        let copy = Self::with_roots(state, |chat| {
-            Some(Secret32::new(public(chat)))
+        let copy = Self::with_roots(state, |root| {
+            Some(Secret32::new(Zeroizing::new(root.0 .0)))
         })?;
         let bytes = Zeroizing::new(serde_json::to_vec(&copy)?);
         Ok(Fixed(Sha256::digest(&*bytes).into()))
@@ -95,27 +104,46 @@ impl KeyCopy {
 
     fn with_roots(
         state: &State,
-        root: impl Fn(&Chat) -> Option<Secret32>,
+        root: impl Fn(&MemberId) -> Option<Secret32>,
     ) -> Result<Self> {
         let first = state.self_group_gateway()?;
         let rest = state.gateways.iter().filter(|one| one.id != first.id);
         let gateways: Vec<_> = [first].into_iter().chain(rest).collect();
-        let chats = copied_chats(state).filter_map(|chat| {
-            let place =
-                gateways.iter().position(|one| one.id == chat.gateway)?;
+        let place = |id: GatewayId| -> Option<u16> {
+            let at = gateways.iter().position(|one| one.id == id)?;
+            at.try_into().ok()
+        };
+        let live = copied_chats(state).filter_map(|chat| {
+            let gid = Blob::new(chat.group.clone()?).ok()?;
+            let asked = super::comeback::asked(state, gid.data());
             Some(CopiedChat {
-                gid: Blob::new(chat.group.clone()?).ok()?,
+                gid,
                 kind: chat.kind,
-                server: place.try_into().ok()?,
-                root: root(chat)?,
+                server: place(chat.gateway)?,
+                root: root(&chat.own)?,
                 log: chat.log.clone()?,
                 manage: chat.manage.clone(),
                 peer: chat.peer.clone(),
                 creator: chat.creator.clone(),
-                number: chat.link_number,
+                number: chat.link_number.max(asked),
             })
         });
-        let chats = chats.collect();
+        // a second loss before the return must lose no chat
+        let returning = state.returning.iter().filter(|one| !one.joined);
+        let returning = returning.filter_map(|one| {
+            Some(CopiedChat {
+                gid: one.gid.clone(),
+                kind: one.kind,
+                server: place(one.gateway)?,
+                root: root(&one.root)?,
+                log: one.log.clone(),
+                manage: one.manage.clone(),
+                peer: one.peer.clone(),
+                creator: one.creator.clone(),
+                number: one.number,
+            })
+        });
+        let chats = live.chain(returning).collect();
         let servers = gateways
             .iter()
             .map(|gateway| CopiedServer {
@@ -154,12 +182,7 @@ fn aad(id: &[u8; 8], at: u64) -> Vec<u8> {
 impl SealedCopy {
     /// Opens the copy with the keys of the words. The keys of a device
     /// that has no key of the roots open nothing.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn open(
-        &self,
-        keys: &BackupKeys,
-    ) -> Result<KeyCopy, crate::backup::FileError> {
-        use crate::backup::FileError;
+    pub fn open(&self, keys: &BackupKeys) -> Result<KeyCopy, FileError> {
         let roots = keys.roots.as_ref().filter(|_| keys.id == self.id);
         let roots = roots.ok_or(FileError::OtherKey)?;
         let sealed = self.sealed.data().split_at_checked(NONCE);
@@ -176,8 +199,8 @@ impl SealedCopy {
     }
 }
 
-fn root(conn: &Connection, chat: &Chat) -> Option<Secret32> {
-    let private = raw_private(&load_signer(conn, &chat.own).ok()?).ok()?;
+fn root_key(conn: &Connection, root: &MemberId) -> Option<Secret32> {
+    let private = raw_private(&load_signer(conn, root).ok()?).ok()?;
     let mut key = Zeroizing::new([0; 32]);
     if private.len() != key.len() {
         return None;
@@ -197,10 +220,8 @@ pub fn open_key_copy(
     let copy = sealed.open(&key.keys())?;
     let mut value = serde_json::to_value(&copy)?;
     for (at, chat) in copy.chats.iter().enumerate() {
-        let root =
-            ed25519_dalek::SigningKey::from_bytes(chat.root.bytes());
-        let public = MemberId(Fixed(root.verifying_key().to_bytes()));
-        value["chats"][at]["public"] = serde_json::to_value(public)?;
+        value["chats"][at]["public"] =
+            serde_json::to_value(chat.public_root())?;
     }
     Ok(value)
 }

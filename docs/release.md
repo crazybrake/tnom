@@ -102,8 +102,8 @@ the owner decided on 2026-11-21:
   ([design](superpowers/specs/2026-12-25-profile-backup-design.md)). part 1
   is implemented on `feat/backup-1` in all three clients, not merged, live
   check open: a recovery key, an archive file, and the history only to
-  read. part 2, the return into the chats, does not exist yet; the
-  documents say so.
+  read. part 2, the return into the chats, works in the core; the screens
+  are open.
 
 out of 0.1: "remove this device and sign out" ([backlog](backlog.md)), the
 iOS client in the App Store, servers of other operators as a main path,

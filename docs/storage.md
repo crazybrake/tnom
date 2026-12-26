@@ -165,9 +165,10 @@ no step. the server tables of `tnomd` have a version of their own (see
 ## archive of a profile
 
 status: all clients make a recovery key, write archives, and restore the
-history. a return into the chats does not exist yet. on iOS the share sheet
-takes the file: the client writes it to a temporary directory and removes
-it after the sheet closes or the profile closes.
+history. a file with a copy of the keys also makes a profile that comes
+back into its chats by itself; no screen shows that state yet. on iOS the
+share sheet takes the file: the client writes it to a temporary directory
+and removes it after the sheet closes or the profile closes.
 
 the vault record `backup` (`client/backup_state.rs`) holds the archive key,
 the key ID, on the primary also the key of the roots, the folder, the times
@@ -235,7 +236,8 @@ skips a field or a kind that it does not know.
 ### the copy of the keys
 
 the copy (`KeyCopy`, `client/key_copy.rs`) is what a return into the chats
-needs. no client uses it yet: a restore skips it. its plain form is JSON:
+needs. a restore opens it with the words and makes a new profile from it.
+its plain form is JSON:
 
 - `servers`: the address, the TLS pin, the name, and the secret of the
   registration, if there is one. the server of the self group is the first.
@@ -245,7 +247,9 @@ needs. no client uses it yet: a restore skips it. its plain form is JSON:
   link number of the person (0 when all links have version 1; the chat
   record keeps it as `link_number`, so a look at the copy reads no MLS
   group). saved messages and closed, lost, and departing chats stay out,
-  and so does a chat whose root is not on the primary.
+  and so does a chat whose root is not on the primary. a chat into which a
+  restored client did not come back yet is also in it, in each state, so a
+  second loss before the return loses no chat.
 
 the sealed form has `id` (the key ID), `at` (the time in seconds), and
 `sealed`: a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext.
@@ -264,13 +268,47 @@ new copy comes.
 ### the restored chats
 
 the chats of an earlier backup are in the vault under `restored/`
-(`client/restore.rs`): `restored/list` has the chats, each with an `id`,
-and `restored/ID/NUMBER` has the entries, 256 in one record. they are not a
-part of the client state, and the setup of a new profile accepts them. a
-restore first reads and checks the whole file in memory, and then writes in
-one transaction, so a bad file changes nothing. it works only before the
-setup of a server; a second restore replaces the first one. a text that
-waited in the outbox shows as failed.
+(`client/restore.rs`): `restored/list` has the chats, each with an `id` and
+the time `at` of the archive, and `restored/ID/NUMBER` has the entries, 256
+in one record. they are not a part of the client state, and the setup of a
+new profile accepts them. a restore first reads and checks the whole file
+in memory, also the seal of the copy of the keys, and then writes in one
+transaction, so a bad file changes nothing. a vault that has a profile is
+refused; only a setup that did not finish is replaced. a text that waited
+in the outbox shows as failed.
+
+a file with no copy of the keys gives the history only: the setup then asks
+for a server, and a second restore replaces the first one. a file with a
+copy also writes in the same transaction:
+
+- the client state with the servers of the copy, no chat, and one entry in
+  `State.returning` for each chat of the copy;
+- each root key in the store of the MLS keys, where the root of a live chat
+  is too;
+- the `backup` record with the keys of the typed words, the copy, and
+  `stale`, because the lost device knew the archive key.
+
+### the returns
+
+`State.returning` (default: empty; `Returning` in `client/comeback.rs`) has
+one entry for each chat into which the client comes back:
+
+- the chat from the copy: `gid`, `kind`, `root` (the public key),
+  `gateway`, `log`, `manage`, `peer`, `creator`, and `number`, the highest
+  link number of the person, with the own requests.
+- `asks`: each request with its `leaf`, the time `at`, `seq` in the log,
+  the bytes `request` until `seq` is known, and `over` after a bad answer.
+- `state`: `waiting`, `needs_invitation`, or `gone`.
+- `cursor`: the last record of the log that was read for an answer.
+- `joined`, `own_name`, `rotate`, and `unopened`: the work after the join
+  (default: none).
+
+the entry goes when this work ended. with more than one request it stays
+until 14 days after the last one, with the leaf keys of all requests. it
+also goes, with the root key, when the person removes the restored chat or
+joins the group again by an invitation.
+
+### how the old entries move
 
 a part with a good seal that this version cannot decode is from a later
 version: the client asks for an update and restores nothing.

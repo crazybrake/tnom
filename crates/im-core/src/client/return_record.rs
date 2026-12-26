@@ -52,8 +52,6 @@ pub(super) struct Answer {
     pub caps: Vec<(MemberId, BTreeSet<String>)>,
 }
 
-// The restored client uses this in a later task.
-#[cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
 pub(super) fn request_record(package: &KeyPackage) -> Result<Blob> {
     let package = package.tls_serialize_detached()?;
     Blob::new([REQUEST_MAGIC.as_slice(), &package].concat())
@@ -118,8 +116,6 @@ pub(super) fn seal_answer(
 
 /// Opens an answer with the key of the new leaf; none when the record is
 /// no answer or is for another leaf.
-// The restored client uses this in a later task.
-#[cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
 pub(super) fn open_answer(
     conn: &Connection,
     gid: &[u8],

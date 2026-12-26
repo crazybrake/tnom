@@ -2042,7 +2042,7 @@ group.
 part 1 is implemented on `feat/backup-1` (live check open): a recovery key,
 an archive file, and the history only to read
 ([usage](usage.md#backup-and-restore)). part 2, the return of the person
-into the chats, is open; the
+into the chats, works in the core, and its screens are open; the
 [design](superpowers/specs/2026-12-25-profile-backup-design.md) is the
 current text and replaces the points below where they differ.
 

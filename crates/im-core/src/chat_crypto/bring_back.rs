@@ -24,9 +24,7 @@ use std::fmt;
 /// A valid return of the own person takes the own leaf from the chat:
 /// the person came back with the new leaf. The group stays in its epoch.
 #[derive(Debug)]
-pub(crate) struct ReplacedByReturn(
-    #[cfg_attr(not(test), allow(dead_code))] pub MemberId,
-);
+pub(crate) struct ReplacedByReturn(pub MemberId);
 
 impl fmt::Display for ReplacedByReturn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -5,6 +5,7 @@ mod backup;
 mod backup_state;
 mod bring_back;
 mod chain;
+mod comeback;
 mod delete;
 mod devices;
 mod direct_tokens;
@@ -37,7 +38,8 @@ pub use asks::{AccessFailure, AskEnd, AskView, ASK_LIFE};
 pub use backup::ArchiveJob;
 pub use backup_state::{BackupProblem, BackupView};
 #[cfg(feature = "test-hooks")]
-pub use bring_back::LostLeaf;
+pub use bring_back::{FalseAnswer, LostLeaf};
+pub use comeback::ReturnState;
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{
     AccessProblem, GatewayId, GatewayProblem, ServerKey,
@@ -48,7 +50,7 @@ pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::{HistoryPhase, HistoryView};
 #[cfg(feature = "test-hooks")]
 pub use key_copy::open_key_copy;
-pub use restore::{delete_restored, restore, restored_views};
+pub use restore::{delete_restored, restore, restored_views, Restore};
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use tor::{
     bridges as vault_bridges, check_bridges,
@@ -175,6 +177,9 @@ pub enum Problem {
     /// A commit took the primary from the chat by mistake; no device
     /// adds it again.
     LostPrimary,
+    /// The person came back with a recovery key on another device, and
+    /// this one is out of the chat.
+    Replaced,
     /// The server has an onion address and Tor is not ready.
     WaitingForTor,
     /// This server's transport is being established independently.
@@ -227,6 +232,9 @@ impl Problem {
             }
             Self::Lost => LOST_TEXT,
             Self::LostPrimary => LOST_PRIMARY_TEXT,
+            Self::Replaced => {
+                "This profile was restored on another device"
+            }
             Self::WaitingForTor => "Waiting for Tor",
             Self::Connecting => "Connecting",
             Self::EnrollmentRejected => {
@@ -498,6 +506,8 @@ pub struct ChatView {
     /// The names of the persons that must update their client before a
     /// person that lost all devices can come back.
     pub return_waits: Vec<String>,
+    /// This client comes back into the chat with a restored backup.
+    pub returning: Option<ReturnState>,
 }
 
 /// One server of the profile, as the screens show it.
@@ -929,6 +939,7 @@ impl Client {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
             own: None,
         };
         let mut mailboxes = Mailboxes::new(connector);
@@ -1048,6 +1059,7 @@ impl Client {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
             own: None,
         }
     }
@@ -2433,6 +2445,11 @@ impl Client {
                 })
                 .transpose()?
                 .unwrap_or_default();
+            let waits = chat
+                .group
+                .as_ref()
+                .and_then(|gid| comeback::waiting(&state, gid))
+                .map(|one| one.state);
             chats.push(ChatView {
                 restored: false,
                 saved: chat.saved,
@@ -2462,6 +2479,7 @@ impl Client {
                         }),
                     }),
                 return_waits: bring_back::waits(chat),
+                returning: waits,
                 label: names::shown_label(chat),
                 setup,
                 verification,
@@ -2476,7 +2494,10 @@ impl Client {
                 draft: chat.draft.clone(),
                 // A removed device shows no lost chat: it does not
                 // come back.
-                problem: if chat.lost && !state.removed() {
+                problem: if waits.is_some() {
+                    // it comes back by itself
+                    None
+                } else if chat.lost && !state.removed() {
                     Some(transfer::lost_problem(&state))
                 } else if chat.chain_broken {
                     Some(Problem::MissedHistory)
@@ -2517,7 +2538,7 @@ impl Client {
                     .unwrap_or_default(),
             });
         }
-        chats.extend(self.restored()?.views.iter().cloned());
+        chats.extend(self.restored()?.views(&state.returning));
         // Saved messages are first in each list.
         chats.sort_by_key(|chat| !chat.saved);
         let (devices, link, link_sas) = devices::views(&state)?;

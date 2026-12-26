@@ -854,6 +854,7 @@ pub(super) fn replaced(conn: &Connection, chat: &mut Chat) -> Result<()> {
     let gid = chat.group.as_ref().ok_or_else(invalid)?;
     chat_crypto::clear_pending(conn, gid)?;
     chat.pending_commit = None;
+    chat.problem = Some(super::Problem::Replaced);
     if chat.departing {
         chat.stage = Stage::Closed;
     }
@@ -876,7 +877,7 @@ pub(super) fn lost_problem(state: &State) -> super::Problem {
 /// Drops the waiting records of a chat that are sealed to an epoch
 /// that this device left. A text among them shows as failed; a
 /// deletion stays, because it is not sealed.
-fn drop_sealed(state: &mut State, index: usize) {
+pub(super) fn drop_sealed(state: &mut State, index: usize) {
     let chat = &mut state.chats[index];
     state.outbox.retain(|item| {
         if item.chat != chat.id {
@@ -1209,7 +1210,11 @@ pub(super) fn welcomed(
 /// A lost chat takes the group of its new leaf from `new`, the chat
 /// that the join made. It keeps its ID, history, own data, place, and
 /// verification of the same peer; the old leaf key goes.
-fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
+pub(super) fn came_back(
+    conn: &Connection,
+    chat: &mut Chat,
+    new: Chat,
+) -> Result<()> {
     let old_leaf = chat.leaf.clone().filter(|leaf| *leaf != chat.own);
     chat.leaf = new.leaf;
     chat.creator = new.creator;
@@ -2613,6 +2618,7 @@ pub(super) mod tests {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
             own: Some(own),
         }
     }

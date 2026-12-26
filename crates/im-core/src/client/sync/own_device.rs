@@ -28,6 +28,7 @@ fn state(chat: Chat) -> State {
         outbox: Vec::new(),
         last_chat: None,
         code_warning: true,
+        returning: Vec::new(),
         own: None,
     }
 }
@@ -449,7 +450,8 @@ fn skips_the_return(
     feed(vault, &mut st, 4, own)?;
     assert_eq!(look(vault)?, (epoch, false));
     let chat = &st.chats[0];
-    assert!(!chat.lost && chat.problem.is_none());
+    assert!(!chat.lost);
+    assert_eq!(chat.problem, Some(crate::client::Problem::Replaced));
     assert!(chat.messages.iter().next().is_none());
     Ok(st)
 }

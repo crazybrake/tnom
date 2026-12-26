@@ -209,6 +209,11 @@ authenticity in that case.
 - limit: a return needs no approval of a person: the line in the chat is
   the only sign. an old client or an old leaf in the chat holds the return
   for as long as it does not update.
+- limit: a bad member can answer first with a group of its own that has the
+  right ID and persons. the client asks again when none of the first 3
+  records opens. this does not help a person that is the only one with the
+  manage token: it changed the tokens in the false group, and the real
+  members can write no more.
 - limit: there is no limit on the returns of one person. who has the root
   key and the write token can make a return about each 10 seconds; each one
   costs the members a commit, a line in the chat, and a token change, and
@@ -932,12 +937,11 @@ verification, identity replacement handling, SQLCipher, and visible
 standard MLS header metadata. group rights depend on honest clients, and an
 access record uses the member signature key for X25519 as well.
 
-a backup gives back the history only. password loss, the return into the
-chats after the loss of all devices, and full profile rollback have no
-complete policy yet. authenticated database pages do not by themselves
-detect restoration of an older valid profile. there is no trusted monotonic
-storage in the current version. do not describe ordinary crash recovery as
-protection against hostile rollback of a valid whole-profile snapshot.
+password loss and full profile rollback have no complete policy yet.
+authenticated database pages do not by themselves detect restoration of an
+older valid profile. there is no trusted monotonic storage in the current
+version. do not describe ordinary crash recovery as protection against
+hostile rollback of a valid whole-profile snapshot.
 
 a development build of `tnom-gui` that `cargo run` starts runs from an app
 bundle (`target/debug/Trust No One.app`, bundle id `org.tnom.gui`) that is

@@ -587,6 +587,7 @@ mod tests {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
             own: Some(OwnDevices {
                 gid: Some(vec![9; 16]),
                 leaf: id(9),

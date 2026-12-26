@@ -1066,6 +1066,7 @@ pub(super) fn delete_chat(
     if let (Some(gid), false) = (&chat.group, shared) {
         chat_crypto::forget(conn, gid)?;
         super::own_data::forget_chat(state, gid);
+        super::comeback::give_up(conn, state, gid)?;
         let making = chat.leaf.is_none()
             && state.own.as_ref().is_some_and(|own| {
                 own.adopts.iter().any(|adopt| adopt.gid == *gid)
@@ -1106,8 +1107,14 @@ pub(super) fn receive_group(
     if super::bring_back::note_record(conn, chat, record)? {
         return Ok(());
     }
-    match chat_crypto::open_group(conn, &gid, payload.data(), detect_loss)
-    {
+    let opened =
+        chat_crypto::open_group(conn, &gid, payload.data(), detect_loss);
+    let error = opened.as_ref().err();
+    if super::comeback::judge(conn, state, index, record.seq, error)? {
+        return Ok(());
+    }
+    let chat = &mut state.chats[index];
+    match opened {
         Ok(Opened::Text(body, from, _)) if is_newer(&body) => {
             chat.add_newer(from, record.seq, record.stored_at);
             Ok(())
@@ -2474,6 +2481,7 @@ mod tests {
                     outbox: Vec::new(),
                     last_chat: None,
                     code_warning: true,
+                    returning: Vec::new(),
                     own: None,
                 };
                 Ok((state, leaf))

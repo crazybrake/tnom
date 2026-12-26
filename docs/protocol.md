@@ -1332,8 +1332,37 @@ does not look at the caps of the returned person, because they are of the
 lost client. when the lost person was the only holder of the manage token,
 the tokens stay until that person rotates them.
 
-no client writes a request yet: the restore of a person is the next step of
-the [plan](superpowers/plans/2026-12-26-backup-part-2.md).
+the restored client (`client/comeback.rs`) does this for each chat, and an
+error of one chat or server stops no other:
+
+- it writes a request in the first pass that reaches the server, again
+  after 7 days with no answer, and at once after a bad answer, but at most
+  3 in 24 hours. a clock that went back counts as 7 days. each request has
+  a new leaf and a higher number. it is stored before it is sent; after a
+  lost reply the client finds its bytes in the log and does not send it
+  again.
+- it reads the log from its first request. a bad answer is skipped: the
+  seal or the welcome does not open, or the group has another ID, another
+  log, another peer, or no place for the person. the next answer in the log
+  can be good.
+- a server that takes no request gives the state "needs an invitation": the
+  write token is old, or the person was a reader with no write token. a
+  rotation does not change the read token, so a refused read means that the
+  log is gone.
+- after the join it first gives its leaf a new key with a number above each
+  own request, when a lower one than the last was answered. so no other
+  member can act on the rest. then it rotates the tokens when no other
+  person can hold the manage token, and commits the own name of the
+  archive, as the request has no name.
+- when a return for another own request takes the leaf before that, the
+  client joins again with the answer to that request, and the chat goes on.
+- when none of the first 3 MLS records after the join opens, the welcome
+  was of a false group: the client asks again. a person that is the only
+  one with the manage token changed the tokens by then, and the members of
+  the real group cannot write, so this check does not help there.
+
+an old device of the person that reads the commit of the return stops in
+that chat with the problem `Replaced`.
 
 ### removal of a device
 

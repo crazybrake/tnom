@@ -232,12 +232,35 @@ fn new_print(backup: &BackupState, state: &State) -> Result<Option<Hash>> {
     Ok((backup.copy_of.as_ref() != Some(&print)).then_some(print))
 }
 
+/// The keys of the words of a restore. The lost device knew the key of
+/// the archives, so the client offers a new one. The opened copy stays
+/// for an archive before the first sync.
+pub(super) fn restored(
+    conn: &Connection,
+    state: &State,
+    keys: BackupKeys,
+    copy: SealedCopy,
+) -> Result<()> {
+    let backup = BackupState {
+        keys: Some(keys),
+        stale: true,
+        copy: Some(copy),
+        chats: chat_ids(state),
+        ..BackupState::default()
+    };
+    save(conn, &backup)
+}
+
 fn has_others(own: &OwnDevices) -> bool {
     own.devices.as_ref().is_some_and(|list| list.devices.len() > 1)
 }
 
 fn chat_ids(state: &State) -> BTreeSet<Vec<u8>> {
-    copied_chats(state).filter_map(|chat| chat.group.clone()).collect()
+    let returning = state.returning.iter().map(|one| &one.gid);
+    copied_chats(state)
+        .filter_map(|chat| chat.group.clone())
+        .chain(returning.map(|gid| gid.data().to_vec()))
+        .collect()
 }
 
 /// Whether `refresh_copy` has work. It writes nothing, so a quiet pass

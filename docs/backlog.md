@@ -2166,12 +2166,50 @@ proposal:
 
 - no device events (new or removed, own or of a peer) in the chats.
 - one notice on each own device of the person: "Linked a new device: NAME,
-  TIME", with a way to Devices, where it can be removed.
+  TIME", with a way to Devices, where it can be removed. the place of the
+  notice: see "a service chat for the notices of the profile" below.
 - the number of devices of a member in the chat Info, if wanted, not in the
   feed.
 - the list line of a chat: the last message, not an event, unless the chat
   has no message (GUI, iOS, terminal).
 - the events already in the history: hide them in the view, or keep them.
+
+## a service chat for the notices of the profile
+
+wish (2026-12-26): a link of a device and a restore from a backup must
+leave a record that the person finds later, as the login messages of
+Telegram do. the first idea was to write it into Saved messages.
+
+proposal: a separate chat with the name "tnom", only to read, one for each
+profile.
+
+- the client of each own device writes the records, from the signed events
+  of the self group. the server writes nothing: it does not know the
+  devices of a person, and a text of a server in this chat would be a way
+  to deceive the person (a false "your account is blocked"). a notice about
+  a server names the server, and it is a text of the client too.
+- not Saved messages: there the person writes, so a record among the notes
+  is easy to miss, and a note can look like a record.
+- records: a device was linked, a device was removed, a device became the
+  primary, a new recovery key was made. each has the name of the device and
+  the time, and a way to Devices.
+- a restore of part 1 goes with no server, so the other devices cannot
+  learn of it; its record comes with part 2 of the backup, when the
+  restored profile comes back into the chats. the chat must not promise
+  more than this.
+- it replaces the device events in each chat (the section above).
+- the chat shows in the list only when it has a record; an important record
+  counts as unread.
+
+open points: which records make a notification; whether the record is a new
+self event or each device writes it from the events that it reads; a device
+that was offline for longer than the self log keeps its records; clear of
+the chat.
+
+related: Saved messages is one chat for the profile, not one for each
+server. its notes go through the server of the self group, and no screen
+says which one. show it in the Info of Saved messages (item 10 of the iOS
+review of 2026-12-16).
 
 ## device removal residuals
 

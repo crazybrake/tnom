@@ -2,9 +2,9 @@
 
 ## status
 
-draft of 2026-12-25. the decisions below are made; the open points need an
-answer before a plan. no code exists. it is in the scope of
-[release 0.1](../../release.md).
+draft of 2026-12-25; the main decisions are made (2026-12-26). no code
+exists. next: the detailed design and the plan of part 1. both parts are in
+the scope of [release 0.1](../../release.md).
 
 ## goal
 
@@ -62,6 +62,18 @@ each chat, as the same person. the peers do not invite the person again.
     chats uses the copy of the roots, which is always current.
   - a cloud folder sees the size, the dates, and that the person uses tnom.
 
+## parts
+
+1. the archive and the history: the recovery key, the file, and a restore
+   that gives the history read-only. it changes no protocol and no server,
+   and it is of use alone.
+2. the return into the chats: the copy of the roots, the waiting time, the
+   return request, and the rule for groups. it changes the protocol, the
+   server, and all clients.
+
+both come before 0.1: a chat can use the return only when each person in it
+has a client that knows the rule.
+
 ## what the current code gives
 
 - the identity of a person is a root key for each chat, not one key for the
@@ -111,7 +123,7 @@ each chat, as the same person. the peers do not invite the person again.
 
 ## proposed answers
 
-these are proposals; the decisions are open.
+these belong to part 2; the decisions are open.
 
 - the copy of the roots holds, for each chat: the root, the server, the log
   and its tokens. it is renewed when one of them changes. a reader has no
@@ -126,14 +138,12 @@ these are proposals; the decisions are open.
 
 ## open points
 
-- the decision on each proposal above.
+- the decision on each proposed answer above.
 - the form and the version of the archive: each later client must read it.
 - the server request that starts, shows, and refuses the waiting time, and
   the limits against many requests.
 - a live device that never comes online cannot refuse: what the person sees
   when it comes back after a return.
-- the parts of the work. the archive with a read-only history has a use of
-  its own and changes no protocol, so it can come first.
 - files and pictures, when they come.
 
 ## links and references

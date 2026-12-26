@@ -41,7 +41,7 @@ pub use gateway::{
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::{HistoryPhase, HistoryView};
-pub use restore::{restore, restored_views};
+pub use restore::{delete_restored, restore, restored_views};
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use tor::{
     bridges as vault_bridges, check_bridges,

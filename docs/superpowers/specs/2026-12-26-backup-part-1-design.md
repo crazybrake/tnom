@@ -4,7 +4,8 @@
 
 detailed design of part 1 of the
 [profile backup](2026-12-25-profile-backup-design.md), 2026-12-26.
-implemented on `feat/backup-1`. the plan:
+implemented on `feat/backup-1` in the terminal, macOS, and iPhone clients,
+reviewed; not merged, and the live check is open. the plan:
 [backup part 1](../plans/2026-12-26-backup-part-1.md).
 
 ## goal

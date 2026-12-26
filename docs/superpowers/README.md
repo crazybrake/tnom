@@ -22,9 +22,12 @@ Tor (onion servers and bridges) is merged to `master` (2026-12-11).
 
 next: the GUI defects of
 [BUGS.md](https://github.com/crazybrake/tnom/issues), the change of the
-server code from `ims1:` to `tnom:`, then the live checks of the owner,
-then the release steps; the order is in [release 0.1](../release.md),
-"blockers". an async client core is out of 0.1. see
+server code from `ims1:` to `tnom:`, the backup of a profile (part 1 is
+implemented on `feat/backup-1` and waits for the live check and the merge;
+part 2, the return into the chats, needs a design), then the live checks of
+the owner, then the release steps; the order is in
+[release 0.1](../release.md), "blockers". an async client core is out of
+0.1. see
 [the next stages](#the-next-stages).
 
 ## how a stage goes

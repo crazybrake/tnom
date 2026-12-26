@@ -1036,6 +1036,10 @@ impl InfoPanel {
             .is_some_and(|chat| chat.kind == GroupKind::Direct)
     }
 
+    fn restored(&self, cx: &gpui::App) -> bool {
+        self.group_chat(cx).is_some_and(|chat| chat.restored)
+    }
+
     fn owner_must_transfer(&self, cx: &gpui::App) -> bool {
         self.group_chat(cx).is_some_and(|chat| {
             crate::model::chat_menu::phone_leave_block(chat).is_some()
@@ -1049,6 +1053,9 @@ impl InfoPanel {
             self.bridge().read(cx).session.state.leave_pending(&chat.id)
         });
         let (id, label) = match (self.direct(cx), phone) {
+            _ if self.restored(cx) => {
+                ("delete-chat", "Delete from this device")
+            }
             (true, true) => ("delete-chat", "Delete chat"),
             (true, false) => ("delete-chat", "Delete the chat"),
             (false, true) => ("leave", "Leave group"),
@@ -1083,7 +1090,9 @@ impl InfoPanel {
 
     /// The title of the leave confirmation.
     pub(crate) fn leave_title(&self, cx: &gpui::App) -> &'static str {
-        if self.direct(cx) {
+        if self.restored(cx) {
+            "Delete the old messages?"
+        } else if self.direct(cx) {
             "Delete the chat?"
         } else {
             "Leave the group?"
@@ -1092,6 +1101,9 @@ impl InfoPanel {
 
     /// The text of the leave confirmation; an owner gets a hint first.
     pub(crate) fn leave_text(&self, cx: &gpui::App) -> String {
+        if self.restored(cx) {
+            return im_app::state::RESTORED_GOES.to_owned();
+        }
         let note = {
             let state = &self.bridge().read(cx).session.state;
             im_app::onboard::all_devices_note(&state.snapshot.devices)
@@ -2312,6 +2324,23 @@ mod tests {
         });
         let text = info.read_with(cx, |info, cx| info.leave_text(cx));
         assert!(text.contains("on all your devices"), "{text}");
+    }
+
+    #[gpui::test]
+    fn a_restored_chat_asks_about_its_old_messages(
+        cx: &mut TestAppContext,
+    ) {
+        let (info, bridge, cx) = info(cx);
+        cx.update(|_, cx| {
+            bridge.update(cx, |b, _| {
+                b.session.state.snapshot.chats[0].restored = true
+            })
+        });
+        let (title, text) = info.read_with(cx, |info, cx| {
+            (info.leave_title(cx), info.leave_text(cx))
+        });
+        assert_eq!(title, "Delete the old messages?");
+        assert_eq!(text, im_app::state::RESTORED_GOES);
     }
 
     #[gpui::test]

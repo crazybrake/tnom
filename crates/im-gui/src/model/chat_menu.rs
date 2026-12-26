@@ -26,6 +26,7 @@ impl ChatAction {
             Self::OpenInNewWindow => "Open in New Window",
             Self::Rename => "Rename…",
             Self::ResetName => "Reset Name",
+            Self::Leave if chat.restored => "Delete from This Device",
             Self::Leave if chat.kind == GroupKind::Group => {
                 "Leave the Group"
             }
@@ -314,6 +315,11 @@ mod tests {
 
     #[test]
     fn the_leave_label_follows_the_kind() {
+        let old = ChatView { restored: true, ..group("g", "G", 0) };
+        assert_eq!(
+            ChatAction::Leave.label_for(&old),
+            "Delete from This Device"
+        );
         assert_eq!(
             ChatAction::Leave.label_for(&chat("a", "A")),
             "Delete the Chat"

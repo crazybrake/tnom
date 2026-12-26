@@ -2,10 +2,12 @@
 
 ## status
 
-draft of 2026-12-25; the main decisions are made (2026-12-26). no code
-exists. part 1 has a [detailed design](2026-12-26-backup-part-1-design.md)
-and a [plan](../plans/2026-12-26-backup-part-1.md). both parts are in the
-scope of [release 0.1](../../release.md).
+2026-12-26: the main decisions are made. part 1, the archive and the
+history only to read, is implemented on `feat/backup-1`, not merged; the
+live check is open ([design](2026-12-26-backup-part-1-design.md),
+[plan](../plans/2026-12-26-backup-part-1.md)). part 2, the return into the
+chats, has no detailed design and no code. both parts are in the scope of
+[release 0.1](../../release.md).
 
 ## goal
 

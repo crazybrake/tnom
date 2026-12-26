@@ -1425,6 +1425,10 @@ event is JSON with `kind` and `version: 1`. these kinds exist:
    each listed device, after the self group commit that added it, and again
    after a new recovery key. it never holds the recovery key or the key of
    the roots. an old build ignores it.
+1. `backup_ask`, from a device with no archive key to the primary: no
+   fields. each device sends it once, when it runs a build that knows these
+   events. the primary then gives `backup_key` again, as an old build
+   dropped it.
 1. `backup_made`, from any device: `id` (the key ID) and `at` (the time in
    seconds). this device wrote an archive; the others do not remind the
    person for a week. a record of another key ID is skipped, and a time in

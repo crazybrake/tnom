@@ -5,6 +5,7 @@ use im_app::recovery::{self, KeyForm};
 use im_app::worker::{
     CodeInput, LinkInput, SetupInput, Start, VoucherInput,
 };
+use im_core::backup::RecoveryKey;
 use im_core::client::ConnectionInfo;
 use im_core::group::link_code::is_link_code;
 use im_core::server_code::{is_server_code, ServerCode};
@@ -18,7 +19,7 @@ const RESTORE_NOTE: &str =
 const READ_NOTE: &str = "Type read to go back to the restored chats.";
 const KEY_COLUMNS: usize = 4;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Password,
     Confirmation,
@@ -351,6 +352,14 @@ impl Wizard {
     /// The action failed: the form takes input again.
     pub fn resume(&mut self) {
         self.working = false;
+        if self.stage == Stage::RestoreWords {
+            // the person mends a wrong word; good words mean that the
+            // file is at fault
+            if RecoveryKey::parse(&self.input).is_err() {
+                return;
+            }
+            self.stage = Stage::RestoreFile;
+        }
         self.input.clear();
     }
 
@@ -429,17 +438,14 @@ impl Wizard {
                     self.stage = Stage::Endpoint;
                     return Ok(None);
                 }
-                // a dropped file can come in quotes
-                let path = path.trim().trim_matches(['\'', '"']);
-                self.file = typed_path(path);
+                self.file = typed_path(&path);
                 if !self.file.is_file() {
                     return Err("This file is not there");
                 }
                 self.stage = Stage::RestoreWords;
             }
             Stage::RestoreWords => {
-                let words =
-                    Zeroizing::new(std::mem::take(&mut *self.input));
+                let words = self.input.clone();
                 if words.trim().is_empty() {
                     self.stage = Stage::RestoreFile;
                     return Ok(None);

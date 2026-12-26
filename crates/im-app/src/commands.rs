@@ -849,8 +849,18 @@ fn backup_action(rest: &str) -> Option<Action> {
 }
 
 /// A typed path: `~/` is the home directory, and a relative path starts
-/// at the current directory.
+/// at the current directory. A terminal gives a dropped file in quotes
+/// or with a backslash before each space.
 pub fn typed_path(text: &str) -> std::path::PathBuf {
+    let text = text.trim();
+    let bare = text.trim_matches(['\'', '"']);
+    let mut plain = String::with_capacity(bare.len());
+    let mut marks = bare.chars();
+    while let Some(mark) = marks.next() {
+        let escape = mark == '\\' && bare.len() == text.len();
+        plain.extend(if escape { marks.next() } else { Some(mark) });
+    }
+    let text = plain.as_str();
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     if let (Some(rest), Some(home)) = (text.strip_prefix("~/"), home) {
         return home.join(rest);

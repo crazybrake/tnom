@@ -1,7 +1,7 @@
 //! The backup of a profile: what an archive holds and what it does not.
 mod common;
 use anyhow::Result;
-use common::devices::{contact, group_of, link, settle, sync_all};
+use common::devices::{contact, group_of, link, once, settle, sync_all};
 use common::{Fixture, PASSWORD};
 use im_core::backup::{
     BackupKeys, FileError, Reader, RecoveryKey, Writer,
@@ -249,6 +249,20 @@ fn an_archive_keeps_the_restored_chats() -> Result<()> {
 }
 
 #[test]
+fn an_archive_has_a_message_once() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (alice, _bob, file) = full_profile(&fixture)?;
+    drop(alice);
+    // a chat is live again, but its old entries still wait
+    restore(&mut vault(&fixture, "a")?, &file[..], &key(7))?;
+    let alice = fixture.reopen("a")?;
+    let parts = parts(&archive(&alice)?)?;
+    let direct = chats(&parts).into_iter().find(|c| c["label"] == "Chat");
+    assert_eq!(texts(&parts, &direct.unwrap()["gid"]), ["one", "two"]);
+    Ok(())
+}
+
+#[test]
 fn a_quiet_sync_decodes_no_restored_chat() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;
@@ -454,6 +468,66 @@ fn later_reminds_one_time_after_a_week() -> Result<()> {
     assert_eq!(seen(&alice, at + WEEK)?, (false, true));
     alice.backup_later_at(at + WEEK)?;
     assert_eq!(seen(&alice, at + 9 * WEEK)?, (false, false));
+    Ok(())
+}
+
+#[test]
+fn an_archive_keeps_the_history_before_a_removal() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.client("a")?;
+    let mut bob = fixture.client("b")?;
+    let ids = group_of(&mut [&mut alice, &mut bob])?;
+    bob.send(ids[1].clone(), "before")?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let team = chat_named(&alice.snapshot()?.chats, "Team");
+    let member = team.members.iter().find(|m| !m.own).unwrap();
+    alice.remove_member(ids[0].clone(), &member.id)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    let code = alice.create_invite(ids[0].clone(), once())?;
+    let again = bob.join(&code)?;
+    sync_all(&mut [&mut alice, &mut bob])?;
+    bob.send(again, "after")?;
+    let parts = parts(&archive(&bob)?)?;
+    let team = chats(&parts);
+    assert_eq!(team.len(), 1);
+    assert_eq!(texts(&parts, &team[0]["gid"]), ["before", "after"]);
+    Ok(())
+}
+
+#[test]
+fn a_removed_device_does_not_end_the_weekly_reminder() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = two_devices(&fixture)?;
+    alice.set_recovery_key(&key(7))?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    remove(&mut alice, false)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let at = unix_now();
+    assert!(alice.backup_view_at(at)?.offer);
+    alice.backup_later_at(at)?;
+    assert!(!alice.backup_view_at(at + WEEK - 1)?.remind);
+    assert!(alice.backup_view_at(at + WEEK)?.remind);
+    alice.backup_later_at(at + WEEK)?;
+    assert!(alice.backup_view_at(at + 2 * WEEK)?.remind);
+    alice.backup_later_at(at + 2 * WEEK)?;
+    assert!(!alice.backup_view_at(at + 3 * WEEK - 1)?.remind);
+    assert!(alice.backup_view_at(at + 3 * WEEK)?.remind);
+    Ok(())
+}
+
+#[test]
+fn a_device_that_updates_later_gets_the_archive_key() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, mut phone, mut bob) = two_devices(&fixture)?;
+    alice.set_recovery_key(&key(7))?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    drop(phone);
+    // an old build dropped the event and has no such record
+    vault(&fixture, "a2")?
+        .transaction(|conn| record_put(conn, "backup", &json!({})))?;
+    let mut phone = fixture.reopen("a2")?;
+    settle(&mut [&mut phone, &mut alice, &mut bob])?;
+    assert_eq!(held(&phone)?, Some((key(7).keys().id, false)));
     Ok(())
 }
 

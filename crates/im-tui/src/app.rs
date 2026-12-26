@@ -1183,6 +1183,10 @@ mod tests {
         };
         type_line(&mut app, "abandon", failed);
         app.session.state.notice = None;
+        // it stays, so that the person can mend it
+        for _ in "abandon".chars() {
+            app.ui.form.as_mut().unwrap().erase();
+        }
         let reading =
             |app: &App| matches!(app.session.state.phase, Phase::Reading);
         type_line(&mut app, &words, reading);
@@ -1193,6 +1197,50 @@ mod tests {
         app.perform(Action::ShowSetup);
         app.sync();
         type_line(&mut app, "read", reading);
+        app.perform(Action::Quit);
+    }
+
+    #[test]
+    fn a_bad_file_or_word_leaves_the_restore_form_open() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("my old.tnombackup");
+        let words = backup_file(&file);
+        let cut = root.path().join("cut.tnombackup");
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&cut, &bytes[..bytes.len() - 1]).unwrap();
+        let mut app = app(&root);
+        app.session =
+            Session::new(root.path().join("new"), false).unwrap();
+        app.sync();
+        let now = |_: &App| true;
+        type_line(&mut app, "a long password", now);
+        type_line(&mut app, "a long password", now);
+        type_line(&mut app, "restore", |app| {
+            app.ui.form.as_ref().is_some_and(|form| {
+                form.title() == "Restore from a backup"
+            })
+        });
+        let label =
+            |app: &App| app.ui.form.as_ref().unwrap().label().to_string();
+        let failed = |app: &App| {
+            app.session.state.notice.as_ref().is_some_and(|n| n.error)
+        };
+        type_line(&mut app, cut.to_str().unwrap(), now);
+        type_line(&mut app, &words, failed);
+        assert_eq!(label(&app), "Path of the backup file:");
+        app.session.state.notice = None;
+        // a file dropped into a terminal has escaped spaces
+        let dropped = file.to_str().unwrap().replace(' ', "\\ ");
+        type_line(&mut app, &dropped, now);
+        assert_eq!(label(&app), "The 24 recovery words:");
+        // the words stay, so the person mends only the wrong one
+        type_line(&mut app, &format!("{}x", *words), failed);
+        let notice = app.session.state.notice.take().unwrap();
+        assert_eq!(notice.text, "Word 24 is not in the word list");
+        app.ui.form.as_mut().unwrap().erase();
+        type_line(&mut app, "", |app| {
+            matches!(app.session.state.phase, Phase::Reading)
+        });
         app.perform(Action::Quit);
     }
 

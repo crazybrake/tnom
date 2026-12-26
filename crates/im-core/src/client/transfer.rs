@@ -115,6 +115,8 @@ pub(super) enum SelfApp {
     /// The primary gives the key of the archives, never the recovery
     /// key or the key of the roots.
     BackupKey { version: u16, archive: Secret, id: Blob },
+    /// A device with no archive key asks the primary for it.
+    BackupAsk { version: u16 },
     /// An own device wrote an archive with this key at this time.
     BackupMade { version: u16, id: Blob, at: u64 },
 }
@@ -258,6 +260,7 @@ impl SelfApp {
             | Self::History { version, .. }
             | Self::Tokens { version, .. }
             | Self::BackupKey { version, .. }
+            | Self::BackupAsk { version }
             | Self::BackupMade { version, .. }
             | Self::Lost { version, .. } => *version,
         }
@@ -302,7 +305,9 @@ fn accepts(
         SelfApp::BackupKey { .. } => from == primary && own != primary,
         // The primary sends it; a device that removed another may too.
         SelfApp::Tokens { .. } => from != own,
-        SelfApp::HistoryAsk { .. } => own == primary && from != own,
+        SelfApp::HistoryAsk { .. } | SelfApp::BackupAsk { .. } => {
+            own == primary && from != own
+        }
         SelfApp::History { to, .. } => {
             from == primary && to == own && own != primary
         }
@@ -552,6 +557,9 @@ pub(super) fn receive(
         }
         SelfApp::BackupKey { archive, id, .. } => {
             super::backup_state::took_key(conn, &archive, id.data())
+        }
+        SelfApp::BackupAsk { .. } => {
+            super::backup_state::key_asked(conn, from)
         }
         SelfApp::BackupMade { id, at, .. } => {
             super::backup_state::made(conn, id.data(), at)

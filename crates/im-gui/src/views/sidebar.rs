@@ -929,7 +929,11 @@ impl Sidebar {
         let blocked =
             found.and_then(crate::model::chat_menu::phone_leave_block);
         let pending = state.leave_pending(&chat) || state.action_pending();
-        let label = if row.group { "Leave group" } else { "Delete chat" };
+        let label = match found.is_some_and(|chat| chat.restored) {
+            true => "Delete from this device",
+            false if row.group => "Leave group",
+            false => "Delete chat",
+        };
         let trash = super::form_button(("chat-trash", index), cx)
             .focus_ring(crate::mobile::focus_visible(window, cx))
             .debug_selector(move || format!("chat-trash-{index}"))

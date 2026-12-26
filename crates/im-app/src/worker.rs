@@ -4,8 +4,8 @@ use crate::watcher::{Backoff, Wake, Watchers};
 use anyhow::{anyhow, Result};
 use im_core::backup::FileError;
 use im_core::client::{
-    restore, restored_views, Appearance, AppearanceField, BackupView,
-    ChatView, WatchPlan,
+    delete_restored, restore, restored_views, Appearance, AppearanceField,
+    BackupView, ChatView, WatchPlan,
 };
 use im_core::vault::{profile_exists, NotAProfile};
 use im_core::{
@@ -326,6 +326,8 @@ pub enum Event {
     BackupFile(Result<PathBuf, im_core::client::BackupProblem>),
     /// The chats of a backup in a profile that has no server yet.
     Restored(Vec<ChatView>),
+    /// One of them is deleted before the setup; these stay.
+    RestoredDeleted(Vec<ChatView>),
     RestoreFailed(&'static str),
     Stopped,
 }
@@ -1728,6 +1730,18 @@ fn run(
                     return;
                 }
             }
+            Ok(Command::DeleteHere(id)) if pending_vault.is_some() => {
+                let left = pending_vault
+                    .as_mut()
+                    .map(|vault| delete_restored(vault, &id));
+                let event = match left {
+                    Some(Ok(chats)) => Event::RestoredDeleted(chats),
+                    _ => Event::Failed(false, "The chat is still here"),
+                };
+                if events.send(event).is_err() {
+                    return;
+                }
+            }
             Ok(Command::NetworkActive(active, generation)) => {
                 network_active = active;
                 if !active {
@@ -2165,6 +2179,12 @@ pub(crate) mod tests {
         assert!(
             matches!(next().unwrap(), Event::Restored(c) if c.len() == 1)
         );
+        let id = chats[0].id.clone();
+        commands.send(Command::DeleteHere(id)).unwrap();
+        assert!(matches!(
+            next().unwrap(),
+            Event::RestoredDeleted(left) if left.is_empty()
+        ));
         commands.send(Command::Quit).unwrap();
     }
 

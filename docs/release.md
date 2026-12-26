@@ -100,9 +100,10 @@ the owner decided on 2026-11-21:
 - backup (2026-12-25): a backup of a profile and its restore as a new
   device of the same person are in 0.1
   ([design](superpowers/specs/2026-12-25-profile-backup-design.md)). part 1
-  is done: a recovery key, an archive file, and the history only to read.
-  part 2, the return into the chats, does not exist yet; the documents say
-  so.
+  is implemented on `feat/backup-1` in all three clients, not merged, live
+  check open: a recovery key, an archive file, and the history only to
+  read. part 2, the return into the chats, does not exist yet; the
+  documents say so.
 
 out of 0.1: "remove this device and sign out" ([backlog](backlog.md)), the
 iOS client in the App Store, servers of other operators as a main path,
@@ -430,8 +431,9 @@ are merged. the order of the work up to the release:
    ([design](superpowers/specs/2026-12-10-tor-design.md)).
 6. the backup of a profile and its restore
    ([design](superpowers/specs/2026-12-25-profile-backup-design.md)): part
-   1 (the history) is done; part 2 (the return into the chats) needs a
-   design and a plan. it changes the group rules and the threat model.
+   1 (the history) is implemented, its live check is open; part 2 (the
+   return into the chats) needs a design and a plan. it changes the group
+   rules and the threat model.
 7. the live checks of the owner, scenario by scenario (a list of steps for
    each).
 8. the release steps below.

@@ -619,6 +619,7 @@ with "from a backup, only to read"; `/leave` removes one from this device.
 profile to a device that you still have, each old chat joins its live chat.
 
 limits: a message that you delete later stays in each file made before. a
+restore shows it again, also when the restored chat joins its live chat. a
 device that you link later does not get the restored chats. a very long
 text is in the file as a short note.
 

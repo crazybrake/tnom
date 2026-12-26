@@ -85,7 +85,7 @@ pub fn request(view: &BackupView) -> Option<&'static str> {
     match (view.offer || view.remind, view.key) {
         (false, _) => None,
         (true, false) => Some(KEY_OFFER),
-        (true, true) if view.stale => Some(STALE_OFFER),
+        (true, true) if view.stale && !view.late => Some(STALE_OFFER),
         (true, true) => Some(REMIND),
     }
 }

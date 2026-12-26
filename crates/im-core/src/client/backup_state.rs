@@ -41,6 +41,8 @@ struct BackupState {
     /// knows the key.
     seen: BTreeSet<MemberId>,
     stale: bool,
+    /// Not the primary: this device asked for the archive key.
+    asked: bool,
 }
 
 impl BackupState {
@@ -83,6 +85,8 @@ pub struct BackupView {
     /// A removed own device knows the key.
     pub stale: bool,
     pub remind: bool,
+    /// `remind` is about the last archive, not about the key.
+    pub late: bool,
     /// This device has to write an archive into the folder now.
     pub due: bool,
 }
@@ -118,6 +122,9 @@ pub(super) fn follow_devices(
     state: &mut State,
 ) -> Result<()> {
     let mut backup = load(conn)?;
+    if backup.keys.is_none() {
+        return ask_key(conn, state, backup);
+    }
     let (Some(keys), Some(listed)) = (&backup.keys, list(state)) else {
         return Ok(());
     };
@@ -150,6 +157,34 @@ pub(super) fn follow_devices(
         }
     }
     backup.seen = listed;
+    save(conn, &backup)
+}
+
+/// Asks the primary once for the archive key: a build that did not know
+/// the event dropped the key, and the primary gives it only once.
+fn ask_key(
+    conn: &Connection,
+    state: &mut State,
+    mut backup: BackupState,
+) -> Result<()> {
+    if backup.asked || other_primary(state).is_none() {
+        return Ok(());
+    }
+    let Some(own) = state.own.as_mut() else { return Ok(()) };
+    if own.pending.is_some() || own.log.is_none() {
+        return Ok(());
+    }
+    own.outbox.push(SelfApp::BackupAsk { version: EVENT_VERSION });
+    backup.asked = true;
+    save(conn, &backup)
+}
+
+/// An own device has no archive key: it gets the key again.
+pub(super) fn key_asked(conn: &Connection, from: &MemberId) -> Result<()> {
+    let mut backup = load(conn)?;
+    if !backup.told.remove(from) {
+        return Ok(());
+    }
     save(conn, &backup)
 }
 
@@ -302,21 +337,24 @@ impl Client {
         let wanted = !key || backup.stale;
         let ask = wanted && chat && primary.is_none();
         let waited = backup.later_at.is_none_or(|at| old(at, now));
-        let remind = if ask {
-            backup.later_at.is_some() && waited && !backup.reminded
-        } else {
-            key && backup.folder.is_none()
-                && waited
-                && backup.last_any.is_none_or(|at| old(at, now))
-        };
+        let offer = ask && backup.later_at.is_none();
+        let again = ask && !offer && waited && !backup.reminded;
+        // an answer to the offer of a new key does not end this one
+        let late = key
+            && !offer
+            && !again
+            && backup.folder.is_none()
+            && waited
+            && backup.last_any.is_none_or(|at| old(at, now));
         Ok(BackupView {
             key,
             primary,
             last: backup.last_any,
             written: backup.last_own,
             problem: None,
-            offer: ask && backup.later_at.is_none(),
-            remind,
+            offer,
+            remind: again || late,
+            late,
             due: key
                 && backup.folder.is_some()
                 && backup.last_own.is_none_or(|at| old(at, now)),

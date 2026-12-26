@@ -156,6 +156,10 @@ pub const ONLY_TO_READ: &str =
 const LEAVE_RESTORED: &str =
     "/leave again deletes these old messages from this device. The \
      backup file stays.";
+/// The question before a restored chat goes, in a window.
+pub const RESTORED_GOES: &str =
+    "The old messages of this chat go from this device. The backup file \
+     stays. Nobody else sees it.";
 const NOT_GROUP: &str = "Open a group first";
 
 pub struct Notice {
@@ -332,6 +336,7 @@ fn reads(action: &Action) -> bool {
             | Action::EditDraft(_)
             | Action::MarkRead
             | Action::ShowSetup
+            | Action::Leave { .. }
     )
 }
 
@@ -2037,8 +2042,21 @@ impl AppState {
                 self.say(back);
                 self.hint(SETUP_HINT);
             }
+            Event::RestoredDeleted(chats) => {
+                self.action_pending = false;
+                let empty = chats.is_empty();
+                let mut snapshot = self.snapshot.clone();
+                snapshot.chats = chats;
+                self.adopt(snapshot);
+                if empty {
+                    self.phase = Phase::NeedsSetup;
+                }
+                self.say("Chat deleted on this device");
+            }
             Event::RestoreFailed(problem) => {
                 self.restore_error = Some(problem);
+                // an open form takes input again
+                self.action_failures += 1;
                 self.fail(problem);
             }
         }
@@ -2941,8 +2959,9 @@ impl AppState {
                 }
                 return match RecoveryKey::parse(&words) {
                     Ok(key) => vec![Command::Restore { file, key }],
-                    Err(_) => {
-                        self.fail(crate::recovery::NOT_THE_KEY);
+                    // the error has the place of a word, never the word
+                    Err(error) => {
+                        self.fail(error.to_string());
                         Vec::new()
                     }
                 };

@@ -159,6 +159,16 @@ pub fn restored_views(vault: &Vault) -> Result<Vec<ChatView>> {
     Ok(load(vault)?.views)
 }
 
+/// Removes a restored chat of a profile with no server yet, and gives
+/// the chats that stay.
+pub fn delete_restored(
+    vault: &mut Vault,
+    id: &ChatId,
+) -> Result<Vec<ChatView>> {
+    vault.transaction(|conn| forget(conn, &[id]))?;
+    restored_views(vault)
+}
+
 fn load(vault: &Vault) -> Result<Restored> {
     vault.read(|conn| {
         let chats = list(conn)?;

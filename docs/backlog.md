@@ -64,9 +64,9 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
   the keyboard, the search interface, or both, and which gesture does it.
 - item 16: search in chats. clarify the missing capability and whether this
   means one chat, all chats, or finding a chat in the list.
-- item 17: backup and restore. extend the existing
-  [profile backup and restore task](#a-backup-of-a-profile-and-its-restore)
-  with native iOS entry points and flows; retain its security constraints.
+- item 17: backup and restore: the iPhone has the page Backup in Settings
+  and the restore at the first start; the return into the chats is open
+  ([task](#a-backup-of-a-profile-and-its-restore)).
 - item 19: text formatting. define supported formatting and editing,
   display, and cross-client behavior before choosing a stored format.
 - item 22: remove manual shortcut handling in favor of standard platform
@@ -2039,9 +2039,10 @@ group.
 
 ## a backup of a profile and its restore
 
-part 1 is implemented: a recovery key, an archive file, and the history
-only to read ([usage](usage.md#backup-and-restore)). part 2, the return of
-the person into the chats, is open; the
+part 1 is implemented on `feat/backup-1` (live check open): a recovery key,
+an archive file, and the history only to read
+([usage](usage.md#backup-and-restore)). part 2, the return of the person
+into the chats, is open; the
 [design](superpowers/specs/2026-12-25-profile-backup-design.md) is the
 current text and replaces the points below where they differ.
 

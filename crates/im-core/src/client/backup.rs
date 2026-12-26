@@ -11,6 +11,7 @@ use crate::group::{GroupKind, MemberId};
 use anyhow::Result;
 use im_wire::Blob;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -79,6 +80,22 @@ impl ArchivedChat {
             checked: chat.checked.clone(),
         }
     }
+
+    /// Adds the names of people that only an older chat of this group
+    /// knows.
+    fn add_names(&mut self, older: &Chat) {
+        for (list, more) in [
+            (&mut self.names, &older.names),
+            (&mut self.own_names, &older.own_names),
+            (&mut self.aliases, &older.aliases),
+        ] {
+            for (id, name) in more {
+                if !list.iter().any(|(known, _)| known == id) {
+                    list.push((id.clone(), name.clone()));
+                }
+            }
+        }
+    }
 }
 
 /// All that one archive needs. It holds no lock and no vault, so
@@ -99,16 +116,34 @@ impl ArchiveJob {
     /// Writes the whole file and gives the output back.
     pub fn write<W: Write>(self, out: W) -> Result<W> {
         let state = &self.state;
-        let live: Vec<(ArchivedChat, &Chat)> = chat_list(state)
-            .into_iter()
-            .filter_map(|gid| {
-                let chat = &state.chats[chat_for(state, gid.data())?];
-                Some((ArchivedChat::new(gid, chat), chat))
-            })
-            .collect();
+        let live: Vec<(ArchivedChat, &Chat, Vec<&Chat>)> =
+            chat_list(state)
+                .into_iter()
+                .filter_map(|gid| {
+                    let index = chat_for(state, gid.data())?;
+                    let chat = &state.chats[index];
+                    // a removal and a new join leave a closed chat of the
+                    // same group; the archive can be its only copy
+                    let closed: Vec<&Chat> = state
+                        .chats
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, one)| {
+                            *at != index
+                                && one.group.as_deref() == Some(gid.data())
+                        })
+                        .map(|(_, one)| one)
+                        .collect();
+                    let mut head = ArchivedChat::new(gid, chat);
+                    for one in &closed {
+                        head.add_names(one);
+                    }
+                    Some((head, chat, closed))
+                })
+                .collect();
         // a chat that is live again takes the old entries under its ID
         let old = |chat: &ArchivedChat| {
-            !live.iter().any(|(known, _)| known.gid == chat.gid)
+            !live.iter().any(|(known, ..)| known.gid == chat.gid)
         };
         let alone =
             self.restored.iter().filter(|(chat, _)| old(chat)).count();
@@ -127,12 +162,26 @@ impl ArchiveJob {
                 put_history(&mut writer, &chat.gid, entries.iter())?;
             }
         }
-        for (chat, source) in &live {
+        for (chat, source, closed) in &live {
             put(&mut writer, &ArchivePart::Chat(chat.clone()))?;
+            // the live state of an entry is newer, also a deletion
+            let known: HashSet<&str> = closed
+                .iter()
+                .chain([source])
+                .flat_map(|chat| chat.messages.iter())
+                .map(|entry| entry.id.as_str())
+                .collect();
             for (before, entries) in &self.restored {
                 if before.gid == chat.gid {
-                    put_history(&mut writer, &chat.gid, entries.iter())?;
+                    let entries = entries
+                        .iter()
+                        .filter(|entry| !known.contains(&*entry.id));
+                    put_history(&mut writer, &chat.gid, entries)?;
                 }
+            }
+            for one in closed {
+                let entries = one.messages.iter().map(|entry| &**entry);
+                put_history(&mut writer, &chat.gid, entries)?;
             }
             let entries = source.messages.iter().map(|entry| &**entry);
             put_history(&mut writer, &chat.gid, entries)?;

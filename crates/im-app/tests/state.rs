@@ -148,6 +148,16 @@ fn the_restored_history_shows_before_the_setup() {
     state.dispatch(Action::ReadRestored);
     assert!(matches!(state.phase, Phase::Reading));
     state.dispatch(Action::ShowSetup);
+    state.dispatch(Action::ReadRestored);
+    // one can go before the setup
+    let leave = || Action::Leave { confirmed: false };
+    assert!(state.dispatch(leave()).is_empty());
+    let commands = state.dispatch(leave());
+    assert!(matches!(&commands[..], [Command::DeleteHere(_)]));
+    state.apply(Event::RestoredDeleted(Vec::new()));
+    assert!(matches!(state.phase, Phase::NeedsSetup));
+    assert!(state.snapshot.chats.is_empty());
+    assert_eq!(notice(&state), "Chat deleted on this device");
     // after the setup they come with the other chats
     state.apply(Event::Ready(snapshot(vec![old])));
     assert!(matches!(state.phase, Phase::Open));

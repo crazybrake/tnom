@@ -23,6 +23,12 @@ device build works. in the native Settings tests, four UI tests failed in
 one run and passed in two repeats with the same build; the cause is not
 known.
 
+the UI tests of the participant, group, and invitation pages on the same
+day: 16 of 46 failed while the Mac was under a very high load. the 16 were
+run again on the base (`767fc53`) and on the branch: 15 passed on both, and
+`testSwipeBackReturnsToChat` failed on both, so the branch did not break
+it.
+
 ## kinds of tests
 
 - unit tests: in each source file, in a `#[cfg(test)]` module. they check

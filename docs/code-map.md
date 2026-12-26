@@ -53,6 +53,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   product names.
 - [`paths.rs`](../crates/im-core/src/paths.rs): default profile places of
   the client and the server.
+- [`backup/words.rs`](../crates/im-core/src/backup/words.rs): the recovery
+  key of a backup as 24 words, and the keys that come from it
 - [`vault.rs`](../crates/im-core/src/vault.rs): the encrypted profile store
   (SQLCipher), records.
 - [`profile_lock.rs`](../crates/im-core/src/profile_lock.rs): one client

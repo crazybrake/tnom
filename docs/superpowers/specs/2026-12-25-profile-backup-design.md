@@ -153,6 +153,14 @@ these belong to part 2; the decisions are open.
 ## open points
 
 - the decision on each proposed answer above.
+- how a restored profile finds the server and gets access. the copy of the
+  roots is on the server of the self group, but the archive holds no server
+  address, so a person with only the file and the words does not know where
+  to ask. proposal: the archive of part 2 holds the address and the TLS pin
+  of this server. they are encrypted as the rest, and a thief who opens the
+  file has the history anyway. the server accepts the request with a proof
+  made from the recovery key, with no voucher. this changes the rule of
+  part 1 "no server address in the archive".
 - the form and the version of the archive: each later client must read it.
 - the server request that starts, shows, and refuses the waiting time, and
   the limits against many requests.

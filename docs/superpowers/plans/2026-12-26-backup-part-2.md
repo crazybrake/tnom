@@ -508,6 +508,28 @@ the code showed four gaps. the spec gets these lines in task 1.
   `return_status(&Snapshot) -> Option<String>`, so that the three clients
   show the same words.
 
+the guide of a restore, one text for all clients
+(`im_app::recovery::RETURN_GUIDE`, a title and its lines):
+
+- where: a short form of two lines on the restore form, before the words;
+  the whole guide opens by itself one time after a restore with keys, and
+  again from the status "Coming back to 7 chats" and from the backup page
+  (terminal: the command `/restore`). it closes with one key or button and
+  does not stop the return.
+- short form:
+  `Your old messages show at once. Then tnom returns to your chats by itself; this can take from minutes to days.`
+- title: `What happens now`
+  1. `Your old messages are here. You can read them without a network.`
+  2. `tnom asks each chat to let you back in. Nobody has to approve it, but one member has to be online. This can take from minutes to days.`
+  3. `Until then you can read a chat, but not write in it. You can close tnom; it goes on at the next start.`
+  4. `Your other devices leave the chats. Link them again from this one.`
+  5. `Messages between the last backup and your return do not come back.`
+  6. `In a group, wait until a second member writes before you remove somebody. Then you know that the group is the real one. A device that you link gets the group after that, too.`
+  7. `If a chat says "Ask a member for a new invitation", its keys changed after the backup. The old messages stay here. A chat that is newer than the backup is not here.`
+  8. `When your chats are back, make a new recovery key. The lost device knows the old one.`
+- a file of part 1 (no keys) shows one line in place of the guide:
+  `This file has the old messages only. Ask a member of each chat for a new invitation.`
+
 exact texts:
 
 | place | text |
@@ -531,9 +553,11 @@ exact texts:
       snapshot has the count), `a_restore_of_part_1_goes_to_the_setup`,
       `each_return_state_has_its_line`,
       `a_replaced_profile_has_no_composer`,
-      `a_removal_in_an_unproved_group_asks_first` (the first try shows the
-      text and removes nobody; a confirmation removes; a proved group shows
-      the form of today), and in the terminal
+      `the_guide_opens_once_after_a_restore` (it opens again from the
+      status and by `/restore`, not at the next start, and a file of part 1
+      shows its line), `a_removal_in_an_unproved_group_asks_first` (the
+      first try shows the text and removes nobody; a confirmation removes;
+      a proved group shows the form of today), and in the terminal
       `the_restore_form_warns_about_the_other_devices` and
       `the_devices_form_takes_the_old_words`.
 - [ ] **Step 2:** run `cargo test -q -p im-app --lib` and
@@ -559,11 +583,13 @@ exact texts:
 
 - [ ] **Step 1:** write the failing tests: `im-gui`:
       `a_returning_chat_shows_its_line`,
+      `the_guide_opens_once_after_a_restore`,
       `the_restore_form_warns_about_the_other_devices`,
       `the_words_field_shows_when_roots_are_missing`,
       `a_removal_in_an_unproved_group_asks_first`; the iPhone contract: the
       snapshot carries `returning` and `replaced`, a chat carries its
-      return line, and the backup page takes the old words.
+      return line, the guide comes from the shared text, and the backup
+      page takes the old words.
 - [ ] **Step 2:** run them; expect FAIL.
 - [ ] **Step 3:** write the views in the places where part 1 shows a
       restored chat, the backup page, and the devices page. the iPhone

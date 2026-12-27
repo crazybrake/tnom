@@ -29,12 +29,12 @@ each chat, as the same person. the peers do not invite the person again.
   symmetric key only.
 - people keep both in one place. the design must stay safe enough in that
   case, and must not depend on a good habit.
-- any member of a chat that is online lets the person back in, with no
-  action of a person. the new device puts a return request into the chat:
-  its key package, the link signed by the root, and the leaves to remove. a
-  client checks the signature and commits the add and the removals. in a
-  direct chat this is the other person, so the return waits until that
-  client is online. each member sees a notice of the return.
+- any member of a chat that is online and can write lets the person back
+  in, with no action of a person. the new device puts a return request into
+  the chat: its key package, the link signed by the root, and the leaves to
+  remove. a client checks the signature and commits the add and the
+  removals. in a direct chat this is the other person, so the return waits
+  until that client is online. each member sees a notice of the return.
   - not an external commit, where the device joins by itself: it needs a
     current group info of each chat on the server after each commit, sealed
     for each person. this is more data, more code, and a new secret to

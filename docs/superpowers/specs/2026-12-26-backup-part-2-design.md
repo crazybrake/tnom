@@ -16,7 +16,8 @@ the person again, and no person has to approve.
 
 success: scenario 16 of the release goes on past the reading. a new profile
 with the file and the words is back in a direct chat and in a group after
-one other member came online, and the lost devices are out of both.
+one other member who can write came online, and the lost devices are out of
+both.
 
 ## what the person sees
 
@@ -132,9 +133,9 @@ one new case in `rules.rs`, for groups and direct chats:
 
 ## who brings the person back
 
-- each client that sees the request waits a random 0 to 10 s, looks again,
-  then commits. the server takes the first commit of an epoch; the others
-  see the person back and stop.
+- each client that sees the request and can write waits a random 0 to 10 s,
+  looks again, then commits. the server takes the first commit of an epoch;
+  the others see the person back and stop.
 - the committer answers with the welcome, the current tokens of the log,
   and the caps of the members, sealed to the new leaf.
 - the returned client checks that the welcome is for the group that it
@@ -197,7 +198,8 @@ one new case in `rules.rs`, for groups and direct chats:
     after a change of the tokens and for a reader, but it changes the wire,
     the server, and its limits.
 - who commits:
-  - chosen: any member that is online, with a rule that each member checks.
+  - chosen: any member that is online and can write, with a rule that each
+    member checks.
   - an external commit of the new device: no wait, but the server must keep
     the current group info of each chat.
 

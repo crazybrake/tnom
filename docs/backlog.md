@@ -2052,6 +2052,10 @@ open design points, found while building part 2 (2026-12-27):
   key package ends after about 3 months, and then the transfer of this chat
   is over for good. decide: offer a link of version 1 after some time, or
   say in the chat for whom it waits.
+- an open transfer of a chat that the primary lost for good, with no return
+  possible, waits with no end, and it holds the automatic send of the
+  history to the new device. decide how the transfer and the arrival on the
+  other side end.
 - a return box on the server for each person and chat: it would bring back
   a reader, and a person whose tokens changed after the last file. it
   changes the wire, the server, and its limits. do it only if this happens
@@ -2263,7 +2267,10 @@ found while building the removal of a device (2026-12-04):
   newer files do not have the keys of the chats into which the person came
   back on the new device, and nothing says so on the old one. open: stop
   the backups there, or show it at the file; and whether `keep last two`
-  may then delete the last good file.
+  may then delete the last good file. such a device can also offer a new
+  recovery key, and after the first file with it say "Destroy the old files
+  and the old words", though the older files are the better ones. so it
+  must make no such offer.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
 - a removed device of a member with write but no manage keeps the write

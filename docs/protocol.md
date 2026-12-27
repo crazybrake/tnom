@@ -1163,8 +1163,8 @@ person in this chat plus one, if that is higher. a leaf with no link or
 with version 1 has the number 0. two device links that the root signs in
 the same second can have the same number. `return` is for a person that
 lost all devices; it is legal only in the commit of a
-[return](#return-of-a-person). a member acts on a request with such a link,
-but no client writes one yet.
+[return](#return-of-a-person). a restored client writes a request with such
+a link, and a member acts on it.
 
 a client signs version 2 when each other writer of the chat named
 `return-v1` ([caps record](#caps-record)), or when a leaf of the person has

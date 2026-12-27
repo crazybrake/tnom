@@ -11,8 +11,8 @@ use super::{ChatId, ChatView, Client, Delivery, Setup, Verification};
 use crate::backup::{FileError, Reader, RecoveryKey};
 use crate::group::Rights;
 use crate::vault::{
-    random_bytes, record_delete_prefix, record_get, record_keys,
-    record_put, Vault,
+    cached_get, cached_put, random_bytes, record_delete_prefix,
+    record_get, record_keys, record_put, Vault,
 };
 use anyhow::{anyhow, ensure, Result};
 use im_wire::Blob;
@@ -27,6 +27,10 @@ use std::io::Read;
 pub(super) const RESTORED: &str = "restored/";
 pub(super) const LIST: &str = "restored/list";
 const CHUNK: usize = 256;
+/// The label of a chat that only the copy of the keys has.
+const NO_LABEL: &str = "Chat";
+/// True until the person closes the guide of the restore.
+const GUIDE: &str = "return_guide";
 
 /// A chat of an earlier backup, as `restored/list` holds it.
 #[derive(Clone, Serialize, Deserialize)]
@@ -35,6 +39,10 @@ pub(super) struct RestoredChat {
     /// The time of the archive.
     #[serde(default)]
     pub at: u64,
+    /// Only the copy of the keys has this chat. The row shows its return
+    /// and tells nothing about the chat, and no archive takes it.
+    #[serde(default)]
+    pub empty: bool,
     #[serde(flatten)]
     pub chat: ArchivedChat,
 }
@@ -79,13 +87,39 @@ pub(super) fn list(conn: &Connection) -> Result<Vec<RestoredChat>> {
     Ok(record_get(conn, LIST)?.unwrap_or_default())
 }
 
-/// The restored chat of a group ID.
+/// The row of a returning chat that has no entry in the archive, so
+/// that the person sees its return and can end it.
+fn empty_row(back: &Returning, at: u64) -> Result<RestoredChat> {
+    Ok(RestoredChat {
+        id: hex::encode(random_bytes::<16>()?),
+        at,
+        empty: true,
+        chat: ArchivedChat {
+            gid: back.gid.clone(),
+            saved: false,
+            kind: back.kind,
+            label: NO_LABEL.to_owned(),
+            title: String::new(),
+            own: back.root.clone(),
+            peer: back.peer.clone(),
+            names: Vec::new(),
+            own_names: Vec::new(),
+            aliases: Vec::new(),
+            members: Vec::new(),
+            verified: false,
+            checked: Vec::new(),
+        },
+    })
+}
+
+/// The restored chat of a group ID, if the archive has its entry.
 pub(super) fn archived(
     conn: &Connection,
     gid: &Blob,
 ) -> Result<Option<RestoredChat>> {
     let mut all = list(conn)?.into_iter();
-    Ok(all.find(|one| !one.chat.saved && one.chat.gid == *gid))
+    Ok(all
+        .find(|one| !one.empty && !one.chat.saved && one.chat.gid == *gid))
 }
 
 fn prefix(id: &str) -> String {
@@ -205,9 +239,14 @@ pub fn restore(
                 let key = format!("{}{number}", prefix(&id));
                 record_put(conn, &key, &chunk)?;
             }
-            list.push(RestoredChat { id, at: made_at, chat });
+            list.push(RestoredChat {
+                id,
+                at: made_at,
+                empty: false,
+                chat,
+            });
         }
-        record_put(conn, LIST, &list)?;
+        let chats = list.len();
         let mut returning = 0;
         if let Some((sealed, copy)) = copy {
             let state = comeback::state_of(conn, copy)?;
@@ -217,9 +256,21 @@ pub fn restore(
                 let keys = key.keys();
                 backup_state::restored(conn, &state, keys, sealed)?;
                 returning = state.returning.len();
+                for back in &state.returning {
+                    let same = |one: &RestoredChat| {
+                        !one.chat.saved && one.chat.gid == back.gid
+                    };
+                    if !list.iter().any(same) {
+                        list.push(empty_row(back, made_at)?);
+                    }
+                }
             }
         }
-        Ok(Restore { chats: list.len(), returning })
+        if returning > 0 {
+            record_put(conn, GUIDE, &true)?;
+        }
+        record_put(conn, LIST, &list)?;
+        Ok(Restore { chats, returning })
     })
 }
 
@@ -362,6 +413,20 @@ impl Client {
         self.vault.transaction(|conn| remove(conn, id))?;
         self.restored.take();
         Ok(())
+    }
+
+    /// The person closed the guide of the restore: it does not open by
+    /// itself again.
+    pub fn close_guide(&mut self) -> Result<()> {
+        if self.guide()? != Some(true) {
+            return Ok(());
+        }
+        self.vault
+            .transaction(|conn| cached_put(conn, GUIDE, &false, b"false"))
+    }
+
+    pub(super) fn guide(&self) -> Result<Option<bool>> {
+        self.vault.read(|conn| cached_get(conn, GUIDE))
     }
 
     pub(super) fn is_restored(&self, id: &str) -> Result<bool> {

@@ -336,7 +336,11 @@ fn a_request_waits_for_an_old_client() -> Result<()> {
     let old = own_id(&carol, &ids[2])?;
     let shown = view(&bob, &ids[1])?;
     let member = shown.members.iter().find(|m| m.id == old);
-    assert_eq!(shown.return_waits, [member.unwrap().name.clone()]);
+    let [stop] = &shown.return_waits[..] else { panic!("one wait") };
+    assert_eq!(stop.late, [member.unwrap().name.clone()]);
+    let lost = own_id(&alice, &ids[0])?;
+    let lost = shown.members.iter().find(|m| m.id == lost);
+    assert_eq!(stop.name, lost.unwrap().name);
     assert!(!bob.watch_plan()?.polled, "it can wait for days");
     // carol updates
     wait(60 * 60);
@@ -378,7 +382,9 @@ fn a_request_waits_for_an_old_leaf() -> Result<()> {
         alice.sync()?;
     }
     let chat = view(&alice, &a)?;
-    assert_eq!(chat.return_waits, ["Old friend"]);
+    let wait = &chat.return_waits[0];
+    assert_eq!(wait.name, "Old friend");
+    assert_eq!(wait.late, ["Old friend"]);
     assert!(chat.problem.is_none());
     assert!(lines(&alice, &a)?.is_empty());
     assert!(!alice.watch_plan()?.polled);

@@ -6,6 +6,7 @@ use super::*;
 use crate::common::devices::{contact, group_of, link, settle};
 use im_core::backup::FileError;
 use im_core::client::{open_key_copy, DeviceProblem, Problem, Roots};
+use im_core::group::GroupKind;
 use std::time::Duration;
 
 /// Alice with a second device, a direct chat with Bob, and a group with
@@ -208,6 +209,7 @@ fn the_words_make_a_living_device_a_full_primary() -> Result<()> {
     };
     assert!(phone.backup_view()?.words_needed);
     assert_eq!(phone.chats_without_root()?, 2);
+    assert_eq!(phone.backup_view()?.without_root, 2);
     let error = phone.take_roots(&words(8)).unwrap_err();
     assert_eq!(error.downcast_ref(), Some(&FileError::OtherKey));
     assert!(phone.backup_view()?.words_needed);
@@ -338,6 +340,7 @@ fn a_new_key_does_not_drop_a_chat_of_the_copy() -> Result<()> {
     phone.delete_here(id)?;
     assert_eq!(phone.chats_without_root()?, 0);
     assert!(phone.backup_view()?.words_needed);
+    assert_eq!(phone.backup_view()?.without_root, 0);
     let good = copied(&phone, 7)?;
     assert_eq!(count(&good), 2);
     let refused = device_problem(phone.set_recovery_key(&words(8)));
@@ -370,14 +373,82 @@ fn a_chat_that_only_the_copy_has_comes_back() -> Result<()> {
     let (mut back, done) = restored(&fixture, "third", &file, &words(8))?;
     // the file has no history of the third one
     assert_eq!((done.chats, done.returning), (2, 3));
+    let row = named_chat(&back, "Chat")?;
+    assert!(row.restored && row.messages.is_empty());
+    assert_eq!(row.returning, Some(ReturnState::Waiting));
+    // the next file names it with the copy only
+    let file = file_of(&back)?;
+    let mut vault = new_vault(&fixture, "fourth")?;
+    let done = restore(&mut vault, &file[..], &words(8))?;
+    assert_eq!((done.chats, done.returning), (2, 3));
     settle(&mut [&mut back, &mut bob, &mut carol, &mut dave])?;
     assert_eq!(back.returning()?, 0);
     let chats = back.snapshot()?.chats;
+    assert!(chats.iter().all(|one| !one.restored));
     let new = chats.iter().find(|one| !CHATS.contains(&&*one.label));
     let id = new.expect("the chat with dave").id.clone();
     both_talk((&mut dave, &own), (&mut back, &id))?;
     assert_eq!(dave.leaf_count(&own)?, 2);
     assert_eq!(count(&copied(&back, 8)?), 3);
+    Ok(())
+}
+
+#[test]
+fn a_chat_with_no_history_can_be_removed() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (two, dave, _) = with_a_chat_in_the_copy(&fixture)?;
+    let Two { mut phone, mut bob, mut carol, .. } = two;
+    phone.take_roots(&words(7))?;
+    settle(&mut [&mut phone, &mut bob, &mut carol])?;
+    let file = file_of(&phone)?;
+    drop((phone, dave));
+    let (mut back, _) = restored(&fixture, "third", &file, &words(7))?;
+    settle(&mut [&mut back, &mut bob, &mut carol])?;
+    assert_eq!(back.returning()?, 1);
+    let row = named_chat(&back, "Chat")?;
+    back.remove_restored(&row.id)?;
+    assert_eq!(back.returning()?, 0);
+    back.sync()?;
+    assert_eq!(count(&copied(&back, 7)?), 2);
+    assert_eq!(back.snapshot()?.chats.len(), 2);
+    Ok(())
+}
+
+/// The file with no entry and no history of the chat with this label.
+fn with_no_part_of(file: &[u8], label: &str) -> Result<Vec<u8>> {
+    let keys = words(7).keys();
+    let mut writer = im_core::backup::Writer::new(Vec::new(), &keys)?;
+    let mut gone = None;
+    for part in im_core::backup::Reader::new(file, &keys).unwrap() {
+        let part = part?;
+        let json: serde_json::Value = serde_json::from_slice(&part)?;
+        if json["chat"]["label"] == label {
+            gone = Some(json["chat"]["gid"].clone());
+            continue;
+        }
+        if gone.is_some() && gone.as_ref() == json["history"].get("gid") {
+            continue;
+        }
+        writer.part(&part)?;
+    }
+    assert!(gone.is_some(), "{label}");
+    writer.finish()
+}
+
+#[test]
+fn a_group_with_no_history_keeps_its_title() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Two { alice, mut bob, mut carol, .. } = two(&fixture)?;
+    let file = with_no_part_of(&file_of(&alice)?, "Team")?;
+    drop(alice);
+    let (mut back, done) = restored(&fixture, "third", &file, &words(7))?;
+    assert_eq!((done.chats, done.returning), (1, 2));
+    assert_eq!(named_chat(&back, "Chat")?.kind, GroupKind::Group);
+    settle(&mut [&mut back, &mut bob, &mut carol])?;
+    let team = named_chat(&back, "Team")?;
+    assert!(!team.restored, "the title is not `Chat`");
     Ok(())
 }
 

@@ -1299,8 +1299,9 @@ the commit waits while another writer of the chat did not name `return-v1`,
 because its client would refuse the commit. the caps of the lost person do
 not count: its clients are gone. it waits also while a leaf, also one of
 the lost person, lists no `0xF0A4`, because MLS refuses the commit. the
-client gives the names of these persons (`ChatView.return_waits`). after
-the last update each member waits a new random time.
+client gives the name of the person that waits and the names of these
+persons (`ChatView.return_waits`). after the last update each member waits
+a new random time.
 
 a reader, and a member whose chat is lost or closes, does nothing. a member
 that cannot make the return (MLS refuses the package, or the tree of a

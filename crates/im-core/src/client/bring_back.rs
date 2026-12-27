@@ -13,7 +13,7 @@ use super::return_record::{
 use super::state::*;
 use super::sync::{may_send, valid_package};
 use super::transfer::{welcome_record, WelcomeAccess};
-use super::{tree_object, Client};
+use super::{tree_object, Client, ReturnWait};
 use crate::chat_crypto;
 use crate::group::{load_signer, GroupKind, MemberId};
 use crate::vault::random_bytes;
@@ -183,18 +183,22 @@ pub(super) fn waits_for_time(chat: &Chat, now: u64) -> bool {
         && chat.returns.iter().any(waits)
 }
 
-/// The names of the persons whose old client stops a return.
-pub(super) fn waits(chat: &Chat) -> Vec<String> {
+/// The returns that an old client of another person stops.
+pub(super) fn waits(chat: &Chat) -> Vec<ReturnWait> {
     if !may_send(chat) {
         return Vec::new();
     }
-    let late: BTreeSet<&MemberId> = chat
-        .returns
-        .iter()
-        .flat_map(|ask| &ask.late)
-        .filter(|member| **member != chat.own)
-        .collect();
-    late.into_iter().map(|m| super::names::shown(chat, m)).collect()
+    let shown = |member: &MemberId| super::names::shown(chat, member);
+    let wait = |ask: &ReturnAsk| {
+        let late: BTreeSet<&MemberId> = ask.late.iter().collect();
+        let late = late.into_iter().filter(|one| **one != chat.own);
+        ReturnWait {
+            name: shown(&ask.request.root),
+            late: late.map(shown).collect(),
+        }
+    };
+    let all = chat.returns.iter().map(wait);
+    all.filter(|one| !one.late.is_empty()).collect()
 }
 
 fn step(conn: &Connection, chat: &Chat, ask: &ReturnAsk) -> Result<Step> {

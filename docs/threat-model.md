@@ -624,8 +624,11 @@ defines the selected architecture. no push implementation is present yet.
   device holds the roots and the key that opens the copy, as each primary.
   the chats that only the copy has stay in its later copies. a chat that
   the person left before the loss can be among them: a return into it is
-  refused, as the person is no member. with no words, a new recovery key
-  needs a consent to the loss, as it drops the only copy of the old roots.
+  refused, as the person is no member. a chat that the person deleted only
+  on this device (`delete_here`) can be among them too. a return into it is
+  not refused, as the person is still a member there, so a later restore
+  can bring such a chat back. with no words, a new recovery key needs a
+  consent to the loss, as it drops the only copy of the old roots.
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,
   `a_peer_manager_rotates_after_a_device_removal`,

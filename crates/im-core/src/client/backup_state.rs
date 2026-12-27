@@ -140,6 +140,9 @@ pub struct BackupView {
     /// This primary took the role from a lost one: the words of the
     /// recovery key give it the root keys of the chats.
     pub words_needed: bool,
+    /// The live chats whose root key is not on this primary: a file with
+    /// a new recovery key cannot bring them back.
+    pub without_root: usize,
 }
 
 /// True also when the clock went back behind `at`.
@@ -613,6 +616,12 @@ impl Client {
         let words_needed = primary.is_none()
             && state.replaced_at.is_none()
             && backup.is_locked();
+        let without_root =
+            if primary.is_none() && state.replaced_at.is_none() {
+                self.vault.read(|conn| Ok(without_root(conn, &state)))?
+            } else {
+                0
+            };
         // the first chat makes the profile worth a backup
         let chat = state.chats.iter().any(|chat| {
             !chat.saved
@@ -649,6 +658,7 @@ impl Client {
                     || backup.copy_waits(now)),
             stale: backup.stale,
             words_needed,
+            without_root,
             folder: backup.folder,
         })
     }

@@ -72,9 +72,14 @@ fn only_a_request_with_a_time_needs_a_pass() {
 }
 
 #[test]
-fn the_names_have_no_own_and_no_second_one() {
-    let mut waiting = chat(vec![ask(1, &[0, 1]), ask(2, &[1])]);
-    assert_eq!(waits(&waiting).len(), 1);
+fn each_wait_names_the_others_only() {
+    let asks = vec![ask(1, &[0, 3]), ask(2, &[3]), ask(4, &[0])];
+    let mut waiting = chat(asks);
+    let late = |chat: &Chat| {
+        waits(chat).iter().map(|one| one.late.len()).collect::<Vec<_>>()
+    };
+    // the own old client gives no line
+    assert_eq!(late(&waiting), [1, 1]);
     waiting.departing = true;
     assert!(waits(&waiting).is_empty());
 }

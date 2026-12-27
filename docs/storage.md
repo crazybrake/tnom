@@ -302,7 +302,15 @@ copy also writes in the same transaction:
 - each root key in the store of the MLS keys, where the root of a live chat
   is too;
 - the `backup` record with the keys of the typed words, the copy, and
-  `stale`, because the lost device knew the archive key.
+  `stale`, because the lost device knew the archive key;
+- for each chat of the copy with no entry in the archive, a row in
+  `restored/list` with `empty` (default: false), the label `Chat`, and no
+  history. it shows the return, and its removal ends the return. it tells
+  nothing about the chat, so the join does not read it, and no archive
+  takes it;
+- the record `return_guide` with `true`: the guide of the restore opens at
+  each start until the person closes it (`Client::close_guide`), and then
+  the record is `false`.
 
 ### the returns
 

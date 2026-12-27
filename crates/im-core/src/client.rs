@@ -505,9 +505,9 @@ pub struct ChatView {
     pub asks: Vec<AskView>,
     /// The other person of a direct chat, to ask or offer access.
     pub peer_access: Option<PeerAccess>,
-    /// The names of the persons that must update their client before a
-    /// person that lost all devices can come back.
-    pub return_waits: Vec<String>,
+    /// The persons that lost all devices and wait for an old client of
+    /// another member.
+    pub return_waits: Vec<ReturnWait>,
     /// This client comes back into the chat with a restored backup.
     pub returning: Option<ReturnState>,
     /// This client came back into a group, and no known person but the
@@ -610,6 +610,21 @@ pub struct Snapshot {
     pub history: Option<HistoryView>,
     /// A warning shows before a code goes into a chat (the default).
     pub code_warning: bool,
+    /// The chats of a restore that wait for a member to come online.
+    pub returning: usize,
+    /// The person came back on another device: this one is an old one.
+    pub replaced: bool,
+    /// The guide of a restore: none with no restore that brought keys;
+    /// true until the person closes it.
+    pub guide: Option<bool>,
+}
+
+/// A person that cannot come back into a chat yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnWait {
+    pub name: String,
+    /// The members that must update their client first.
+    pub late: Vec<String>,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -2585,6 +2600,9 @@ impl Client {
                 .clone()
                 .filter(|id| state.chats.iter().any(|c| &c.id == id)),
             code_warning: state.code_warning,
+            returning: self.returning()?,
+            replaced: state.replaced_at.is_some(),
+            guide: self.guide()?,
         })
     }
 }

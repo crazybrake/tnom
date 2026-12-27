@@ -275,6 +275,8 @@ impl Client {
         let restored = self.vault.read(|conn| {
             restore::list(conn)?
                 .into_iter()
+                // the copy brings such a chat into the next file too
+                .filter(|one| !one.empty)
                 .map(|one| {
                     Ok((one.chat, restore::history(conn, &one.id)?))
                 })

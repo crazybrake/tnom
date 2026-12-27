@@ -52,6 +52,34 @@ fn a_file_of_part_1_gives_the_history_only() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn the_guide_waits_until_the_person_closes_it() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Pair { alice, mut bob, .. } = pair(&fixture)?;
+    assert_eq!(alice.snapshot()?.guide, None);
+    let file = file_of(&alice)?;
+    drop(alice);
+    let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
+    let snapshot = back.snapshot()?;
+    assert!(snapshot.guide == Some(true) && !snapshot.replaced);
+    assert_eq!(snapshot.returning, 1);
+    // the chats are back, and the person did not read it yet
+    sync_all(&mut [&mut back, &mut bob])?;
+    let snapshot = back.snapshot()?;
+    assert_eq!(snapshot.guide, Some(true));
+    assert_eq!(snapshot.returning, 0);
+    drop(back);
+    let mut back = fixture.reopen("new")?;
+    assert_eq!(back.snapshot()?.guide, Some(true));
+    back.close_guide()?;
+    assert_eq!(back.snapshot()?.guide, Some(false));
+    drop(back);
+    let back = fixture.reopen("new")?;
+    assert_eq!(back.snapshot()?.guide, Some(false));
+    Ok(())
+}
+
 /// All record keys of a vault.
 fn records(vault: &mut Vault) -> Result<Vec<String>> {
     vault.transaction(|conn| im_core::vault::record_keys(conn, ""))

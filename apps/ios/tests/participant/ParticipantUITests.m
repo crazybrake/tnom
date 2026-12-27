@@ -45,6 +45,8 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
         self.app.launchArguments = [self.name containsString:@"Leave"]
             ? @[@"--group", @"--can-leave"] : @[@"--group"];
     }
+    if ([self.name containsString:@"Unproved"])
+        self.app.launchArguments = @[@"--unproved"];
     [self.app launch];
     [self.app.buttons[@"Open Amy"] tap];
     NSString *title =
@@ -689,6 +691,24 @@ static NSString *ServerElement(NSString *prefix, unsigned char value) {
         waitForExistenceWithTimeout:3]);
     [self.app.alerts.buttons[@"Cancel"] tap];
     XCTAssertTrue(self.app.navigationBars[@"Participant"].exists);
+}
+- (void)testUnprovedRemovalAsksASecondTime {
+    XCUIElement *remove = self.app.cells[@"participant-remove"];
+    XCUIElement *anyway = self.app.alerts.buttons[@"Remove anyway"];
+    XCUIElement *text = self.app.alerts.staticTexts[
+        @"This group is not confirmed yet"];
+    [remove tap]; [self.app.alerts.buttons[@"Remove"] tap];
+    XCTAssertTrue([anyway waitForExistenceWithTimeout:3]);
+    XCTAssertTrue(text.exists);
+    [self capture:@"Unproved removal"];
+    [self.app.alerts.buttons[@"Cancel"] tap];
+    XCTAssertFalse(self.app.staticTexts[@"Removal sent"].exists);
+    // the next removal asks from the start
+    [remove tap]; [self.app.alerts.buttons[@"Remove"] tap];
+    XCTAssertTrue([anyway waitForExistenceWithTimeout:3]);
+    [anyway tap];
+    XCTAssertTrue([self.app.staticTexts[@"Removal sent"]
+        waitForExistenceWithTimeout:3]);
 }
 - (void)testOwnershipTransferRequiresConfirmation {
     [self.app.cells[@"participant-role"] tap];

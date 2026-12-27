@@ -13,9 +13,17 @@ static const NSUInteger WordCount = 24;
 @implementation ImBackupPage
 - (void)prepareControls {
     [super prepareControls];
-    if ([self.kind isEqual:@"backup-check"])
+    BOOL old = [self.kind isEqual:@"backup-old"];
+    if (old || [self.kind isEqual:@"backup-check"]) {
         self.words = [self field:@"settings-backup-words"
-            placeholder:@"Three words" secure:NO];
+            placeholder:old ? @"24 words" : @"Three words" secure:NO];
+        // no keyboard keeps or checks a word
+        self.words.spellCheckingType = UITextSpellCheckingTypeNo;
+        self.words.inlinePredictionType = UITextInlinePredictionTypeNo;
+    }
+    if (old) self.title = [self state:@"words_title"];
+    if ([self.kind isEqual:@"backup-guide"])
+        self.title = [self shown:@"guide"][@"title"];
     if ([self.kind isEqual:@"backup-words"]) {
         self.wordsImage = [UIImageView new];
         self.wordsImage.contentMode = UIViewContentModeScaleAspectFit;
@@ -29,10 +37,15 @@ static const NSUInteger WordCount = 24;
     id value = self.backup[key];
     return value == NSNull.null ? nil : value;
 }
+- (id)shown:(NSString *)key {
+    id value = self.owner.data[key];
+    return value == NSNull.null ? nil : value;
+}
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     if (!self.isMovingFromParentViewController) return;
-    if (!self.done && ![self.kind isEqual:@"backup"])
+    if (!self.done && [@[@"backup-words", @"backup-check", @"backup-old"]
+        containsObject:self.kind])
         [self.owner run:@{@"op":@"backup_cancel"}];
     if (self.sharing) [self finishShare:NO];
     [self clearSensitiveContent];
@@ -73,10 +86,7 @@ static const NSUInteger WordCount = 24;
         NSArray *words = [self newWords];
         if (!words) return @[];
         [rows addObject:@{@"id":@"settings-backup-paper",
-            @"title":@"Write these 24 words on paper, in this order. "
-                @"They show only once.",
-            @"detail":@"Who has them and a backup file can read all your "
-                @"messages. Keep them apart from the file."}];
+            @"title":[self state:@"write_down"] ?: @""}];
         NSUInteger half = WordCount / 2;
         for (NSUInteger n = 0; n < half; ++n)
             [rows addObject:@{@"id":[NSString stringWithFormat:
@@ -104,6 +114,34 @@ static const NSUInteger WordCount = 24;
             title:@"Continue" run:^{ [weakSelf submitWords]; }]];
         return rows;
     }
+    if ([self.kind isEqual:@"backup-old"]) {
+        NSString *wrong = [self state:@"roots_error"];
+        [rows addObject:@{@"id":@"settings-backup-needed",
+            @"title":[self state:@"words_text"] ?: @""}];
+        [rows addObject:@{@"id":@"settings-backup-field", @"title":@"",
+            @"field":self.words}];
+        if (wrong) [rows addObject:@{@"id":@"settings-backup-wrong",
+            @"title":wrong, @"wrong":@YES}];
+        [rows addObject:[self action:@"settings-backup-send"
+            title:@"Continue" run:^{ [weakSelf submitWords]; }]];
+        [rows addObject:[self action:@"settings-backup-lost"
+            title:[self state:@"words_lost"] ?: @""
+            run:^{ [weakSelf lostWords]; }]];
+        return rows;
+    }
+    if ([self.kind isEqual:@"backup-guide"]) {
+        for (NSString *line in [self shown:@"guide"][@"lines"])
+            [rows addObject:@{@"id":[NSString stringWithFormat:
+                @"settings-guide-%lu", (unsigned long)rows.count],
+                @"title":line}];
+        return rows;
+    }
+    for (NSString *key in @[@"replaced_text", @"return_text"])
+        if ([self shown:key]) [rows addObject:@{@"title":[self shown:key],
+            @"id":[@"settings-backup-" stringByAppendingString:key]}];
+    if ([self shown:@"guide"]) [rows addObject:@{
+        @"id":@"settings-backup-guide", @"push":@"backup-guide",
+        @"title":[self shown:@"guide"][@"title"]}];
     BOOL key = [[self state:@"key"] boolValue];
     [rows addObject:@{@"id":@"settings-backup-state",
         @"title":[self state:@"key_text"] ?: @"",
@@ -112,6 +150,14 @@ static const NSUInteger WordCount = 24;
         @"detail":@"A backup brings your messages back after you lose "
             @"your devices. A copy of the phone in iCloud holds no tnom "
             @"profile."}];
+    for (NSString *note in [self state:@"notes"])
+        [rows addObject:@{@"id":[NSString stringWithFormat:
+            @"settings-backup-note-%lu", (unsigned long)rows.count],
+            @"title":note}];
+    if ([self state:@"words_text"])
+        [rows addObject:[self action:@"settings-backup-old"
+            title:[self state:@"words_action"] ?: @""
+            run:^{ [weakSelf typeOldWords]; }]];
     if ([[self state:@"can_make"] boolValue])
         [rows addObject:[self action:@"settings-backup-key"
             title:key ? @"New recovery key" : @"Make a recovery key"
@@ -150,7 +196,8 @@ static const NSUInteger WordCount = 24;
         cell.accessoryView = self.wordsImage;
         cell.isAccessibilityElement = NO;
     }
-    if (!row[@"button"] && !row[@"field"])
+    if (row[@"wrong"]) cell.textLabel.textColor = UIColor.systemRedColor;
+    if (!row[@"button"] && !row[@"field"] && !row[@"push"])
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
 }
 - (CGFloat)tableView:(UITableView *)tableView
@@ -161,8 +208,45 @@ static const NSUInteger WordCount = 24;
     return [super tableView:tableView heightForRowAtIndexPath:path];
 }
 - (void)makeKey {
-    if ([self.owner run:@{@"op":@"backup_key"}] && [self state:@"asked"])
-        [self.owner show:@"backup-words"];
+    if (![self.owner run:@{@"op":@"backup_key"}]) return;
+    NSString *panel = [self state:@"panel"];
+    if ([panel isEqual:@"words"]) [self.owner show:@"backup-old"];
+    else if ([panel isEqual:@"loss"]) [self askLoss];
+    else if ([self state:@"asked"]) [self.owner show:@"backup-words"];
+}
+- (void)lostWords {
+    self.words.text = @"";
+    [self.words.undoManager removeAllActions];
+    if ([self.owner run:@{@"op":@"backup_lost"}] &&
+        [[self state:@"panel"] isEqual:@"loss"]) [self askLoss];
+}
+// The core names the loss; only the yes to this question accepts it.
+- (void)askLoss {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:[self state:@"words_title"]
+        message:[self state:@"loss_text"]
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak ImBackupPage *weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+        style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            [weakSelf.owner run:@{@"op":@"backup_cancel"}];
+        }]];
+    [alert addAction:[UIAlertAction
+        actionWithTitle:[self state:@"loss_action"]
+        style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *action) { [weakSelf acceptLoss]; }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)acceptLoss {
+    BOOL old = [self.kind isEqual:@"backup-old"];
+    // the page goes, and the new key stays
+    self.done = old;
+    [self.owner run:@{@"op":@"backup_accept_loss"}];
+    if (![self state:@"asked"]) {
+        self.done = NO;
+        [self refresh];
+    } else if (old) [self.owner replaceDevicePage:@"backup-words"];
+    else [self.owner show:@"backup-words"];
 }
 - (void)written {
     self.done = YES;
@@ -172,12 +256,19 @@ static const NSUInteger WordCount = 24;
 }
 - (void)submitWords {
     if (self.done) return;
+    BOOL old = [self.kind isEqual:@"backup-old"];
+    if (old && [[self state:@"roots_pending"] boolValue]) return;
     NSMutableData *data = [[self.words.text ?: @"" dataUsingEncoding:
         NSUTF8StringEncoding] mutableCopy];
-    self.done = im_ios_settings_recovery(self.owner.token, data.bytes,
-        data.length);
+    BOOL taken = old
+        ? im_ios_settings_old_words(self.owner.token, data.bytes,
+            data.length)
+        : im_ios_settings_recovery(self.owner.token, data.bytes,
+            data.length);
     [data resetBytesInRange:NSMakeRange(0, data.length)];
-    self.words.text = @"";
+    // of 24 words one can be wrong: they stay for a change
+    if (!old || taken) self.words.text = @"";
+    self.done = taken && !old;
     [self.words.undoManager removeAllActions];
     [self.owner poll];
     if (!self.done) return;
@@ -202,8 +293,20 @@ static const NSUInteger WordCount = 24;
     self.presented = NO;
     [self.owner run:@{@"op":@"backup_sent", @"sent":@(sent)}];
 }
+// The form of the old words closes when the core has their keys.
+- (void)closeOldWords {
+    if (self.done || ![self.kind isEqual:@"backup-old"] ||
+        !self.owner.isShowing || [self state:@"panel"]) return;
+    if (self.navigationController.topViewController != self) return;
+    self.done = YES;
+    [self clearSensitiveContent];
+    [self.view endEditing:YES];
+    [self.navigationController popViewControllerAnimated:
+        !UIAccessibilityIsReduceMotionEnabled()];
+}
 - (void)refresh {
     [super refresh];
+    [self closeOldWords];
     if (!self.sharing) return;
     if ([self state:@"failed"]) { self.sharing = NO; return; }
     NSString *file = [self state:@"file"];

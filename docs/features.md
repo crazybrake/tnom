@@ -2243,15 +2243,20 @@ protocol, stored state, or live acceptance marks.
   `im-gui/src/views/comeback.rs` (the guide, the status line, the old
   words, the loss), `model/banners.rs` (`Banner::Return`), `model/chats.rs`
   (the text of a row with no messages), and `group_info.rs`
-  (`remove_sheet`). `AppState::removal_question` keeps the question of a
-  removal in a sheet, and `roots_error` the error of the form of the words.
-  rules: a removal in a group with no proof asks one time; the yes ends
-  with the next action. a chat with `Problem::Replaced` takes no text, and
-  a newer chat of the same profile does. `Snapshot.replaced` gives one
-  notice in each open session. `Event::Backup` with
-  `BackupView.destroy_old` gives the word to destroy the old files. after a
-  key with a loss, `BackupView.keep_old` stays for each later key and gives
-  `KEEP_OLD` in its place. tests:
+  (`remove_sheet`). the iPhone uses these views for the list, the chat, the
+  guide, and the form of a restore; its Settings get the rest from
+  `native_settings/codec.rs` (`returning`, `replaced`, `guide`,
+  `backup.panel`, `SettingsPresentation::old_words`) into `Backup.m`, and
+  its native Info has `return_line` and `remove_question` (action 14 is
+  Cancel; `Participant.m`, `askRemovalAgain`). `AppState::removal_question`
+  keeps the question of a removal in a sheet, and `roots_error` the error
+  of the form of the words. rules: a removal in a group with no proof asks
+  one time; the yes ends with the next action. a chat with
+  `Problem::Replaced` takes no text, and a newer chat of the same profile
+  does. `Snapshot.replaced` gives one notice in each open session.
+  `Event::Backup` with `BackupView.destroy_old` gives the word to destroy
+  the old files. after a key with a loss, `BackupView.keep_old` stays for
+  each later key and gives `KEEP_OLD` in its place. tests:
   `the_old_files_go_after_the_first_file_with_the_new_key`,
   `a_restore_still_keeps_the_files_of_before_a_loss`
   (`im-evidence/tests/backup.rs`),
@@ -2272,6 +2277,15 @@ protocol, stored state, or live acceptance marks.
   `the_words_field_shows_when_roots_are_missing`,
   `lost_words_ask_before_a_new_key` (`im-gui`, `views/comeback.rs`),
   `the_restore_form_warns_about_the_other_devices` (`views/root.rs`),
+  `the_snapshot_carries_the_return_and_its_guide`,
+  `the_backup_page_takes_the_old_words`,
+  `lost_words_ask_before_a_key_with_a_loss` (`native_settings/codec.rs`),
+  `a_native_removal_in_an_unproved_group_asks_first`,
+  `a_native_chat_carries_its_return_line` (`views/root/participant.rs`),
+  `the_phone_reminds_after_a_new_chat` (`views/backup.rs`),
+  `testTheBackupPageTakesTheOldWords`,
+  `testLostWordsNameTheLossBeforeANewKey` (`SettingsContractTests.m`),
+  `testUnprovedRemovalAsksASecondTime` (`ParticipantUITests.m`),
   `the_guide_fits_and_scrolls`, `the_request_for_the_words_stays`
   (`im-tui/tests/screen.rs`). the screens of the Mac and the iPhone are
   open.

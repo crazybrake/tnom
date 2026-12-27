@@ -584,6 +584,27 @@ pub unsafe extern "C" fn im_ios_settings_recovery(
     .unwrap_or(false)
 }
 
+/// The 24 words of a lost primary. True when the worker has them.
+#[no_mangle]
+pub unsafe extern "C" fn im_ios_settings_old_words(
+    token: u64,
+    input: *const u8,
+    length: usize,
+) -> bool {
+    if input.is_null() || length > MAX_REQUEST {
+        return false;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(input, length) };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let words = zeroize::Zeroizing::new(text.to_owned());
+    with_settings(token, true, |settings, session| {
+        settings.old_words(session, words)
+    })
+    .unwrap_or(false)
+}
+
 #[no_mangle]
 pub extern "C" fn im_ios_settings_cancel_authorization(token: u64) {
     update(|cx| {

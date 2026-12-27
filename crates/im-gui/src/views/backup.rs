@@ -562,4 +562,20 @@ pub(super) mod tests {
         change(&bridge, cx, |state| state.backup.key = true);
         assert!(cx.debug_bounds("backup-folder").is_some());
     }
+
+    /// The core counts a new chat into `remind`; the phone adds nothing.
+    #[gpui::test]
+    fn the_phone_reminds_after_a_new_chat(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let (_, bridge, cx) = setup(cx);
+        change(&bridge, cx, |state| state.backup.key = true);
+        assert!(cx.debug_bounds("backup-bar").is_none());
+        change(&bridge, cx, |state| state.backup.remind = true);
+        let shown = bridge.read_with(cx, |b, _| bar(&b.session.state));
+        assert_eq!(shown.unwrap().text, recovery::REMIND);
+        click(cx, "backup-next");
+        assert!(bridge.read_with(cx, |b, _| b.backup_requested));
+        change(&bridge, cx, |state| state.backup.remind = false);
+        assert!(cx.debug_bounds("backup-bar").is_none());
+    }
 }

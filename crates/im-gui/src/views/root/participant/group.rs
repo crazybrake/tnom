@@ -161,15 +161,23 @@ impl NativeParticipant {
             "",
             None,
         ));
+        let count = format!(
+            "{} members · {}",
+            chat.members.len(),
+            chat.role.map(role_label).unwrap_or("member")
+        );
+        let line = im_app::recovery::return_line(chat);
+        let detail = match &line {
+            Some(line) => format!("{line}\n{count}"),
+            None => count,
+        };
         let mut sections = vec![
             section(
                 "",
                 vec![json!({
                     "code": 0,
                     "title": im_app::text::clean_text(&chat.label),
-                    "detail": format!("{} members · {}",
-                        chat.members.len(),
-                        chat.role.map(role_label).unwrap_or("member")),
+                    "detail": detail,
                     "header": true,
                 })],
             ),
@@ -362,7 +370,8 @@ impl NativeParticipant {
             Panel::Invitation(code) => Some(code.as_str()),
             _ => None,
         };
-        let data = json!({"sections": sections, "members": members,
+        let data = json!({"return_line": line,
+            "sections": sections, "members": members,
             "invites": invites, "requests": requests,
             "rights": [section("Admin rights", rights)],
             "title": chat.title, "own_name": chat.own_name,

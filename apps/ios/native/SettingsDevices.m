@@ -185,6 +185,10 @@ UIImage *ImQRImage(NSString *text) {
         [rows addObject:@{@"id":@"settings-add-device",
             @"title":@"Add a device",
             @"detail":Present(data,@"link_problem") ?: @""}];
+        if (Present(data[@"backup"],@"words_text"))
+            [rows addObject:[self action:@"settings-backup-old"
+                title:Present(data[@"backup"],@"words_action") ?: @""
+                run:^{ [weakSelf typeOldWords]; }]];
         if ([data[@"can_join"] boolValue])
             [rows addObject:@{@"id":@"settings-join-device",
                 @"title":@"Link to my other device"}];
@@ -233,6 +237,10 @@ UIImage *ImQRImage(NSString *text) {
         }
     }
     return rows;
+}
+- (void)typeOldWords {
+    if ([self.owner run:@{@"op":@"backup_old"}])
+        [self.owner show:@"backup-old"];
 }
 - (void)addConfirmation:(NSMutableArray *)rows {
     NSDictionary *confirmation = Present(self.owner.data,@"confirmation");

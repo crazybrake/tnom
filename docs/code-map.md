@@ -454,7 +454,8 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   source-aware Back navigation, and lock dismissal.
 - [Backup page](../apps/ios/native/Backup.m) and
   [interface](../apps/ios/native/Backup.h): the words of a recovery key,
-  their check, the share sheet
+  their check, the words of a lost primary, the question before a loss, the
+  guide of a restore, the share sheet
 - [Settings Devices](../apps/ios/native/SettingsDevices.m) and
   [interface](../apps/ios/native/SettingsDevices.h): device identity,
   password/biometric forms, expiring QR, SAS, history, and transfers.

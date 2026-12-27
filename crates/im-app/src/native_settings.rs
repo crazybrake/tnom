@@ -158,6 +158,11 @@ pub enum BackupStep {
     Start,
     Written,
     Check(Zeroizing<String>),
+    /// The form for the words of a lost primary, and its answers.
+    OldWords,
+    TakeRoots(Zeroizing<String>),
+    Lost,
+    AcceptLoss,
     Cancel,
     Share(std::path::PathBuf),
     Sent(bool),
@@ -181,6 +186,10 @@ fn link_problem(session: &Session) -> Option<String> {
     }
     if snapshot.devices.len() >= im_core::group::device::MAX_DEVICES {
         return Some("You have the maximum number of devices".into());
+    }
+    // it cannot add a device to the old chats before that
+    if state.backup.words_needed {
+        return Some(crate::recovery::WORDS_NEEDED.into());
     }
     onboard::link_elsewhere(&snapshot.devices)
 }
@@ -385,6 +394,13 @@ impl SettingsFlow {
             .as_ref()
             .filter(|_| matches!(view.panel, Panel::RecoveryKey))
     }
+    /// The panel of the open page, not of another view.
+    pub(crate) fn panel<'a>(
+        &self,
+        session: &'a Session,
+    ) -> Option<&'a Panel> {
+        Some(&session.state.view_of(self.view)?.panel)
+    }
     /// The places of the asked words, while they are asked.
     pub fn recovery_asked(&self, session: &Session) -> Option<[usize; 3]> {
         self.key_form(session).map(crate::recovery::KeyForm::asked)
@@ -400,6 +416,13 @@ impl SettingsFlow {
                 return;
             }
             BackupStep::Check(words) => Action::RecoveryWords(words),
+            BackupStep::OldWords => Action::StartTakeRoots,
+            BackupStep::TakeRoots(words) => Action::TakeRoots(words),
+            BackupStep::Lost => Action::LostWords,
+            BackupStep::AcceptLoss => {
+                self.words_written = false;
+                Action::AcceptLoss
+            }
             BackupStep::Cancel => Action::ClosePanel,
             BackupStep::Share(directory) => Action::ShareBackup(directory),
             BackupStep::Sent(sent) => Action::BackupSent(sent),

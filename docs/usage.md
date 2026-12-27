@@ -529,8 +529,13 @@ the temporary file goes in each case. a reminder comes when the last backup
 of all own devices is older than a week or a new chat came after it.
 "Restore from a backup" is on the first screen of a new profile. a copy of
 the phone in iCloud or in Finder holds no tnom profile, so it does not
-replace a backup. see
-[backup and restore](#backup-and-restore).
+replace a backup. after a restore the sheet "What happens now" opens; the
+line `Coming back to N chats` above the chats and the row on the page
+Backup show it again. when the old words are missing, the pages Backup and
+Devices offer "Type the 24 words", and "I lost the words" there names the
+loss before a new key. the first press on Remove in a group that is not
+confirmed removes nobody: a second question says why and has the button
+"Remove anyway". see [backup and restore](#backup-and-restore).
 
 ## Tor
 
@@ -598,9 +603,8 @@ server: see [a tnom server in the Tor network](tor-server.md).
 a backup is a file with your chats and their messages, and a sealed copy of
 your chat keys and server access, which only the 24 words open. after the
 loss of all your devices it brings the history back, and then tnom returns
-to your chats by itself. the terminal and the Mac show this return; the
-iPhone does the same work, but not each of its screens shows it yet. the
-format is in
+to your chats by itself. all three clients show this return. the format is
+in
 [storage.md](storage.md#archive-of-a-profile).
 
 1. make a recovery key on your main device: `/backup key`. it shows 24

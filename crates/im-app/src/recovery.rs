@@ -101,6 +101,9 @@ pub const OLD_MESSAGES_ONLY: &str =
      a new invitation.";
 /// After the first file with a key that took the place of an old one.
 pub const DESTROY_OLD: &str = "Destroy the old files and the old words";
+/// In its place after a key that lost chats, for good.
+pub const KEEP_OLD: &str =
+    "Keep the old files and words: they can hold more chats";
 /// What a backup cannot do, where a person sets it up.
 pub const LIMITS: &str =
     "A chat comes back when another member is online; a chat newer than \
@@ -310,7 +313,9 @@ pub fn key_text(view: &BackupView) -> String {
 /// a backup cannot do.
 pub fn page(view: &BackupView, now: u64) -> Vec<String> {
     let mut page = lines(view, now);
-    if view.destroy_old {
+    if view.keep_old {
+        page.push(KEEP_OLD.to_owned());
+    } else if view.destroy_old {
         page.push(DESTROY_OLD.to_owned());
     }
     page.push(LIMITS.to_owned());

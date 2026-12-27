@@ -515,10 +515,41 @@ fn the_old_files_go_after_the_first_file_with_the_new_key() -> Result<()> {
     assert!(old(&alice)?);
     alice.archive_written(&key(8).keys().id, at + 1, None)?;
     assert!(!old(&alice)?, "one time");
-    // after a loss the old files are the only way to some chats
+    // after a loss the old files are the only way to some chats, also
+    // when later keys lose nothing
+    assert!(!alice.backup_view_at(at)?.keep_old);
     alice.set_recovery_key_with_loss(&key(9))?;
-    alice.archive_written(&key(9).keys().id, at + 2, None)?;
-    assert!(!old(&alice)?);
+    for (number, byte) in [(2, 9), (3, 10), (4, 11)] {
+        if byte > 9 {
+            alice.set_recovery_key(&key(byte))?;
+        }
+        alice.archive_written(&key(byte).keys().id, at + number, None)?;
+        assert!(!old(&alice)?, "key {byte}");
+        assert!(alice.backup_view_at(at)?.keep_old, "key {byte}");
+        drop(alice);
+        alice = fixture.reopen("a")?;
+    }
+    Ok(())
+}
+
+/// The words of a key with a loss open a copy that knows of the loss.
+#[test]
+fn a_restore_still_keeps_the_files_of_before_a_loss() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, ..) = fixture.pair()?;
+    alice.set_recovery_key(&key(7))?;
+    alice.set_recovery_key_with_loss(&key(8))?;
+    let job = alice.archive_job(alice.backup_keys()?.unwrap())?;
+    let file = job.write(Vec::new())?;
+    drop(alice);
+    let mut vault = new_vault(&fixture, "new")?;
+    assert!(restore(&mut vault, &file[..], &key(8))?.profile);
+    let mut client = Client::open(vault, fixture.connector())?;
+    assert!(client.backup_view()?.keep_old);
+    client.set_recovery_key(&key(9))?;
+    client.archive_written(&key(9).keys().id, unix_now(), None)?;
+    let view = client.backup_view()?;
+    assert!(view.keep_old && !view.destroy_old);
     Ok(())
 }
 

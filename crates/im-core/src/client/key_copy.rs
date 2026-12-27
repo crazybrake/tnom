@@ -29,6 +29,10 @@ pub(super) struct KeyCopy {
     /// The server of the self group is the first.
     pub servers: Vec<CopiedServer>,
     pub chats: Vec<CopiedChat>,
+    /// A key was made with a loss: files older than it can have more
+    /// chats than this copy.
+    #[serde(default)]
+    pub keep_old: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -209,7 +213,7 @@ impl KeyCopy {
             .filter(|one| seen.insert(one.gid.data().to_vec()))
             .take(MAX_CHATS)
             .collect();
-        Ok(Self { servers, chats })
+        Ok(Self { servers, chats, keep_old: false })
     }
 
     /// Seals the copy with the key of the roots: a random nonce, then
@@ -317,6 +321,7 @@ mod tests {
         KeyCopy {
             servers: (0..8).map(server).collect(),
             chats: chats.collect(),
+            keep_old: true,
         }
     }
 

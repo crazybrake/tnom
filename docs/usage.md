@@ -617,7 +617,11 @@ does not open the old files: keep the old words as long as you keep them.
 after you remove a device, make a new key, as the removed device knows the
 old one. destroy the old files and the old words after the first file with
 the new key is written, not before: the client then says
-`Destroy the old files and the old words`.
+`Destroy the old files and the old words`. one exception: when a key was
+made with a loss (below), the older files can be the only way back to some
+chats. the page of the backups then says
+`Keep the old files and words: they can hold more chats`, also after each
+later new key.
 
 when you removed a lost main device, the device that took its place does
 not have the keys of the old chats. a line stays on its screen until you

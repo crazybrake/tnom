@@ -591,6 +591,24 @@ fn the_first_file_with_a_new_key_says_what_to_destroy() {
 }
 
 #[test]
+fn after_a_loss_the_page_says_to_keep_the_old_files() {
+    use im_core::client::BackupView;
+    let mut state = open(vec![chat("a", "bob")]);
+    let old =
+        BackupView { key: true, keep_old: true, ..Default::default() };
+    state.apply(Event::Backup(old.clone()));
+    let has = |state: &AppState, text| {
+        state.backup_page().iter().any(|line| line == text)
+    };
+    assert!(has(&state, recovery::KEEP_OLD));
+    // the two texts never stand together
+    state.apply(Event::Backup(BackupView { destroy_old: true, ..old }));
+    assert!(has(&state, recovery::KEEP_OLD));
+    assert!(!has(&state, recovery::DESTROY_OLD));
+    assert!(!notice(&state).contains(recovery::DESTROY_OLD));
+}
+
+#[test]
 fn a_recovery_key_works_after_the_three_words() {
     let mut state = open(vec![chat("a", "bob")]);
     assert!(state.dispatch(Action::StartRecoveryKey).is_empty());

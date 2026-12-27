@@ -63,6 +63,8 @@ struct BackupState {
     replaces: bool,
     /// The last file of this device ended `replaces`.
     destroy_old: bool,
+    /// A key of the person was made with a loss. No later key ends it.
+    keep_old: bool,
 }
 
 impl BackupState {
@@ -75,6 +77,7 @@ impl BackupState {
             copy: self.copy.filter(|copy| copy.id == keys.id),
             keys: Some(keys),
             folder: self.folder,
+            keep_old: self.keep_old,
             ..Self::default()
         }
     }
@@ -151,6 +154,9 @@ pub struct BackupView {
     /// The last file of this device is the first one with a key that
     /// took the place of an old one: the old files can go now.
     pub destroy_old: bool,
+    /// A key was made with a loss: the files of before it can be the
+    /// only way back to some chats.
+    pub keep_old: bool,
 }
 
 /// True also when the clock went back behind `at`.
@@ -262,11 +268,13 @@ pub(super) fn restored(
     state: &State,
     keys: BackupKeys,
     copy: SealedCopy,
+    keep_old: bool,
 ) -> Result<()> {
     let backup = BackupState {
         keys: Some(keys),
         stale: true,
         copy: Some(copy),
+        keep_old,
         chats: chat_ids(state),
         ..BackupState::default()
     };
@@ -341,7 +349,9 @@ fn make_copy(
     // clock of the primary went back
     let last = backup.copy.as_ref().map(|copy| copy.at);
     let at = last.map_or(now, |last| now.max(last.saturating_add(1)));
-    let copy = KeyCopy::of(conn, state)?.seal(keys, at)?;
+    let mut copy = KeyCopy::of(conn, state)?;
+    copy.keep_old = backup.keep_old;
+    let copy = copy.seal(keys, at)?;
     backup.copy = Some(copy);
     backup.copy_at = Some(now);
     backup.copy_of = Some(print);
@@ -475,8 +485,10 @@ impl Client {
                     && without_root(conn, &state) == 0,
                 DeviceProblem::NoRoots
             );
-            let replaces = old.keys.is_some() && !loss;
+            let keep_old = old.keep_old || loss;
+            let replaces = old.keys.is_some() && !keep_old;
             let mut backup = old.with_keys(keys, &state);
+            backup.keep_old = keep_old;
             backup.replaces = replaces;
             make_copy(conn, &state, &mut backup, now()?)?;
             // each file with this key has the copy: it makes none due
@@ -501,7 +513,9 @@ impl Client {
             let mut backup = load(conn)?;
             let copy = backup.copy.as_ref();
             let copy = copy.ok_or(DeviceProblem::NoCopy)?;
-            let roots = copy.open(&keys)?.keep_roots(conn, &mut state)?;
+            let copy = copy.open(&keys)?;
+            backup.keep_old |= copy.keep_old;
+            let roots = copy.keep_roots(conn, &mut state)?;
             state.save(conn)?;
             backup.keys = Some(keys);
             // the next pass makes the copy of this device
@@ -671,6 +685,7 @@ impl Client {
             words_needed,
             without_root,
             destroy_old: backup.destroy_old,
+            keep_old: backup.keep_old,
             folder: backup.folder,
         })
     }

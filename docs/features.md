@@ -2244,9 +2244,16 @@ protocol, stored state, or live acceptance marks.
   `Problem::Replaced` takes no text, and a newer chat of the same profile
   does. `Snapshot.replaced` gives one notice in each open session.
   `Event::Backup` with `BackupView.destroy_old` gives the word to destroy
-  the old files. tests: `a_restore_with_keys_opens_the_client`,
-  `the_worker_takes_the_old_words` (`worker.rs`),
-  `the_guide_opens_once_after_a_restore`,
+  the old files. after a key with a loss, `BackupView.keep_old` stays for
+  each later key and gives `KEEP_OLD` in its place. tests:
+  `the_old_files_go_after_the_first_file_with_the_new_key`,
+  `a_restore_still_keeps_the_files_of_before_a_loss`
+  (`im-evidence/tests/backup.rs`),
+  `the_next_primary_keeps_the_files_of_before_a_loss`
+  (`comeback/old_devices.rs`),
+  `after_a_loss_the_page_says_to_keep_the_old_files`,
+  `a_restore_with_keys_opens_the_client`, `the_worker_takes_the_old_words`
+  (`worker.rs`), `the_guide_opens_once_after_a_restore`,
   `each_way_out_of_the_guide_closes_it`,
   `a_replaced_profile_has_no_composer`,
   `the_first_file_with_a_new_key_says_what_to_destroy`,

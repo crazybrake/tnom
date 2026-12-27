@@ -304,6 +304,25 @@ fn a_primary_with_no_roots_keeps_the_good_copy() -> Result<()> {
     Ok(())
 }
 
+/// The loss of a primary is known to the device that takes its place.
+#[test]
+fn the_next_primary_keeps_the_files_of_before_a_loss() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let mut two = two(&fixture)?;
+    two.alice.set_recovery_key_with_loss(&words(8))?;
+    let Two { alice, phone, bob, carol, .. } = &mut two;
+    settle(&mut [alice, phone, bob, carol])?;
+    let mut two = promoted_of(two)?;
+    let phone = &mut two.phone;
+    phone.take_roots(&words(8))?;
+    phone.set_recovery_key(&words(9))?;
+    phone.archive_written(&words(9).keys().id, 5, None)?;
+    let view = phone.backup_view()?;
+    assert!(view.keep_old && !view.destroy_old);
+    Ok(())
+}
+
 /// The first primary is lost before the phone got its last chat, the one
 /// with Dave. The phone has that chat in the copy only.
 fn with_a_chat_in_the_copy(

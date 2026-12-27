@@ -251,13 +251,16 @@ pub fn restore(
         let chats = list.len();
         let (mut returning, mut profile) = (0, false);
         if let Some((sealed, copy)) = copy {
+            let keep_old = copy.keep_old;
             let state = comeback::state_of(conn, copy)?;
             // servers with no access and no chat are no profile
             if !state.unfinished()? {
                 state.save(conn)?;
                 profile = true;
                 let keys = key.keys();
-                backup_state::restored(conn, &state, keys, sealed)?;
+                backup_state::restored(
+                    conn, &state, keys, sealed, keep_old,
+                )?;
                 returning = state.returning.len();
                 for back in &state.returning {
                     let same = |one: &RestoredChat| {

@@ -2162,6 +2162,7 @@ impl AppState {
                 // the first view of a session is no news
                 let first_file = self.backup_known
                     && view.destroy_old
+                    && !view.keep_old
                     && !self.backup.destroy_old;
                 self.backup_known = true;
                 self.backup = view;

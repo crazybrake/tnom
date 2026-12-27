@@ -179,7 +179,11 @@ this device wrote. it also holds the last sealed
 device, on the primary a hash of its content, the group IDs of the chats,
 and the time when the last new chat came. `replaces` says that the key took
 the place of an old one and no file has the new one yet; the first file
-turns it into `destroy_old`. it never holds the recovery key or its words.
+turns it into `destroy_old`. `keep_old` says that a key was made with a
+loss of chats: the older files can be the only way back to them, so no
+later key gives `replaces`, and the page of the backups says to keep the
+old files. the mark is also in the copy of the keys, so a restore and the
+next primary know it. the record never holds the recovery key or its words.
 
 a device writes an archive when its last one in the folder is 7 days old,
 or when a new copy of the keys came after it and it is at least one hour

@@ -214,8 +214,9 @@ privacy also depends on how you use tnom:
   who has both can read all your messages and write as you. keep the words
   on paper, apart from the file. with no words nobody can open the file.
   after you lose a device, make a new recovery key. when tnom has written a
-  file with the new key, destroy the old files and the old words. a message
-  that you delete later stays in the backups made before.
+  file with the new key, destroy the old files and the old words, if tnom
+  does not say to keep them: they can hold more chats. a message that you
+  delete later stays in the backups made before.
 - remember that a server can see traffic times and which chats a connection
   accesses, so its operator can link all your chats on that server, even
   through Tor. choose an operator that you trust with this. a server that

@@ -172,6 +172,7 @@ one new case in `rules.rs`, for groups and direct chats:
 
 - a direct chat whose peer lost all devices too: nobody can let the person
   in.
+- a group in which all others only read: a reader has no write token.
 - a chat where nobody else is, and a chat whose log the server removed
   after 8 weeks with no use.
 - a chat on a server that is gone. the other servers do not depend on it.

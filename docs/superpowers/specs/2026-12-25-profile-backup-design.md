@@ -8,8 +8,7 @@ live checks are open. part 1 is the archive and the history
 [plan](../plans/2026-12-26-backup-part-1.md)). part 2 is the return into
 the chats ([design](2026-12-26-backup-part-2-design.md),
 [plan](../plans/2026-12-26-backup-part-2.md)). both parts are in the scope
-of
-[release 0.1](../../release.md).
+of [release 0.1](../../release.md).
 
 ## goal
 

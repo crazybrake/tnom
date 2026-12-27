@@ -521,7 +521,7 @@ the guide of a restore, one text for all clients
   `Your old messages show at once. Then tnom returns to your chats by itself; this can take from minutes to days.`
 - title: `What happens now`
   1. `Your old messages are here. You can read them without a network.`
-  2. `tnom asks each chat to let you back in. Nobody has to approve it, but one member has to be online. This can take from minutes to days.`
+  2. `tnom asks each chat to let you back in. Nobody has to approve it, but one member who can write has to be online. This can take from minutes to days.`
   3. `Until then you can read a chat, but not write in it. You can close tnom; it goes on at the next start.`
   4. `Your other devices leave the chats. Link them again from this one.`
   5. `Messages between the last backup and your return do not come back.`
@@ -547,7 +547,7 @@ exact texts:
 | restore form | `All your other devices leave the chats. If one still works, link a new device from it instead` |
 | recovery key | `The file and these words together give full access to your chats` |
 | after a new key | `Destroy the old files and the old words` |
-| backup setup, limits | `A chat comes back when another member is online; a chat newer than the last file needs a new invitation` |
+| backup setup, limits | `A chat comes back when another member who can write is online; a chat newer than the last file needs a new invitation` |
 
 - [ ] **Step 1:** write the failing tests:
       `a_restore_with_keys_opens_the_client` (no `NeedsSetup` event; the

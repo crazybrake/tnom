@@ -162,7 +162,6 @@ and the restored chat goes.
 
 - a return into a chat that only the copy of the keys has, by a device that
   lives: such a chat comes back only by a restore of a later file.
-
 - a join of a new device to a chat with no work of the primary (for example
   an MLS external commit): today the primary must run each step of the
   move.

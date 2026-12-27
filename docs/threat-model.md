@@ -286,11 +286,14 @@ the owner. the price:
   another device. the verified mark stays, as the identity key is the same,
   so the mark does not warn. the person must tell the members in another
   way. a stolen root key needs a new identity: a second restore only takes
-  the place back until the thief does the same.
+  the place back until the thief does the same, and when the thief signed
+  the highest number, no later return works in that chat.
 - attack: a thief has the lost phone, unlocked. they can read and write as
-  the person until the return. after it the phone is in no chat that came
-  back; it stays in a chat that is newer than the file, and in a chat that
-  waits.
+  the person until the return. with the manage token of a chat they can
+  also change its tokens, and then the server refuses the request of the
+  file: the return does not happen, and the person needs a new invitation.
+  after a return the phone is in no chat that came back; it stays in a chat
+  that is newer than the file, and in a chat that waits.
 - limit: such a phone was perhaps the primary, and then it has each root
   key. see the limits above for what a root key can do.
 - limit: a new recovery key does not change the root keys. each old file
@@ -298,12 +301,19 @@ the owner. the price:
   destroy the old files and words after the first file with a new key, or
   to keep them when they can hold more chats. it cannot check either.
 - control: the file alone gives its name, date, and size, and the words
-  alone give nothing: no server holds a copy. the archive key, which each
-  own device has, opens the history of a file and not the keys in it.
+  alone give nothing. the sealed copy of the keys also goes to the other
+  own devices, inside the encrypted self group: the server holds this
+  record as ciphertext that only the own devices open, so the words do not
+  open it there. an own device that was removed can keep its copy, and with
+  the words it opens it. the archive key, which each own device has, opens
+  the history of a file and not the keys in it.
 - limit: a bad member can answer with a false welcome of its own group. the
   records of the other members then do not open, and the client asks again.
   the bad member cannot act as the person in the real group. the limits of
   this check are above.
+- limit: only a member with the write token brings a person back. a group
+  in which all others only read gives no return, and the request waits with
+  no end. a second writer before the loss helps.
 - limit: a member that reads only, and an own device beside a newer one,
   name no old client. after a return they cannot read the chat and need a
   new invitation.

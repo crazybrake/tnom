@@ -2056,6 +2056,14 @@ open design points, found while building part 2 (2026-12-27):
   a reader, and a person whose tokens changed after the last file. it
   changes the wire, the server, and its limits. do it only if this happens
   often.
+- a member that can only read, or a second device of a member, with an old
+  client loses the chat at a return with no warning, and needs a new
+  invitation. a check of each leaf before the commit cannot replace it: a
+  reader cannot commit the update of its leaf, so such a check would hold
+  the group with no end. decide: a line in the chat for these members, or a
+  notice in the old client.
+- a group in which all others can only read gives no return. decide: a hint
+  to the only writer to make a second one, or the return box above.
 - the copy of a group that is live and has no proof yet has the write token
   of the member that made the welcome. in a false group this token can be
   false too. decide whether the copy keeps the token of before until the

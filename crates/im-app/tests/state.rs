@@ -179,6 +179,15 @@ fn asked_words(state: &AppState) -> String {
     form.asked().map(|place| all[place - 1]).join(" ")
 }
 
+/// A member who can only read brings nobody back.
+#[test]
+fn the_texts_name_a_member_who_can_write() {
+    use im_app::recovery::{LIMITS, RETURN_GUIDE};
+    assert!(LIMITS.contains("another member who can write is online"));
+    let asks = RETURN_GUIDE.lines[1];
+    assert!(asks.contains("one member who can write has to be online"));
+}
+
 #[test]
 fn each_return_state_has_its_line() {
     use im_core::client::{Problem, ReturnState, ReturnWait};

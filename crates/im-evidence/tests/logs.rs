@@ -259,8 +259,95 @@ fn forms(bytes: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
+/// The forms of two words that follow each other: a text or one word on
+/// each line, a list that `Debug` writes, and an escaped line end.
+fn word_forms(one: &str, two: &str) -> [String; 3] {
+    [
+        format!("{one} {two}"),
+        format!("\"{one}\", \"{two}\""),
+        format!("{one}\\n{two}"),
+    ]
+}
+
 fn has(log: &[u8], wanted: &[u8]) -> bool {
     log.windows(wanted.len()).any(|part| part == wanted)
+}
+
+/// A log, and the same with one space for each run of white space: so a
+/// value on many lines, as `{:#?}` writes it, looks like one on a line.
+struct Log {
+    text: Vec<u8>,
+    flat: Vec<u8>,
+}
+
+impl Log {
+    fn read(path: &Path) -> Result<Self> {
+        let text = std::fs::read(path)?;
+        let mut flat: Vec<u8> = Vec::new();
+        for byte in &text {
+            let space = byte.is_ascii_whitespace();
+            if !space {
+                flat.push(*byte);
+            } else if flat.last() != Some(&b' ') {
+                flat.push(b' ');
+            }
+        }
+        Ok(Self { text, flat })
+    }
+
+    fn shows(&self, wanted: &[u8]) -> bool {
+        has(&self.text, wanted) || has(&self.flat, wanted)
+    }
+}
+
+const LAYOUTS: [&str; 6] =
+    ["text", "lines", "list", "pretty", "escaped", "bytes"];
+
+/// Two words, or bytes, that only this line of the control has.
+fn layout_words(module: &str, layout: &str) -> [String; 2] {
+    ["one", "two"].map(|word| format!("{module}-{layout}-{word}"))
+}
+
+fn layout_bytes(module: &str) -> [u8; 32] {
+    Sha256::digest(module).into()
+}
+
+/// Each layout on which the search must find words or bytes, from each
+/// crate.
+fn write_layouts() {
+    macro_rules! write {
+        ($($module:literal),*) => {$(
+            for layout in LAYOUTS {
+                let words = layout_words($module, layout);
+                let text = match layout {
+                    "text" => words.join(" "),
+                    "lines" => words.join("\n"),
+                    "list" => format!("{words:?}"),
+                    "pretty" => format!("{:#?}", Some(words)),
+                    "escaped" => format!("{:?}", words.join("\n")),
+                    _ => format!("{:#?}", Some(layout_bytes($module))),
+                };
+                tracing::trace!(target: $module, "{text}");
+            }
+        )*};
+    }
+    write!("im_core", "im_net", "im_app");
+}
+
+fn check_layouts(log: &Log) {
+    for module in ["im_core", "im_net", "im_app"] {
+        for layout in LAYOUTS {
+            let found = if layout == "bytes" {
+                let forms = forms(&layout_bytes(module));
+                forms.iter().any(|(_, bytes)| log.shows(bytes))
+            } else {
+                let [one, two] = layout_words(module, layout);
+                let forms = word_forms(&one, &two);
+                forms.iter().any(|form| log.shows(form.as_bytes()))
+            };
+            assert!(found, "{module} {layout}");
+        }
+    }
 }
 
 /// The search finds each form in the lines of each crate at `trace`, so
@@ -307,6 +394,7 @@ fn no_secret_goes_into_a_log() -> Result<()> {
     let guard = im_cli::init_logs(&common, "TNOM_LOG_OF_NO_TEST", false);
     assert!(guard.is_ok(), "no log");
     let control = write_control();
+    write_layouts();
     let mut secrets = Secrets::default();
     secrets.bytes("password", PASSWORD);
     secrets.bytes("text", TEXT.as_bytes());
@@ -321,8 +409,11 @@ fn no_secret_goes_into_a_log() -> Result<()> {
     assert_eq!(words.len(), 24);
     // two words of the 24 together are no chance
     for pair in words.windows(2) {
-        secrets.0.push(("words".into(), pair.join(" ").into()));
+        for form in word_forms(pair[0], pair[1]) {
+            secrets.0.push(("words".into(), form.into()));
+        }
     }
+    secrets.bytes("all words", words.join(" ").as_bytes());
 
     Client::set_return_wait(Some(Duration::ZERO));
     let (mut alice, a_voucher) = served.client("a")?;
@@ -396,22 +487,23 @@ fn no_secret_goes_into_a_log() -> Result<()> {
         assert!(secrets.count(name) >= 2, "no {name} to search");
     }
 
-    let log = std::fs::read(&log)?;
-    check_control(&log, control);
+    let log = Log::read(&log)?;
+    check_control(&log.text, control);
+    check_layouts(&log);
     for line in [
         "im_app::worker: unlock",
         "im_app::worker: restore failed",
         "im_app::worker: mailbox request failed",
         "operation=\"append\"",
     ] {
-        assert!(has(&log, line.as_bytes()), "the log has no {line:?}");
+        assert!(log.shows(line.as_bytes()), "the log has no {line:?}");
     }
     for (name, bytes) in &secrets.0 {
         for (form, bytes) in forms(bytes) {
-            assert!(!has(&log, &bytes), "{name} is in the log as {form}");
+            assert!(!log.shows(&bytes), "{name} is in the log as {form}");
         }
     }
     // the log names no server either (docs/threat-model.md)
-    assert!(!has(&log, served.endpoint.as_bytes()), "the server");
+    assert!(!log.shows(served.endpoint.as_bytes()), "the server");
     Ok(())
 }

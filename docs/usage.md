@@ -660,7 +660,7 @@ counts the chats that wait, and each chat says what it waits for:
 
 | text in a chat | meaning |
 | --- | --- |
-| `Waiting for a member to come online` | the request is on the server; one member has to open tnom. it can take days |
+| `Waiting for a member to come online` | the request is on the server; one member who can write has to open tnom. it can take days |
 | `Ask a member for a new invitation` | the keys of the chat changed after the backup, or you only read the group |
 | `This chat is no longer on the server` | only the old messages stay |
 | `NAME can come back after OTHER updates tnom` | in a chat of yours: NAME lost all devices, and the client of OTHER is too old |
@@ -691,6 +691,9 @@ role as before. what does not come back:
 - a chat in which nobody else is left, a direct chat whose other person
   lost all devices too, and a chat on a server that is gone or that deleted
   its log after 8 weeks with no use.
+- a group in which all others can only read: a reader brings nobody back.
+  the chat then waits with no end. a second writer or an admin before the
+  loss helps.
 
 versions: a return needs this version on all devices of the person and with
 the other members. an older client of a member who can write holds the
@@ -699,11 +702,11 @@ client of a member who can only read, or on another device of a person
 whose other device is new, is not noticed: it cannot read the chat after
 the return and needs a new invitation.
 
-limits: a chat comes back when another member is online. a message that you
-delete later stays in each file made before. a restore shows it again, also
-when the restored chat joins its live chat. a device that you link later
-does not get the restored chats. a very long text is in the file as a short
-note.
+limits: a chat comes back when another member who can write is online. a
+message that you delete later stays in each file made before. a restore
+shows it again, also when the restored chat joins its live chat. a device
+that you link later does not get the restored chats. a very long text is in
+the file as a short note.
 
 ## the terminal client
 

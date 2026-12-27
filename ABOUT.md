@@ -181,10 +181,10 @@ where you want.
 when you lost all your devices, choose "Restore from a backup" at the first
 start of a new one, pick the file, and enter the words. the old messages
 show at once, with no network. then tnom asks each chat to let you back in.
-nobody has to approve it, but one other member has to be online, so it can
-take from minutes to days. until then you can only read the chat. a guide
-"What happens now" tells each step, and you can open it again. each chat
-shows what it waits for.
+nobody has to approve it, but another member who can write has to be
+online, so it can take from minutes to days. until then you can only read
+the chat. a guide "What happens now" tells each step, and you can open it
+again. each chat shows what it waits for.
 
 what comes back:
 
@@ -201,7 +201,10 @@ what does not come back:
   and a group that you could only read: ask a member for a new invitation;
 - a chat in which nobody else is left, or whose only other person lost all
   devices too, and a chat on a server that is gone or that deleted it after
-  8 weeks with no use. the old messages stay.
+  8 weeks with no use. the old messages stay;
+- a group in which all others can only read: a reader cannot let you back
+  in. so give a second person the right to write, or make them an admin,
+  before you lose a device.
 
 all your other devices leave the chats after a restore, and such a device
 says "This profile was restored on another device". if one of them still

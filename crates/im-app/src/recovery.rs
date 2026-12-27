@@ -106,8 +106,8 @@ pub const KEEP_OLD: &str =
     "Keep the old files and words: they can hold more chats";
 /// What a backup cannot do, where a person sets it up.
 pub const LIMITS: &str =
-    "A chat comes back when another member is online; a chat newer than \
-     the last file needs a new invitation";
+    "A chat comes back when another member who can write is online; a \
+     chat newer than the last file needs a new invitation";
 /// It stays on the screen until the words were typed.
 pub const WORDS_NEEDED: &str =
     "Type your 24 recovery words now. Until then new backup files cannot \
@@ -133,8 +133,8 @@ pub const RETURN_GUIDE: Guide = Guide {
     lines: &[
         "Your old messages are here. You can read them without a network.",
         "tnom asks each chat to let you back in. Nobody has to approve \
-         it, but one member has to be online. This can take from minutes \
-         to days.",
+         it, but one member who can write has to be online. This can \
+         take from minutes to days.",
         "Until then you can read a chat, but not write in it. You can \
          close tnom; it goes on at the next start.",
         "Your other devices leave the chats. Link them again from this \

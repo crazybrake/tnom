@@ -29,6 +29,12 @@ run again on the base (`767fc53`) and on the branch: 15 passed on both, and
 `testSwipeBackReturnsToChat` failed on both, so the branch did not break
 it.
 
+on 2026-12-27, part 2 of the backup (`83f1914`) passed the full workspace:
+2797 tests passed, 17 ignored, no failures; workspace Clippy is clean and
+the iPhone device build works. the native Settings tests passed: 36
+contract tests and 24 UI tests, 10 of them skipped. the live check of the
+return is open.
+
 ## kinds of tests
 
 - unit tests: in each source file, in a `#[cfg(test)]` module. they check

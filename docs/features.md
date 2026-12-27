@@ -51,7 +51,13 @@ change. the state is of 2026-11-21. the file of each module is in the
   open the copy; a primary with no roots keeps the copy (`words_needed`,
   `take_roots` with `Roots`, `DeviceProblem::NoCopy`,
   `set_recovery_key_with_loss`, `BackupView.without_root`); the call with a
-  loss goes only after `Panel::KeyLoss` named the number. in `im-app`:
+  loss goes only after `Panel::KeyLoss` named the number. after a restore
+  `BackupView.renew` asks for a new file (`recovery::RENEW`) from the first
+  chat that is back (`came_back`) until a file is written after it; it goes
+  before the offer of a key, and "later" hides it in this session only
+  (`Client.renew_later`). tests: `comeback/renew.rs`,
+  `a_restore_asks_for_a_new_file_and_then_for_a_key` (`im-tui`),
+  `the_bar_asks_for_one_thing` (`im-gui`). in `im-app`:
   `Command::TakeRoots`, `Event::RootsTaken`,
   `Command::RecoveryKeyWithLoss`, `Panel::OldWords`; in `im-tui`:
   `/backup words`, the forms `Wizard::old_words` and `Wizard::key_loss`,
@@ -2231,9 +2237,9 @@ protocol, stored state, or live acceptance marks.
   whole way, `repeat.rs` stops, weeks, and false answers with
   `Client::false_answer`, `lies.rs` old records and false groups,
   `proof.rs` the count until the proof and the name of the maker,
-  `old_devices.rs` old devices and a lost primary, `rivals.rs` two restores
-  of one file, `access.rs` tokens, servers, and own devices), a part of the
-  test file `comeback.rs`.
+  `renew.rs` the request for a new file, `old_devices.rs` old devices and a
+  lost primary, `rivals.rs` two restores of one file, `access.rs` tokens,
+  servers, and own devices), a part of the test file `comeback.rs`.
 - return of a person, the screens: the texts and rules are in
   `im-app/src/recovery.rs` (`RETURN_GUIDE`, `OTHER_DEVICES`, `RETURN_SOON`,
   `return_status`, `return_line`, `unproved_text`, `loss_text`,

@@ -16,6 +16,7 @@ mod full;
 mod lies;
 mod old_devices;
 mod proof;
+mod renew;
 mod repeat;
 mod rivals;
 mod start;

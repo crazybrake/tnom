@@ -65,6 +65,9 @@ struct BackupState {
     destroy_old: bool,
     /// A key of the person was made with a loss. No later key ends it.
     keep_old: bool,
+    /// The profile came from a file, and no file has the tokens of a
+    /// chat that came back yet.
+    old_file: bool,
 }
 
 impl BackupState {
@@ -78,6 +81,7 @@ impl BackupState {
             keys: Some(keys),
             folder: self.folder,
             keep_old: self.keep_old,
+            old_file: self.old_file,
             ..Self::default()
         }
     }
@@ -143,6 +147,9 @@ pub struct BackupView {
     pub remind: bool,
     /// `remind` is about the last archive, not about the key.
     pub late: bool,
+    /// `remind` is about the file of a restore: a chat is back, and that
+    /// file cannot bring the person back again.
+    pub renew: bool,
     /// This device has to write an archive into the folder now.
     pub due: bool,
     /// This primary took the role from a lost one: the words of the
@@ -162,6 +169,16 @@ pub struct BackupView {
 /// True also when the clock went back behind `at`.
 fn old(at: u64, now: u64) -> bool {
     now.checked_sub(at).is_none_or(|age| age >= WEEK)
+}
+
+/// Whether a chat came back after a restore and lives. Only a leaf of a
+/// return, or one after it, has a number on a device with that mark.
+fn came_back(state: &State) -> bool {
+    state.chats.iter().any(|chat| {
+        chat.link_number > 0
+            && matches!(chat.stage, Stage::Ready)
+            && !(chat.lost || chat.departing || chat.replaced)
+    })
 }
 
 fn load(conn: &Connection) -> Result<BackupState> {
@@ -276,6 +293,7 @@ pub(super) fn restored(
         copy: Some(copy),
         keep_old,
         chats: chat_ids(state),
+        old_file: true,
         ..BackupState::default()
     };
     save(conn, &backup)
@@ -428,13 +446,19 @@ pub(super) fn took_copy(
 }
 
 /// Another own device wrote an archive.
-pub(super) fn made(conn: &Connection, id: &[u8], at: u64) -> Result<()> {
+pub(super) fn made(
+    conn: &Connection,
+    state: &State,
+    id: &[u8],
+    at: u64,
+) -> Result<()> {
     let mut backup = load(conn)?;
     let at = Some(at.min(now()?));
     if !backup.has_id(id) || backup.last_any >= at {
         return Ok(());
     }
     backup.last_any = at;
+    backup.old_file &= !came_back(state);
     save(conn, &backup)
 }
 
@@ -559,12 +583,17 @@ impl Client {
     }
 
     /// The person does not want to do it now. After the first time one
-    /// reminder comes in a week.
+    /// reminder comes in a week. The request for a file after a restore
+    /// goes only until the next start.
     pub fn backup_later(&mut self) -> Result<()> {
         self.backup_later_at(now()?)
     }
 
     pub fn backup_later_at(&mut self, now: u64) -> Result<()> {
+        if self.backup_view_at(now)?.renew {
+            self.renew_later = true;
+            return Ok(());
+        }
         self.change_backup(|backup| {
             backup.reminded = backup
                 .later_at
@@ -604,8 +633,10 @@ impl Client {
                 backup.files = files;
                 backup.last_own = Some(at);
             }
-            save(conn, &backup)?;
             let mut state = State::load(conn)?;
+            // a file of before the return has the old tokens
+            backup.old_file &= !came_back(&state);
+            save(conn, &backup)?;
             if list(&state).is_none_or(|list| list.devices.len() < 2) {
                 return Ok(());
             }
@@ -658,8 +689,15 @@ impl Client {
         let waited = backup.later_at.is_none_or(|at| old(at, now));
         let offer = ask && backup.later_at.is_none();
         let again = ask && !offer && waited && !backup.reminded;
+        // the members change the tokens after a return, so the file of
+        // the restore brings nobody back again
+        let used_up = backup.old_file
+            && state.replaced_at.is_none()
+            && came_back(&state);
+        let renew = used_up && !self.renew_later;
         // an answer to the offer of a new key does not end this one
         let late = key
+            && !used_up
             && !offer
             && !again
             && backup.folder.is_none()
@@ -675,8 +713,9 @@ impl Client {
             written: backup.last_own,
             problem: None,
             offer,
-            remind: again || late,
+            remind: again || late || renew,
             late,
+            renew,
             due: key
                 && backup.folder.is_some()
                 && (backup.last_own.is_none_or(|at| old(at, now))

@@ -790,6 +790,9 @@ pub struct Client {
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
     link_pause_min: u64,
+    /// The person wants no new file after a restore now. It lives in
+    /// memory only, so the next start asks again.
+    renew_later: bool,
     /// A test code that the next device add append fails with.
     #[cfg(feature = "test-hooks")]
     refuse_append: Option<im_wire::Code>,
@@ -1005,6 +1008,7 @@ impl Client {
             restored: std::cell::OnceCell::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
+            renew_later: false,
             #[cfg(feature = "test-hooks")]
             refuse_append: None,
             #[cfg(feature = "test-hooks")]

@@ -183,7 +183,11 @@ turns it into `destroy_old`. `keep_old` says that a key was made with a
 loss of chats: the older files can be the only way back to them, so no
 later key gives `replaces`, and the page of the backups says to keep the
 old files. the mark is also in the copy of the keys, so a restore and the
-next primary know it. the record never holds the recovery key or its words.
+next primary know it. `old_file` (default: false) says that the profile
+came from a file and no file of an own device was written since a chat came
+back: the client then asks for a new file, as the old one has old tokens.
+the answer "later" to this is in memory only. the record never holds the
+recovery key or its words.
 
 a device writes an archive when its last one in the folder is 7 days old,
 or when a new copy of the keys came after it and it is at least one hour
@@ -311,7 +315,7 @@ also writes in the same transaction:
 - each root key in the store of the MLS keys, where the root of a live chat
   is too;
 - the `backup` record with the keys of the typed words, the copy, and
-  `stale`, because the lost device knew the archive key;
+  `stale`, because the lost device knew the archive key, and `old_file`;
 - for each chat of the copy with no entry in the archive, a row in
   `restored/list` with `empty` (default: false), the label `Chat`, and no
   history. it shows the return, and its removal ends the return. it tells

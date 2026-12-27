@@ -1005,6 +1005,11 @@ mod tests {
             notes(&mut ui, &session),
             json!([recovery::KEEP_OLD, limits])
         );
+        session.state.backup.renew = true;
+        assert_eq!(
+            notes(&mut ui, &session),
+            json!([recovery::RENEW, recovery::KEEP_OLD, limits])
+        );
         let page = page(&mut ui, &session);
         assert_eq!(page["backup"]["write_down"], recovery::WRITE_DOWN);
     }

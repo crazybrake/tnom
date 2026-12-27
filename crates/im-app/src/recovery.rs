@@ -83,6 +83,10 @@ pub const STALE_OFFER: &str =
     "A removed device knows your recovery key. Make a new one";
 pub const REMIND: &str =
     "Your last backup is old, or a new chat is not in it";
+/// After a restore, until a file has the new keys of the chats.
+pub const RENEW: &str =
+    "Save a new backup now. The old file cannot bring you back a second \
+     time";
 /// Above the 24 words.
 pub const WRITE_DOWN: &str =
     "Write these 24 words on paper, in this order. They show only once. \
@@ -147,8 +151,9 @@ pub const RETURN_GUIDE: Guide = Guide {
         "If a chat says \"Ask a member for a new invitation\", its keys \
          changed after the backup. The old messages stay here. A chat \
          that is newer than the backup is not here.",
-        "When your chats are back, make a new recovery key. The lost \
-         device knows the old one.",
+        "When your chats are back, make a new recovery key and save a new \
+         backup. The lost device knows the old key, and the old file \
+         cannot bring you back a second time.",
     ],
 };
 
@@ -288,6 +293,10 @@ pub fn request(view: &BackupView) -> Option<&'static str> {
     if view.words_needed {
         return Some(WORDS_NEEDED);
     }
+    // the file goes before the new key: no backup works until then
+    if view.renew {
+        return Some(RENEW);
+    }
     match (view.offer || view.remind, view.key) {
         (false, _) => None,
         (true, false) => Some(KEY_OFFER),
@@ -324,14 +333,16 @@ pub fn key_text(view: &BackupView) -> String {
     }
 }
 
-/// What to do with the old files, and what a backup cannot do.
+/// The request for a new file after a restore, what to do with the old
+/// files, and what a backup cannot do.
 pub fn notes(view: &BackupView) -> Vec<&'static str> {
     let old = match (view.keep_old, view.destroy_old) {
         (true, _) => Some(KEEP_OLD),
         (false, true) => Some(DESTROY_OLD),
         (false, false) => None,
     };
-    old.into_iter().chain([LIMITS]).collect()
+    let renew = view.renew.then_some(RENEW);
+    renew.into_iter().chain(old).chain([LIMITS]).collect()
 }
 
 /// The page of the backups: their state, what the client asks, and what
@@ -433,5 +444,15 @@ mod tests {
         assert_eq!(text(false, true, false, false), KEY_OFFER);
         assert_eq!(text(true, false, true, true), STALE_OFFER);
         assert_eq!(text(false, true, true, false), REMIND);
+        // after a restore the file goes first, also before the new key
+        for offer in [false, true] {
+            let new = BackupView {
+                renew: true,
+                ..view(offer, true, true, true)
+            };
+            assert_eq!(request(&new), Some(RENEW));
+            assert_eq!(key_text(&new), STALE_OFFER);
+            assert_eq!(notes(&new), [RENEW, LIMITS]);
+        }
     }
 }

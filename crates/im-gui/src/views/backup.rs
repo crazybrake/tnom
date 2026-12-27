@@ -575,7 +575,13 @@ pub(super) mod tests {
         assert_eq!(shown.unwrap().text, recovery::REMIND);
         click(cx, "backup-next");
         assert!(bridge.read_with(cx, |b, _| b.backup_requested));
-        change(&bridge, cx, |state| state.backup.remind = false);
+        change(&bridge, cx, |state| state.backup.renew = true);
+        let shown = bridge.read_with(cx, |b, _| bar(&b.session.state));
+        assert_eq!(shown.unwrap().text, recovery::RENEW);
+        change(&bridge, cx, |state| {
+            state.backup.renew = false;
+            state.backup.remind = false;
+        });
         assert!(cx.debug_bounds("backup-bar").is_none());
     }
 }

@@ -188,6 +188,18 @@ fn the_texts_name_a_member_who_can_write() {
     assert!(asks.contains("one member who can write has to be online"));
 }
 
+/// The members change the tokens after a return.
+#[test]
+fn the_guide_says_to_save_a_new_backup() {
+    let last = recovery::RETURN_GUIDE.lines.last().unwrap();
+    assert_eq!(
+        *last,
+        "When your chats are back, make a new recovery key and save a new \
+         backup. The lost device knows the old key, and the old file \
+         cannot bring you back a second time."
+    );
+}
+
 #[test]
 fn each_return_state_has_its_line() {
     use im_core::client::{Problem, ReturnState, ReturnWait};

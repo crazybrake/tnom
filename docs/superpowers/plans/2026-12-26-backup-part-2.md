@@ -11,9 +11,9 @@
 **Architecture:** the primary seals a copy of the root keys and the log
 tokens with the roots key of part 1, and each own device puts it into its
 files. a restored client writes a signed request into the log of each chat;
-any member that is online adds the new leaf and removes the old ones in one
-commit, by a rule that each member checks, and answers with a sealed
-welcome. from there the join of a new own device goes on as today.
+any member that is online and can write adds the new leaf and removes the
+old ones in one commit, by a rule that each member checks, and answers with
+a sealed welcome. from there the join of a new own device goes on as today.
 
 **Tech Stack:** Rust, `openmls`, `chacha20poly1305`, serde JSON, SQLite
 vault, GPUI, ratatui, UIKit. no new dependency.
@@ -527,7 +527,7 @@ the guide of a restore, one text for all clients
   5. `Messages between the last backup and your return do not come back.`
   6. `In a group, wait until a second member writes before you remove somebody. Then you know that the group is the real one. A device that you link gets the group after that, too.`
   7. `If a chat says "Ask a member for a new invitation", its keys changed after the backup. The old messages stay here. A chat that is newer than the backup is not here.`
-  8. `When your chats are back, make a new recovery key. The lost device knows the old one.`
+  8. `When your chats are back, make a new recovery key and save a new backup. The lost device knows the old key, and the old file cannot bring you back a second time.`
 - a file of part 1 (no keys) shows one line in place of the guide:
   `This file has the old messages only. Ask a member of each chat for a new invitation.`
 
@@ -546,6 +546,7 @@ exact texts:
 | old device | `This profile was restored on another device` |
 | restore form | `All your other devices leave the chats. If one still works, link a new device from it instead` |
 | recovery key | `The file and these words together give full access to your chats` |
+| after a return, until a new file is written | `Save a new backup now. The old file cannot bring you back a second time` |
 | after a new key | `Destroy the old files and the old words` |
 | backup setup, limits | `A chat comes back when another member who can write is online; a chat newer than the last file needs a new invitation` |
 
@@ -626,7 +627,8 @@ exact texts:
       build, and `scripts/check-md.sh`; expect no failure. commit.
 - [ ] **Step 5:** give the owner the live check of scenario 16: two servers
       or one, a direct chat with a second person, a group, a file, a new
-      profile from the file and the words, and one member online.
+      profile from the file and the words, and one member who can write
+      online.
 
 ## Links and references
 

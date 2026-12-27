@@ -583,7 +583,7 @@ pub(super) fn receive(
             super::backup_state::key_asked(conn, from)
         }
         SelfApp::BackupMade { id, at, .. } => {
-            super::backup_state::made(conn, id.data(), at)
+            super::backup_state::made(conn, state, id.data(), at)
         }
         SelfApp::Lost { gid, .. } => {
             brought_back(conn, state, from, gid.data())

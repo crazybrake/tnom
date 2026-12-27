@@ -1717,7 +1717,7 @@ fn the_guide_fits_and_scrolls() {
     // a small window scrolls to the end too
     ui.panel_scroll = 1000;
     let text = words_of(&screen(40, 12, &state, &mut ui));
-    assert!(text.contains("device knows the old one."), "{text}");
+    assert!(text.contains("bring you back a second time."), "{text}");
 }
 
 #[test]

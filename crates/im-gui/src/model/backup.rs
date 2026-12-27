@@ -52,7 +52,7 @@ pub fn bar(state: &AppState) -> Option<Bar> {
     let text = recovery::request(view)?;
     let next = match text {
         recovery::WORDS_NEEDED => Next::Words,
-        recovery::REMIND => Next::ChooseFolder,
+        recovery::REMIND | recovery::RENEW => Next::ChooseFolder,
         _ => Next::MakeKey,
     };
     // new files miss the old chats until the words come
@@ -77,6 +77,13 @@ mod tests {
         state.backup.key = true;
         state.backup.remind = true;
         assert_eq!(bar(&state).unwrap().next, Next::ChooseFolder);
+        // after a restore the new file goes before the new key
+        state.backup.stale = true;
+        state.backup.offer = true;
+        state.backup.renew = true;
+        let shown = bar(&state).unwrap();
+        assert_eq!(shown.text, recovery::RENEW);
+        assert_eq!((shown.next, shown.later), (Next::ChooseFolder, true));
         state.backup.problem = Some(BackupProblem::NoFolder);
         assert!(!bar(&state).unwrap().later);
         state.phase = Phase::Reading;

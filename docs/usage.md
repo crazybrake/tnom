@@ -527,14 +527,15 @@ of them; Back cancels the key. an iPhone has no folder for backups: "Back
 up now" writes one file and opens the share sheet, for example to save it
 to Files or to another computer. only a sent file counts as a backup, and
 the temporary file goes in each case. a reminder comes when the last backup
-of all own devices is older than a week or a new chat came after it.
-"Restore from a backup" is on the first screen of a new profile. a copy of
-the phone in iCloud or in Finder holds no tnom profile, so it does not
-replace a backup. after a restore the sheet "What happens now" opens; the
-line `Coming back to N chats` above the chats and the row on the page
-Backup show it again. when the old words are missing, the pages Backup and
-Devices offer "Type the 24 words", and "I lost the words" there names the
-loss before a new key. the first press on Remove in a group that is not
+of all own devices is older than a week or a new chat came after it, and
+after a restore until you save a new file. "Restore from a backup" is on
+the first screen of a new profile. a copy of the phone in iCloud or in
+Finder holds no tnom profile, so it does not replace a backup. after a
+restore the sheet "What happens now" opens; the line
+`Coming back to N chats` above the chats and the row on the page Backup
+show it again. when the old words are missing, the pages Backup and Devices
+offer "Type the 24 words", and "I lost the words" there names the loss
+before a new key. the first press on Remove in a group that is not
 confirmed removes nobody: a second question says why and has the button
 "Remove anyway". see [backup and restore](#backup-and-restore).
 
@@ -638,6 +639,17 @@ the device cannot link another one. if the words are lost, send an empty
 line. the client then says how many chats the new files cannot bring back,
 and after a typed `yes` it makes a new key. it asks the same when there was
 never a key.
+
+after a restore, make a new key and save a new file when your chats are
+back. the lost device knows the old key, and the old file cannot bring you
+back a second time: the members change the tokens of a chat after your
+return, and the server refuses the old ones. from the first chat that is
+back, the client says
+`Save a new backup now. The old file cannot bring you back a second time`
+until a file is written, also with the old words. a file of before the
+first return does not end it, as it has the old tokens. "Later"
+(`/backup later`) hides it until the next start, and then the offer of the
+new key shows.
 
 a device whose chats came back on another one goes on with its backups too,
 but its newer files do not have the keys of these chats: keep the files of
@@ -766,7 +778,7 @@ bugs are tracked in
 | `/backup words` | type the 24 words on the device that took the place of a lost main device; an empty line means that they are lost |
 | `/backup folder PATH` | choose the folder for the backups (default: none); `~/` works. for example `/backup folder ~/Backups` |
 | `/backup now` | write a backup at once |
-| `/backup later` | no recovery key now; one reminder comes after a week |
+| `/backup later` | no recovery key now; one reminder comes after a week. after a restore it first hides the request for a new file, until the next start |
 | `/restore` | after a restore: what happens now, step by step |
 | `/setup` | after a restore of a file with no keys: go from the old chats to the setup of a server; `read` at the server prompt goes back |
 | `/access ask [NAME]` | ask a member (or the other person) for access to this server |
@@ -989,12 +1001,13 @@ accept it at first start.
 
 backups are in Settings, part "Backup": make a recovery key, choose a
 folder, and "Back up now". after the first chat a bar above the chats
-offers the key one time; "Later" brings one reminder after a week. the
-sheet with the 24 words also shows them as a QR code; it has no copy
-button, as the clipboard of a Mac can go to other devices. "Restore from a
-backup" at the first start asks for the file and the words, and says before
-them what a restore does to your other devices. after it the sheet "What
-happens now" opens; Close or Esc ends it, and the line
+offers the key one time; "Later" brings one reminder after a week. after a
+restore the bar first asks for a new file, at each start until one is
+written. the sheet with the 24 words also shows them as a QR code; it has
+no copy button, as the clipboard of a Mac can go to other devices. "Restore
+from a backup" at the first start asks for the file and the words, and says
+before them what a restore does to your other devices. after it the sheet
+"What happens now" opens; Close or Esc ends it, and the line
 `Coming back to N chats` above the chats and the button in Settings open it
 again. each chat that waits says why above its messages. when the old words
 are missing, the bar above the chats stays until "Type the 24 words"

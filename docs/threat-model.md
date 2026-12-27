@@ -285,9 +285,16 @@ the owner. the price:
   recovery key, and the own devices show that the profile was restored on
   another device. the verified mark stays, as the identity key is the same,
   so the mark does not warn. the person must tell the members in another
-  way. a stolen root key needs a new identity: a second restore only takes
-  the place back until the thief does the same, and when the thief signed
-  the highest number, no later return works in that chat.
+  way. a stolen root key needs a new identity: a second restore of the old
+  file does not take the place back after the first change of the tokens,
+  as the server refuses the old token. each return makes a manager change
+  them. before that change a second restore only takes the place back until
+  the thief does the same, and when the thief signed the highest number, no
+  later return works in that chat.
+- limit: for the same reason the file of a restore is used up after the
+  return. until the person saves a new one, a second loss needs a new
+  invitation. the client asks for the new file at each start, and it cannot
+  force it.
 - attack: a thief has the lost phone, unlocked. they can read and write as
   the person until the return. with the manage token of a chat they can
   also change its tokens, and then the server refuses the request of the

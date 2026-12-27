@@ -206,6 +206,11 @@ what does not come back:
   in. so give a second person the right to write, or make them an admin,
   before you lose a device.
 
+when your chats are back, make a new recovery key and save a new backup.
+the old file works one time only: the chats change their keys after your
+return, so it cannot bring you back a second time. tnom reminds you at each
+start until a new file is saved.
+
 all your other devices leave the chats after a restore, and such a device
 says "This profile was restored on another device". if one of them still
 works, do not restore: link a new device from it.

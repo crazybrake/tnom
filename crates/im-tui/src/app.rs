@@ -679,10 +679,10 @@ impl App {
             !new.words_needed && self.asked != Some(*text)
         }) {
             self.asked = Some(text);
-            let hint = if text == recovery::REMIND {
-                "/backup folder PATH"
-            } else {
-                "/backup key or /backup later"
+            let hint = match text {
+                recovery::REMIND => "/backup folder PATH",
+                recovery::RENEW => "/backup folder PATH or /backup later",
+                _ => "/backup key or /backup later",
             };
             state.notice = notice(text, false, Some(hint));
         }
@@ -1461,6 +1461,34 @@ mod tests {
         // no second notice about the same file comes after it
         app.note_backup();
         assert!(app.session.state.notice.is_none());
+    }
+
+    #[test]
+    fn a_restore_asks_for_a_new_file_and_then_for_a_key() {
+        use im_core::client::BackupView;
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        let mut asks = |renew| {
+            let state = &mut app.session.state;
+            state.notice = None;
+            state.apply(Event::Backup(BackupView {
+                key: true,
+                stale: true,
+                offer: true,
+                remind: renew,
+                renew,
+                ..Default::default()
+            }));
+            app.note_backup();
+            let notice = app.session.state.notice.take();
+            notice.map(|one| (one.text, one.hint.unwrap()))
+        };
+        let (text, hint) = asks(true).unwrap();
+        assert_eq!(text, recovery::RENEW);
+        assert_eq!(hint, "/backup folder PATH or /backup later");
+        assert_eq!(asks(true), None, "once in a run");
+        // "later" hides the first one only
+        assert_eq!(asks(false).unwrap().0, recovery::STALE_OFFER);
     }
 
     #[test]

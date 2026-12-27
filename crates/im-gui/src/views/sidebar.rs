@@ -1335,6 +1335,11 @@ impl Render for Sidebar {
                         self.view,
                         cx,
                     ))
+                    .children(super::comeback::status_line(
+                        &self.bridge,
+                        self.view,
+                        cx,
+                    ))
                     .children(super::backup::chats_bar(
                         &self.bridge,
                         self.view,

@@ -384,6 +384,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   [`model/backup.rs`](../crates/im-gui/src/model/backup.rs): the part
   "Backup" of Settings, the bar above the chats, the sheet with the words
   of a recovery key
+- [`views/comeback.rs`](../crates/im-gui/src/views/comeback.rs): the return
+  after a restore: the guide, the status line, the form of the old words,
+  the question before a loss
 - [`views/appearance.rs`](../crates/im-gui/src/views/appearance.rs):
   the iOS app and chat color choices.
 - [`views/sidebar.rs`](../crates/im-gui/src/views/sidebar.rs),

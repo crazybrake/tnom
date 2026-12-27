@@ -113,6 +113,14 @@ pub const WORDS_NEEDED: &str =
     "Type your 24 recovery words now. Until then new backup files cannot \
      bring your chats back";
 
+pub const OLD_WORDS_TITLE: &str = "Keys of your chats";
+/// The buttons of the old words, of their loss, and of a removal in a
+/// group with no proof.
+pub const TYPE_WORDS: &str = "Type the 24 words";
+pub const WORDS_LOST: &str = "I lost the words";
+pub const LOSE_CHATS: &str = "Make a new key";
+pub const REMOVE_ANYWAY: &str = "Remove anyway";
+
 /// A text that a person reads one time.
 pub struct Guide {
     pub title: &'static str,
@@ -178,6 +186,13 @@ pub fn return_line(chat: &ChatView) -> Option<String> {
         0 => line,
         count => format!("{line} (and {count} more)"),
     })
+}
+
+/// Why nobody can write in this chat, if the person came back into it on
+/// another device.
+pub fn closed_text(chat: &ChatView) -> Option<&'static str> {
+    let gone = chat.problem == Some(Problem::Replaced);
+    gone.then(|| Problem::Replaced.description())
 }
 
 /// Why a person cannot come back yet.
@@ -309,16 +324,21 @@ pub fn key_text(view: &BackupView) -> String {
     }
 }
 
+/// What to do with the old files, and what a backup cannot do.
+pub fn notes(view: &BackupView) -> Vec<&'static str> {
+    let old = match (view.keep_old, view.destroy_old) {
+        (true, _) => Some(KEEP_OLD),
+        (false, true) => Some(DESTROY_OLD),
+        (false, false) => None,
+    };
+    old.into_iter().chain([LIMITS]).collect()
+}
+
 /// The page of the backups: their state, what the client asks, and what
 /// a backup cannot do.
 pub fn page(view: &BackupView, now: u64) -> Vec<String> {
     let mut page = lines(view, now);
-    if view.keep_old {
-        page.push(KEEP_OLD.to_owned());
-    } else if view.destroy_old {
-        page.push(DESTROY_OLD.to_owned());
-    }
-    page.push(LIMITS.to_owned());
+    page.extend(notes(view).into_iter().map(str::to_owned));
     page
 }
 

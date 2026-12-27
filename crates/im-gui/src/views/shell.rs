@@ -4,6 +4,7 @@
 use super::about::AboutSheet;
 use super::backup::KeySheet;
 use super::chat_menu::OpenWindow;
+use super::comeback::ComebackSheet;
 use super::composer::{ComposerView, InvitationPasted};
 use super::devices::DevicesSheet;
 use super::feed::{Feed, FeedEvent};
@@ -101,6 +102,7 @@ pub struct Shell {
     pub(crate) new_chat: Entity<NewChat>,
     pub(crate) devices: Entity<DevicesSheet>,
     pub(crate) recovery: Entity<KeySheet>,
+    pub(crate) comeback: Entity<ComebackSheet>,
     pub(crate) about: Entity<AboutSheet>,
     pub(crate) search: Entity<SearchBar>,
     pub(crate) info: Entity<InfoPanel>,
@@ -139,6 +141,8 @@ impl Shell {
         let devices =
             cx.new(|cx| DevicesSheet::new(b(), view, window, cx));
         let recovery = cx.new(|cx| KeySheet::new(b(), view, window, cx));
+        let comeback =
+            cx.new(|cx| ComebackSheet::new(b(), view, window, cx));
         let about = cx.new(|_| AboutSheet::new());
         let search = cx.new(|cx| SearchBar::new(b(), view, window, cx));
         let info = cx.new(|cx| InfoPanel::new(b(), view, window, cx));
@@ -398,6 +402,7 @@ impl Shell {
             new_chat,
             devices,
             recovery,
+            comeback,
             about,
             search,
             info,
@@ -533,7 +538,7 @@ impl Shell {
     /// True while the session is not open: the window shows a cover.
     pub(crate) fn covered(&self, cx: &App) -> bool {
         let state = &self.bridge.read(cx).session.state;
-        !matches!(state.phase, Phase::Open)
+        !state.shows_chats()
     }
 
     // A secondary window whose chat is gone closes, with a toast.
@@ -1433,6 +1438,7 @@ impl Render for Shell {
             .child(self.new_chat.clone())
             .child(self.devices.clone())
             .child(self.recovery.clone())
+            .child(self.comeback.clone())
             .child(self.about.clone())
     }
 }

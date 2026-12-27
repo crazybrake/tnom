@@ -175,6 +175,17 @@ const LEAVE_RETURNING: &str =
 pub const RESTORED_GOES: &str =
     "The old messages of this chat go from this device. The backup file \
      stays. Nobody else sees it.";
+pub const RETURNING_GOES: &str =
+    "The old messages of this chat go from this device, and tnom does not \
+     return to it. The backup file stays. Nobody else sees it.";
+
+/// `RESTORED_GOES` for this chat.
+pub fn restored_goes(chat: &ChatView) -> &'static str {
+    match chat.returning {
+        Some(_) => RETURNING_GOES,
+        None => RESTORED_GOES,
+    }
+}
 const NOT_GROUP: &str = "Open a group first";
 
 #[derive(Clone)]
@@ -258,6 +269,10 @@ pub struct AppState {
     restoring: bool,
     /// Why the last restore did not work, until the client takes it.
     pub restore_error: Option<&'static str>,
+    /// Why the old words were not taken, for their form.
+    pub roots_error: Option<String>,
+    /// The worker has the old words.
+    pub roots_pending: bool,
     /// The new recovery key while `Panel::RecoveryKey` is open.
     pub key_form: Option<crate::recovery::KeyForm>,
     /// The largest time of a return that a notice showed.
@@ -379,6 +394,7 @@ fn keeps_question(action: &Action) -> bool {
             | Action::EditDraft(_)
             | Action::DismissNotice
             | Action::MarkRead
+            | Action::LoadAppearance
     )
 }
 
@@ -467,6 +483,8 @@ impl AppState {
             replaced_shown: false,
             backup_file: BackupFile::None,
             restore_error: None,
+            roots_error: None,
+            roots_pending: false,
             path,
             notice: None,
             notice_chat: None,
@@ -636,6 +654,12 @@ impl AppState {
         self.drop_unseen_words();
     }
 
+    /// Opens the form for the words of the lost primary.
+    fn ask_old_words(&mut self) {
+        self.roots_error = None;
+        self.cur_mut().panel = Panel::OldWords;
+    }
+
     /// Asks before a new key that loses chats.
     fn ask_loss(&mut self) {
         self.cur_mut().panel = Panel::KeyLoss(crate::recovery::Loss {
@@ -787,9 +811,22 @@ impl AppState {
     /// into it on another device. A chat that is newer than the backup
     /// goes on here.
     pub fn closed_text(&self) -> Option<&'static str> {
-        let chat = self.active_chat()?;
-        let gone = chat.problem == Some(Problem::Replaced);
-        gone.then(|| Problem::Replaced.description())
+        crate::recovery::closed_text(self.active_chat()?)
+    }
+
+    /// The member and the text of the question before a removal, while
+    /// it waits for its yes in the active chat of `view`.
+    pub fn removal_question(
+        &self,
+        view: ViewId,
+    ) -> Option<(MemberId, String)> {
+        let (chat, member, maker) = self.remove_asked.as_ref()?;
+        let shown = self.active_chat_of(view)?;
+        let waits = shown.id == *chat
+            && shown.unproved.as_ref() == Some(maker)
+            && shown.members.iter().any(|one| one.id == *member);
+        let text = || crate::recovery::unproved_text(maker);
+        waits.then(|| (member.clone(), text()))
     }
 
     /// The lines of the page of the backups.
@@ -2213,6 +2250,8 @@ impl AppState {
                 self.say("Chat deleted on this device");
             }
             Event::RootsTaken(Ok(roots)) => {
+                self.roots_pending = false;
+                self.roots_error = None;
                 for view in self.views.values_mut() {
                     if matches!(view.panel, Panel::OldWords) {
                         view.panel = Panel::None;
@@ -2221,6 +2260,8 @@ impl AppState {
                 self.say(crate::recovery::roots_text(roots));
             }
             Event::RootsTaken(Err(problem)) => {
+                self.roots_pending = false;
+                self.roots_error = Some(problem.to_owned());
                 // an open form takes input again
                 self.action_failures += 1;
                 self.fail(problem);
@@ -2990,7 +3031,7 @@ impl AppState {
                 }
                 // it cannot add a device to the old chats before that
                 if self.backup.words_needed {
-                    self.cur_mut().panel = Panel::OldWords;
+                    self.ask_old_words();
                     return Vec::new();
                 }
                 self.cur_mut().link_error = None;
@@ -3085,16 +3126,27 @@ impl AppState {
             }
             Action::StartTakeRoots => {
                 if self.backup.words_needed {
-                    self.cur_mut().panel = Panel::OldWords;
+                    self.ask_old_words();
                 } else {
                     self.fail(crate::recovery::NOT_NEEDED);
                 }
             }
-            Action::TakeRoots(words) => match RecoveryKey::parse(&words) {
-                Ok(key) => return vec![Command::TakeRoots { key }],
-                // the error has the place of a word, never the word
-                Err(error) => self.fail(error.to_string()),
-            },
+            Action::TakeRoots(words) if !self.roots_pending => {
+                self.roots_error = None;
+                match RecoveryKey::parse(&words) {
+                    Ok(key) => {
+                        self.roots_pending = true;
+                        return vec![Command::TakeRoots { key }];
+                    }
+                    // the error has the place of a word, never the word
+                    Err(error) => {
+                        self.roots_error = Some(error.to_string());
+                        self.fail(error.to_string());
+                    }
+                }
+            }
+            // the worker has the words
+            Action::TakeRoots(_) => {}
             Action::LostWords => {
                 if self.backup.words_needed {
                     self.ask_loss();
@@ -3115,7 +3167,7 @@ impl AppState {
                     return Vec::new();
                 }
                 if self.backup.words_needed {
-                    self.cur_mut().panel = Panel::OldWords;
+                    self.ask_old_words();
                 } else if self.backup.without_root > 0 {
                     self.ask_loss();
                 } else {

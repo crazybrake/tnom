@@ -20,9 +20,8 @@ use std::sync::{Arc, LazyLock};
 use zeroize::Zeroizing;
 
 const RESTORE_HINT: &str =
-    "You need the backup file and the 24 words of its recovery key. The \
-     old chats come back to read. A copy of a phone in iCloud holds no \
-     tnom profile.";
+    "You need the backup file and the 24 words of its recovery key. A \
+     copy of a phone in iCloud holds no tnom profile.";
 
 static APP_ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
     Arc::new(gpui::Image::from_bytes(
@@ -227,7 +226,24 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                             root.choose_backup(cx)
                         })),
                 )
-                .child(super::form_input(&root.fields.words, cx))
+                .child(
+                    div()
+                        .debug_selector(|| "restore-soon".into())
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(im_app::recovery::RETURN_SOON),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "restore-others".into())
+                        .text_sm()
+                        .child(im_app::recovery::OTHER_DEVICES),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "restore-words".into())
+                        .child(super::form_input(&root.fields.words, cx)),
+                )
                 .child(submit_button(cx))
                 .child(
                     super::form_button("restore-back", cx)

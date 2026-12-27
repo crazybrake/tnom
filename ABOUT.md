@@ -187,8 +187,9 @@ minutes to days. until then you can only read the chat.
 all your other devices leave the chats after a restore. if one of them
 still works, link a new device from it instead. a chat that is newer than
 the backup, or whose keys changed after it, needs a new invitation. the
-terminal app explains all this and shows the state of each chat; the Mac
-and iPhone apps return to the chats too, but do not show it yet.
+terminal app and the Mac app explain all this and show the state of each
+chat; the iPhone app returns to the chats too, but does not show all of it
+yet.
 
 ## reaching a server through Tor
 

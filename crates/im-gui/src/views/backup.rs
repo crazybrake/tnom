@@ -76,6 +76,23 @@ pub(super) fn section(
         }
     };
     let mut row = buttons(cx);
+    if backup.words_needed {
+        row = row.child(
+            form_button("backup-words", cx)
+                .debug_selector(|| "backup-words".into())
+                .primary()
+                .label(recovery::TYPE_WORDS)
+                .on_click(run(|| Action::StartTakeRoots)),
+        );
+    }
+    if state.snapshot.guide.is_some() {
+        row = row.child(
+            form_button("backup-guide", cx)
+                .debug_selector(|| "backup-guide".into())
+                .label(recovery::RETURN_GUIDE.title)
+                .on_click(run(|| Action::ShowGuide)),
+        );
+    }
     if backup.key && backup.folder.is_some() {
         row = row.child(
             form_button("backup-now", cx)
@@ -108,7 +125,7 @@ pub(super) fn section(
                 .on_click(run(|| Action::StartRecoveryKey)),
         );
     }
-    let lines = recovery::lines(backup, now)
+    let lines = recovery::page(backup, now)
         .into_iter()
         .map(|line| div().text_sm().text_color(muted).child(line));
     div()
@@ -164,6 +181,9 @@ pub(super) fn chats_bar(
                 }
                 Next::MakeKey => {
                     perform_in(&go, view, Action::StartRecoveryKey, cx)
+                }
+                Next::Words => {
+                    perform_in(&go, view, Action::StartTakeRoots, cx)
                 }
                 Next::ChooseFolder => choose_folder(&go, view, cx),
             }),
@@ -385,7 +405,7 @@ impl Render for KeySheet {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::model::fixtures::chat;
     use crate::views::shell::Shell;
@@ -393,7 +413,7 @@ mod tests {
     use im_app::worker::Event;
     use im_core::client::Snapshot;
 
-    fn setup(
+    pub fn setup(
         cx: &mut TestAppContext,
     ) -> (Entity<Shell>, Entity<Bridge>, &mut VisualTestContext) {
         cx.update(gpui_component::init);
@@ -431,7 +451,7 @@ mod tests {
         (shell, bridge, cx)
     }
 
-    fn change(
+    pub fn change(
         bridge: &Entity<Bridge>,
         cx: &mut VisualTestContext,
         f: impl FnOnce(&mut im_app::state::AppState),
@@ -443,7 +463,7 @@ mod tests {
         cx.run_until_parked();
     }
 
-    fn click(cx: &mut VisualTestContext, name: &'static str) {
+    pub fn click(cx: &mut VisualTestContext, name: &'static str) {
         let at = cx.debug_bounds(name).expect(name).center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();

@@ -103,7 +103,8 @@ the owner decided on 2026-11-21:
   is implemented on `feat/backup-1` in all three clients, not merged, live
   check open: a recovery key, an archive file, and the history only to
   read. part 2, the return into the chats, works in the core and has its
-  screens in the terminal; the ones of the Mac and the iPhone are open.
+  screens in the terminal and on the Mac; the ones of the iPhone are in
+  work.
 
 out of 0.1: "remove this device and sign out" ([backlog](backlog.md)), the
 iOS client in the App Store, servers of other operators as a main path,
@@ -402,7 +403,8 @@ found on 2026-11-21:
    opens them (the same idea as "protocol rules for the release" in the
    [backlog](backlog.md)).
 1. scenario 16: the return into the chats (part 2 of the backup) works in
-   the core and in the terminal. the Mac and the iPhone do not show it yet.
+   the core, in the terminal, and on the Mac. the iPhone does not show all
+   of it yet.
 1. scenario 14: version 4 of the protocol has `hello`, named features, and
    the code `upgrade`, so a new feature can ask for an update. no test
    keeps the frames of a released client and checks that a new server takes

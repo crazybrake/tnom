@@ -5,8 +5,8 @@ use im_app::view::ViewId;
 use im_app::worker::{Command, Event, UnlockFailure};
 use im_core::client::{AskView, ConnectionInfo, PeerAccess};
 use im_core::client::{
-    ChatView, Delivery, LinkView, MemberView, MessageView, ReturnView,
-    Setup, Snapshot, Verification,
+    ChatView, Delivery, LinkView, MemberView, MessageView, ReturnState,
+    ReturnView, Setup, Snapshot, Verification,
 };
 use im_core::group::{GroupKind, MemberId, Rights, Role};
 use im_core::identity::SYMBOLS;
@@ -442,6 +442,8 @@ fn a_removal_in_an_unproved_group_asks_first() {
     state.dispatch(Action::EditDraft(secret("/remove x")));
     state.dispatch(Action::EditDraft(secret("")));
     state.dispatch(Action::MarkRead);
+    // the iPhone loads the circles again after each change of the list
+    state.dispatch(Action::LoadAppearance);
     assert_eq!(state.dispatch(remove()).len(), 1);
     // another maker is another question
     state.dispatch(remove());
@@ -453,6 +455,72 @@ fn a_removal_in_an_unproved_group_asks_first() {
     group.unproved = None;
     let mut state = open(vec![group]);
     assert_eq!(state.dispatch(Action::RemoveMember(id)).len(), 1);
+}
+
+/// A window keeps the question on the screen as long as it waits.
+#[test]
+fn a_window_sees_the_question_of_a_removal() {
+    let mut group = group(Role::Owner, Rights::ALL);
+    group.unproved = Some("Dave".into());
+    let id = group.members[1].id.clone();
+    let mut state = open(vec![group.clone()]);
+    let asked = |state: &AppState| state.removal_question(ViewId::MAIN);
+    assert_eq!(asked(&state), None);
+    let remove = || Action::RemoveMember(id.clone());
+    state.dispatch(remove());
+    let text = recovery::unproved_text("Dave");
+    assert_eq!(asked(&state), Some((id.clone(), text)));
+    state.dispatch(Action::MarkRead);
+    assert!(asked(&state).is_some());
+    assert_eq!(state.dispatch(remove()).len(), 1);
+    assert_eq!(asked(&state), None);
+    // a cancel ends it
+    let mut state = open(vec![group.clone()]);
+    state.dispatch(remove());
+    state.dispatch(Action::ClosePanel);
+    assert_eq!(asked(&state), None);
+    // a group that got its proof, and another maker, ask nothing
+    for maker in [None, Some("Eve".to_owned())] {
+        let mut state = open(vec![group.clone()]);
+        state.dispatch(remove());
+        let mut next = group.clone();
+        next.unproved = maker;
+        state.apply(Event::Update(snapshot(vec![next]), true));
+        assert_eq!(asked(&state), None);
+    }
+}
+
+#[test]
+fn a_returning_chat_says_what_its_deletion_ends() {
+    let mut old = chat("a", "bob");
+    old.restored = true;
+    let text = im_app::state::restored_goes(&old);
+    assert!(!text.contains("does not return"));
+    old.returning = Some(ReturnState::Waiting);
+    let text = im_app::state::restored_goes(&old);
+    assert!(text.contains("tnom does not return to it"), "{text}");
+}
+
+/// The form of the words covers the place of the notices.
+#[test]
+fn the_form_of_the_old_words_has_its_own_error() {
+    let mut state = without_words();
+    state.dispatch(Action::StartTakeRoots);
+    assert_eq!(state.roots_error, None);
+    state.dispatch(Action::TakeRoots(secret("abandon zoo")));
+    assert!(state.roots_error.is_some() && !state.roots_pending);
+    let key = im_core::backup::RecoveryKey::generate().unwrap();
+    let take = || Action::TakeRoots(key.words());
+    assert_eq!(state.dispatch(take()).len(), 1);
+    assert!(state.roots_error.is_none() && state.roots_pending);
+    assert!(state.dispatch(take()).is_empty(), "one at a time");
+    state.apply(Event::RootsTaken(Err("other words")));
+    assert_eq!(state.roots_error.as_deref(), Some("other words"));
+    assert!(!state.roots_pending);
+    // a new form starts with no old error
+    state.dispatch(Action::ClosePanel);
+    state.dispatch(Action::StartRecoveryKey);
+    assert!(shows_words(&state) && state.roots_error.is_none());
 }
 
 fn shows_words(state: &AppState) -> bool {

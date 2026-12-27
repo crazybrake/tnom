@@ -1160,6 +1160,32 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_restore_form_warns_about_the_other_devices(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge =
+            cx.new(|_| Bridge::new(dir.path().join("p"), false).unwrap());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge, Arc::new(FakePlatform::new()), window, cx)
+        });
+        root.update_in(cx, |r, _, cx| {
+            r.flow.screen = Screen::Restore;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let bounds = |cx: &mut gpui::VisualTestContext, name| {
+            cx.debug_bounds(name).expect(name)
+        };
+        let soon = bounds(cx, "restore-soon");
+        let others = bounds(cx, "restore-others");
+        let words = bounds(cx, "restore-words");
+        assert!(soon.bottom() <= others.top());
+        assert!(others.bottom() <= words.top(), "before the words");
+    }
+
+    #[gpui::test]
     fn phone_url_prefills_setup_without_starting_it(
         cx: &mut TestAppContext,
     ) {

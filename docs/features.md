@@ -2239,13 +2239,19 @@ protocol, stored state, or live acceptance marks.
   restore (`show_opened`). the mark of the guide is `Snapshot.guide`
   (`return_guide` in the vault), and `Command::CloseGuide` ends it. the
   terminal draws them in `view/frame.rs` and `view/panels.rs`
-  (`draw_guide`, `draw_backup`). rules: a removal in a group with no proof
-  asks one time; the yes ends with the next action. a chat with
-  `Problem::Replaced` takes no text, and a newer chat of the same profile
-  does. `Snapshot.replaced` gives one notice in each open session.
-  `Event::Backup` with `BackupView.destroy_old` gives the word to destroy
-  the old files. after a key with a loss, `BackupView.keep_old` stays for
-  each later key and gives `KEEP_OLD` in its place. tests:
+  (`draw_guide`, `draw_backup`), and the Mac in
+  `im-gui/src/views/comeback.rs` (the guide, the status line, the old
+  words, the loss), `model/banners.rs` (`Banner::Return`), `model/chats.rs`
+  (the text of a row with no messages), and `group_info.rs`
+  (`remove_sheet`). `AppState::removal_question` keeps the question of a
+  removal in a sheet, and `roots_error` the error of the form of the words.
+  rules: a removal in a group with no proof asks one time; the yes ends
+  with the next action. a chat with `Problem::Replaced` takes no text, and
+  a newer chat of the same profile does. `Snapshot.replaced` gives one
+  notice in each open session. `Event::Backup` with
+  `BackupView.destroy_old` gives the word to destroy the old files. after a
+  key with a loss, `BackupView.keep_old` stays for each later key and gives
+  `KEEP_OLD` in its place. tests:
   `the_old_files_go_after_the_first_file_with_the_new_key`,
   `a_restore_still_keeps_the_files_of_before_a_loss`
   (`im-evidence/tests/backup.rs`),
@@ -2259,7 +2265,13 @@ protocol, stored state, or live acceptance marks.
   `the_first_file_with_a_new_key_says_what_to_destroy`,
   `each_return_state_has_its_line`,
   `a_removal_in_an_unproved_group_asks_first`,
-  `a_key_with_a_loss_names_the_number_first` (`im-app/tests/state.rs`),
+  `a_key_with_a_loss_names_the_number_first`,
+  `a_window_sees_the_question_of_a_removal`,
+  `the_form_of_the_old_words_has_its_own_error` (`im-app/tests/state.rs`),
+  `a_returning_chat_shows_its_line`,
+  `the_words_field_shows_when_roots_are_missing`,
+  `lost_words_ask_before_a_new_key` (`im-gui`, `views/comeback.rs`),
+  `the_restore_form_warns_about_the_other_devices` (`views/root.rs`),
   `the_guide_fits_and_scrolls`, `the_request_for_the_words_stays`
   (`im-tui/tests/screen.rs`). the screens of the Mac and the iPhone are
   open.

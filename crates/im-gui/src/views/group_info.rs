@@ -29,6 +29,7 @@ use im_app::action::Action;
 use im_app::commands::{
     LINK_DAYS, LINK_USES, MAX_LINK_DAYS, MAX_LINK_USES,
 };
+use im_app::state::restored_goes;
 use im_app::text::clean_text;
 use im_app::time::day;
 use im_core::client::{AccessProblem, ChatView, GroupProblem};
@@ -131,6 +132,9 @@ impl InfoPanel {
 
     /// Esc: the top sheet or menu of the group part closes.
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.group.remove.is_some() {
+            self.end_removal(cx);
+        }
         if self.group.menu.take().is_none()
             && self.group.alias_for.take().is_none()
             && self.group.remove.take().is_none()
@@ -589,19 +593,45 @@ impl InfoPanel {
     ) {
         if let Some(member) = self.group.remove.take() {
             if yes && self.knows(&member, cx) {
-                // the member goes, and its sheet with it.
-                self.group.sheet_member = None;
                 let (bridge, view) = (self.bridge().clone(), self.view());
-                perform_in(
-                    &bridge,
-                    view,
-                    Action::RemoveMember(member),
-                    cx,
-                );
+                let action = Action::RemoveMember(member.clone());
+                perform_in(&bridge, view, action, cx);
+                if self.removal_question(&member, cx).is_some() {
+                    // nobody left: the sheet asks one more time
+                    perform_in(&bridge, view, Action::DismissNotice, cx);
+                    self.group.remove = Some(member);
+                } else {
+                    // the member goes, and its sheet with it.
+                    self.group.sheet_member = None;
+                }
+            } else {
+                self.end_removal(cx);
             }
         }
         self.refocus = true;
         cx.notify();
+    }
+
+    /// The question of a removal that waits for its second press.
+    fn removal_question(
+        &self,
+        member: &MemberId,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let state = &self.bridge().read(cx).session.state;
+        let (asked, text) = state.removal_question(self.view())?;
+        (asked == *member).then_some(text)
+    }
+
+    /// Ends the question, so that the next removal asks again.
+    fn end_removal(&mut self, cx: &mut Context<Self>) {
+        let (bridge, view) = (self.bridge().clone(), self.view());
+        let state = &bridge.read(cx).session.state;
+        if state.removal_question(view).is_some() {
+            for action in [Action::ClosePanel, Action::DismissNotice] {
+                perform_in(&bridge, view, action, cx);
+            }
+        }
     }
 
     /// The text of the owner transfer confirmation.
@@ -1102,7 +1132,10 @@ impl InfoPanel {
     /// The text of the leave confirmation; an owner gets a hint first.
     pub(crate) fn leave_text(&self, cx: &gpui::App) -> String {
         if self.restored(cx) {
-            return im_app::state::RESTORED_GOES.to_owned();
+            let chat = self.group_chat(cx);
+            return chat
+                .map_or(im_app::state::RESTORED_GOES, restored_goes)
+                .to_owned();
         }
         let note = {
             let state = &self.bridge().read(cx).session.state;
@@ -1425,6 +1458,57 @@ impl InfoPanel {
         panel
     }
 
+    /// Asks before a member goes. In a group with no proof the first
+    /// press removes nobody: the reason and a second button follow.
+    fn remove_sheet(
+        &self,
+        member: &MemberId,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let no = form_button("remove-cancel", cx)
+            .debug_selector(|| "remove-cancel".into())
+            .label("Cancel")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_remove(false, cx)
+            }));
+        let question = self.removal_question(member, cx);
+        let (text, yes) = if let Some(question) = question {
+            let text = div()
+                .debug_selector(|| "remove-question".into())
+                .child(question);
+            let yes = form_button("remove-anyway", cx)
+                .debug_selector(|| "remove-anyway".into())
+                .label(im_app::recovery::REMOVE_ANYWAY)
+                .on_click(cx.listener(
+                    |this, event: &gpui::ClickEvent, _, cx| {
+                        // a double click is one answer
+                        if event.click_count() < 2 {
+                            this.confirm_remove(true, cx)
+                        }
+                    },
+                ));
+            (text, yes)
+        } else {
+            let rows = self.rows(cx);
+            let row = rows.into_iter().find(|row| row.id == *member);
+            let name = row.map(|row| row.title).unwrap_or_default();
+            let text = div().text_color(muted).child(format!(
+                "{name} leaves the group for each member."
+            ));
+            let yes = form_button("remove-yes", cx)
+                .debug_selector(|| "remove-yes".into())
+                .label("Remove")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_remove(true, cx)
+                }));
+            (text, yes)
+        };
+        sheet("Remove the member?", cx)
+            .child(text.text_sm())
+            .child(buttons(cx).child(no).child(yes.danger()))
+    }
+
     /// The sheets of the group part, at the window level, so that they
     /// show in the visible part and cover the whole window.
     pub(crate) fn group_sheets(
@@ -1686,43 +1770,7 @@ impl InfoPanel {
             sheets.push(window_layer(card, window, cx));
         }
         if let Some(member) = self.group.remove.clone() {
-            let name = self
-                .rows(cx)
-                .into_iter()
-                .find(|r| r.id == member)
-                .map(|r| r.title)
-                .unwrap_or_default();
-            let card = sheet("Remove the member?", cx)
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "{name} leaves the group for each member."
-                        )),
-                )
-                .child(
-                    buttons(cx)
-                        .child(
-                            form_button("remove-cancel", cx)
-                                .label("Cancel")
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.confirm_remove(false, cx)
-                                    },
-                                )),
-                        )
-                        .child(
-                            form_button("remove-yes", cx)
-                                .danger()
-                                .label("Remove")
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.confirm_remove(true, cx)
-                                    },
-                                )),
-                        ),
-                );
+            let card = self.remove_sheet(&member, cx);
             sheets.push(window_layer(card, window, cx));
         }
         sheets
@@ -2067,6 +2115,74 @@ mod tests {
         assert!(performed(&bridge, cx).is_empty());
         info.update(cx, |info, cx| info.confirm_remove(true, cx));
         assert_eq!(performed(&bridge, cx), ["RemoveMember"]);
+    }
+
+    #[gpui::test]
+    fn a_removal_in_an_unproved_group_asks_first(cx: &mut TestAppContext) {
+        let (info, bridge, cx) = info(cx);
+        let mut shot = snapshot(team(three()));
+        shot.chats[0].unproved = Some("Dave".into());
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Update(shot.clone(), true));
+            cx.notify();
+        });
+        let click = |cx: &mut VisualTestContext, name, count| {
+            let at = cx.debug_bounds(name).expect(name).center();
+            for press in [true, false] {
+                let (button, modifiers) =
+                    (gpui::MouseButton::Left, Default::default());
+                if press {
+                    cx.simulate_event(gpui::MouseDownEvent {
+                        position: at,
+                        modifiers,
+                        button,
+                        click_count: count,
+                        first_mouse: false,
+                    });
+                } else {
+                    cx.simulate_event(gpui::MouseUpEvent {
+                        position: at,
+                        modifiers,
+                        button,
+                        click_count: count,
+                    });
+                }
+            }
+            cx.run_until_parked();
+        };
+        let pending = |cx: &mut VisualTestContext| {
+            bridge.read_with(cx, |b, _| b.session.state.action_pending())
+        };
+        choose(&info, id(3), MemberAction::Remove, cx);
+        click(cx, "remove-yes", 1);
+        // the question stays with its own button; nobody left
+        assert!(cx.debug_bounds("remove-question").is_some());
+        assert!(!pending(cx));
+        // the second press of a double click is no answer
+        click(cx, "remove-anyway", 2);
+        assert!(cx.debug_bounds("remove-question").is_some());
+        assert!(!pending(cx));
+        // a cancel ends the question for each later removal
+        click(cx, "remove-cancel", 1);
+        assert!(cx.debug_bounds("remove-question").is_none());
+        choose(&info, id(3), MemberAction::Remove, cx);
+        assert!(cx.debug_bounds("remove-yes").is_some());
+        click(cx, "remove-yes", 1);
+        info.update(cx, |info, cx| info.close_dialog(cx));
+        assert!(bridge.read_with(cx, |b, _| {
+            b.session.state.removal_question(ViewId::MAIN).is_none()
+        }));
+        // a news of the worker between the presses changes nothing
+        choose(&info, id(3), MemberAction::Remove, cx);
+        click(cx, "remove-yes", 1);
+        bridge.update(cx, |b, cx| {
+            b.session.state.apply(Event::Update(shot, true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        click(cx, "remove-anyway", 1);
+        assert!(cx.debug_bounds("remove-question").is_none());
+        assert!(pending(cx));
     }
 
     #[gpui::test]

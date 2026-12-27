@@ -7,6 +7,8 @@ pub enum Next {
     /// The setup of a server, from the restored chats.
     Setup,
     MakeKey,
+    /// The words of a lost primary.
+    Words,
     ChooseFolder,
 }
 
@@ -27,6 +29,7 @@ impl Next {
         match self {
             Self::Setup => "Set up a server",
             Self::MakeKey => "Make a recovery key",
+            Self::Words => recovery::TYPE_WORDS,
             Self::ChooseFolder => "Choose a folder",
         }
     }
@@ -47,12 +50,13 @@ pub fn bar(state: &AppState) -> Option<Bar> {
         return Some(Bar { text, next: Next::ChooseFolder, later: false });
     }
     let text = recovery::request(view)?;
-    let next = if text == recovery::REMIND {
-        Next::ChooseFolder
-    } else {
-        Next::MakeKey
+    let next = match text {
+        recovery::WORDS_NEEDED => Next::Words,
+        recovery::REMIND => Next::ChooseFolder,
+        _ => Next::MakeKey,
     };
-    Some(Bar { text, next, later: true })
+    // new files miss the old chats until the words come
+    Some(Bar { text, next, later: next != Next::Words })
 }
 
 #[cfg(test)]
@@ -77,5 +81,18 @@ mod tests {
         assert!(!bar(&state).unwrap().later);
         state.phase = Phase::Reading;
         assert_eq!(bar(&state).unwrap().next, Next::Setup);
+    }
+
+    /// The words of a lost primary have no "Later": new files cannot
+    /// bring the chats back before they come.
+    #[test]
+    fn the_old_words_are_a_standing_request() {
+        let mut state = AppState::new(false, "/p".into(), false);
+        state.phase = Phase::Open;
+        state.backup.words_needed = true;
+        let shown = bar(&state).unwrap();
+        assert_eq!(shown.text, recovery::WORDS_NEEDED);
+        assert!(!shown.later);
+        assert_eq!(shown.next.label(), recovery::TYPE_WORDS);
     }
 }

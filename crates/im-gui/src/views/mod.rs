@@ -4,6 +4,7 @@ mod about;
 mod appearance;
 mod backup;
 mod chat_menu;
+mod comeback;
 mod composer;
 mod devices;
 mod feed;

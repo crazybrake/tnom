@@ -79,7 +79,7 @@ pub struct ComposerView {
     /// A code of the message, after "Join this code"; the chat screen
     /// takes it into the "Enter a code" sheet.
     pub(crate) invitation: Option<Zeroizing<String>>,
-    read_only: bool,
+    pub(super) read_only: bool,
     pub(crate) native: crate::model::native_input::NativeDocument,
     native_sent: Option<u64>,
     /// The last error notice of the state, until the next edit.

@@ -377,7 +377,7 @@ impl NativeParticipant {
             "leave_action": if chat.restored { "Delete" }
                 else { "Leave" },
             "leave_message": if chat.restored {
-                im_app::state::RESTORED_GOES.to_owned()
+                im_app::state::restored_goes(chat).to_owned()
             } else {
                 format!("You stop getting the messages of this group. To \
                     come back, you need a new invitation.{}",

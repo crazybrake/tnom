@@ -106,7 +106,7 @@ impl NativeParticipant {
             "actions": actions, "verification": self.verification_data(
                 state, &chat.verification_code),
             "remove_message": if chat.restored {
-                im_app::state::RESTORED_GOES.to_owned()
+                im_app::state::restored_goes(chat).to_owned()
             } else {
                 format!("The chat and its history go from this device. \
                     The other person sees that you left, and cannot \

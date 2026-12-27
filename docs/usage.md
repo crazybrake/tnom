@@ -598,8 +598,9 @@ server: see [a tnom server in the Tor network](tor-server.md).
 a backup is a file with your chats and their messages, and a sealed copy of
 your chat keys and server access, which only the 24 words open. after the
 loss of all your devices it brings the history back, and then tnom returns
-to your chats by itself. the terminal shows this return; the Mac and the
-iPhone do the same work but do not show its state yet. the format is in
+to your chats by itself. the terminal and the Mac show this return; the
+iPhone does the same work, but not each of its screens shows it yet. the
+format is in
 [storage.md](storage.md#archive-of-a-profile).
 
 1. make a recovery key on your main device: `/backup key`. it shows 24
@@ -966,7 +967,15 @@ folder, and "Back up now". after the first chat a bar above the chats
 offers the key one time; "Later" brings one reminder after a week. the
 sheet with the 24 words also shows them as a QR code; it has no copy
 button, as the clipboard of a Mac can go to other devices. "Restore from a
-backup" at the first start asks for the file and the words. see
+backup" at the first start asks for the file and the words, and says before
+them what a restore does to your other devices. after it the sheet "What
+happens now" opens; Close or Esc ends it, and the line
+`Coming back to N chats` above the chats and the button in Settings open it
+again. each chat that waits says why above its messages. when the old words
+are missing, the bar above the chats stays until "Type the 24 words"
+brought them; "I lost the words" names the loss and asks before a new key.
+the first press on Remove in a group that is not confirmed removes nobody:
+the sheet says why, and "Remove anyway" is a second press. see
 [backup and restore](#backup-and-restore).
 
 [`docs/evidence/gui-manual-check.md`](evidence/gui-manual-check.md)

@@ -133,7 +133,7 @@ fn preview(chat: &ChatView) -> String {
         return format!("{requests} access request{plural}");
     }
     let Some(last) = chat.messages.last() else {
-        return String::new();
+        return im_app::recovery::return_line(chat).unwrap_or_default();
     };
     if last.deleted {
         return DELETED.to_owned();

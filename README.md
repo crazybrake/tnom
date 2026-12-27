@@ -75,9 +75,9 @@ one-time codes and links with approval, verification of a person, delete
 for all, search, more devices for one person (link, the same own data, the
 history on a new device, removal), an encrypted backup with a recovery key
 of 24 words that brings the history and the chats back after the loss of
-all devices (the terminal shows the return; the Mac and iPhone screens are
-open), access to a server by a voucher or an invitation, and onion servers
-through Tor with bridges.
+all devices (the terminal and the Mac show the return; the iPhone screens
+are in work), access to a server by a voucher or an invitation, and onion
+servers through Tor with bridges.
 
 all clients show per-server connection and initial history-transfer status.
 shared app workers establish direct and Tor transports independently: a

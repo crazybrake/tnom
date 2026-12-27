@@ -341,7 +341,7 @@ impl Wizard {
         } else if self.recovery || self.is_key_loss() {
             "Recovery key"
         } else if self.is_old_words() {
-            "Keys of your chats"
+            recovery::OLD_WORDS_TITLE
         } else if self.restores() {
             "Restore from a backup"
         } else if self.incomplete {

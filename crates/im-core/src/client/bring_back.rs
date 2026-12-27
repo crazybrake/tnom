@@ -50,6 +50,12 @@ impl ReturnAsk {
     fn is_over(&self, now: u64) -> bool {
         self.asked_at + RETURN_LIFE <= now
     }
+
+    /// A time behind the longest wait comes from a clock that was ahead
+    /// and is right now.
+    fn is_due(&self, now: u64) -> bool {
+        self.due_at <= now || self.due_at > now + longest_wait()
+    }
 }
 
 /// What a due request does now.
@@ -68,6 +74,15 @@ enum Step {
 thread_local! {
     static WAIT: std::cell::Cell<Option<u64>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// The most seconds that `next_try` adds.
+fn longest_wait() -> u64 {
+    #[cfg(feature = "test-hooks")]
+    if let Some(wait) = WAIT.with(std::cell::Cell::get) {
+        return wait.max(RETURN_WAIT);
+    }
+    RETURN_WAIT
 }
 
 /// The time of the next try: a random 0 to 10 s from now.
@@ -164,7 +179,7 @@ pub(super) fn after_commit(
             continue;
         }
         // One that waits for an old client gets its wait after the update.
-        if ask.late.is_empty() && (same || ask.due_at <= now) {
+        if ask.late.is_empty() && (same || ask.is_due(now)) {
             ask.due_at = next_try(now)?;
         }
         chat.returns.push(ask);
@@ -425,8 +440,8 @@ impl Client {
                 && chat.pending_commit.is_none()
                 && chat.rotation.is_none()
         };
-        let due = ready(chat)
-            && chat.returns.iter().any(|ask| ask.due_at <= now);
+        let due =
+            ready(chat) && chat.returns.iter().any(|ask| ask.is_due(now));
         if !due && !chat.returns.iter().any(|ask| ask.is_over(now)) {
             return Ok(());
         }
@@ -445,7 +460,7 @@ impl Client {
                 if ask.is_over(now) {
                     continue;
                 }
-                if ask.due_at <= now && ready(chat) {
+                if ask.is_due(now) && ready(chat) {
                     match step(conn, chat, &ask)? {
                         Step::Commit => {
                             let request = &ask.request;

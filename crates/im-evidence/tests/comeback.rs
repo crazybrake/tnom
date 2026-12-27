@@ -776,6 +776,41 @@ fn a_lost_append_reply_keeps_the_answer_in_a_direct_chat() -> Result<()> {
     Ok(())
 }
 
+/// The server has the commit, and it refuses the second append for good.
+fn refused_after_a_lost_reply(
+    fixture: &Fixture,
+    (member, id): (&mut Client, &str),
+    back: &mut Back,
+) -> Result<()> {
+    lose_replies(fixture, member);
+    assert!(member.return_pending(id)?);
+    member.refuse_next_append(Code::Invalid);
+    member.sync()?;
+    assert!(!member.return_pending(id)?);
+    shows_one_return(member, id)?;
+    assert_eq!(answers(fixture), 1);
+    let new = back.join()?;
+    both_talk((member, id), (&mut back.client, &new))
+}
+
+#[test]
+fn a_refusal_after_a_lost_reply_keeps_a_group() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Four { mut bob, carol: lost, ids, .. } = four(&fixture)?;
+    let mut back = ask_back(&fixture, &lost, &ids[2], "new")?;
+    refused_after_a_lost_reply(&fixture, (&mut bob, &ids[1]), &mut back)
+}
+
+#[test]
+fn a_refusal_after_a_lost_reply_keeps_a_direct_chat() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (alice, mut bob, a, b) = fixture.pair()?;
+    let mut back = ask_back(&fixture, &alice, &a, "new")?;
+    refused_after_a_lost_reply(&fixture, (&mut bob, &b), &mut back)
+}
+
 #[test]
 fn a_kept_answer_goes_when_its_person_is_removed() -> Result<()> {
     wait(0);

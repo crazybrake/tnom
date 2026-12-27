@@ -74,11 +74,11 @@ fn losing_commits_do_not_end_the_return() -> Result<()> {
         assert!(client.return_pending(&ids[at])?);
     }
     fixture.fault(Fault::None);
+    // dave would read the log first; this commit comes after the read
+    let lost = dave.waiting_commit(&ids[3])?;
     carol.sync()?;
-    let _ = dave.sync();
-    let lost = last_record(&fixture);
     assert!(lost.data().starts_with(&[0, 1]));
-    for _ in 0..3 {
+    for _ in 0..4 {
         append(&fixture, (&mut carol, &ids[2]), lost.clone())?;
     }
     back.sync()?;

@@ -147,6 +147,14 @@ impl Client {
         Ok(pending.as_ref().is_some_and(|p| p.returned.is_some()))
     }
 
+    /// The commit that waits for the log.
+    pub fn waiting_commit(&self, id: &str) -> Result<Blob> {
+        let state = self.state()?;
+        let pending = &state.chats[state.chat_index(id)?].pending_commit;
+        let pending = pending.as_ref().ok_or_else(invalid)?;
+        Ok(pending.commit.clone())
+    }
+
     /// Writes a request with the root key and the tokens of `lost`, for
     /// a new leaf of this client.
     pub fn ask_back(

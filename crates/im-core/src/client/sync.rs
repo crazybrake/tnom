@@ -727,6 +727,7 @@ impl Client {
         if rotated.as_ref().is_err_and(|error| !busy(error)) {
             return rotated;
         }
+        self.look_for_commit(id)?;
         match self.append_commit(id) {
             Err(error) if !super::devices::unauthorized(&error) => {
                 return Err(error);

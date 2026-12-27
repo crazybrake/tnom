@@ -584,17 +584,18 @@ existing path.
    of the tree, in the same transaction. a request that waits for an old
    client, or while an own commit waits for a new token, makes no pass. a
    commit whose append reply was lost merges when the read finds its bytes
-   (`Chat::is_pending_commit`); a group device add that waits reads the log
-   before its append, because a refused add is dropped. the add of an own
-   device that the list does not have now sends it no welcome (`added`).
-   then, on a restored client, each chat into which it comes back
-   (`comeback_at` in `client/comeback.rs`): read the log for an answer, and
-   join with it, or write a request when one is due. the state is saved
-   before each request and in the transaction of the join. after the join
-   come the rekey, the rotation, and the own name, one commit at a time,
-   each with a sync of the chat. the old history of a chat moves in after
-   that (`join_restored`). `watch` covers these logs, so an answer wakes
-   the client, and the weekly request goes in a pass of the heartbeat.
+   (`Chat::is_pending_commit`); a device add or a return that waits reads
+   the log before its append (`look_for_commit`), in a group and in a
+   direct chat, because a refused one is dropped. the add of an own device
+   that the list does not have now sends it no welcome (`added`). then, on
+   a restored client, each chat into which it comes back (`comeback_at` in
+   `client/comeback.rs`): read the log for an answer, and join with it, or
+   write a request when one is due. the state is saved before each request
+   and in the transaction of the join. after the join come the rekey, the
+   rotation, and the own name, one commit at a time, each with a sync of
+   the chat. the old history of a chat moves in after that
+   (`join_restored`). `watch` covers these logs, so an answer wakes the
+   client, and the weekly request goes in a pass of the heartbeat.
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`

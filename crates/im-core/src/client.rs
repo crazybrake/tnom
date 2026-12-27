@@ -824,6 +824,9 @@ pub struct Client {
     /// A test switch: stop after the rotation of the group tokens.
     #[cfg(feature = "test-hooks")]
     stop_after_group_rotation: bool,
+    /// A test switch: stop after the join of a return.
+    #[cfg(feature = "test-hooks")]
+    stop_after_return: bool,
     /// A test switch: stop before each part of a tree upload.
     #[cfg(feature = "test-hooks")]
     stop_before_tree_part: bool,
@@ -1023,6 +1026,8 @@ impl Client {
             stop_after_self_rotation: false,
             #[cfg(feature = "test-hooks")]
             stop_after_group_rotation: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_return: false,
             #[cfg(feature = "test-hooks")]
             stop_before_tree_part: false,
             #[cfg(feature = "test-hooks")]
@@ -1807,6 +1812,13 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn stop_after_group_rotation(&mut self, stop: bool) {
         self.stop_after_group_rotation = stop;
+    }
+
+    /// Makes sync fail right after this client joins a chat with the
+    /// answer to its return request. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_after_return(&mut self, stop: bool) {
+        self.stop_after_return = stop;
     }
 
     /// Makes sync fail before each part of a tree upload. The switch

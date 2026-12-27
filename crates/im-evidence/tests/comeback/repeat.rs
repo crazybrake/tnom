@@ -67,11 +67,17 @@ fn a_return_goes_on_after_a_stop() -> Result<()> {
     back.sync()?;
     back.sync()?;
     assert_eq!(requests(&fixture), 1);
-    // a request that did not reach the server goes again
+    // after the join, before the only manager changes the tokens
     bob.sync()?;
+    back.stop_after_return(true);
+    assert!(back.sync().is_err());
+    assert!(!named_chat(&back, "Bob")?.restored);
+    assert_eq!(fixture.rotations(), 0);
     drop(back);
     let mut back = fixture.reopen("new")?;
     back.sync()?;
+    assert_eq!(fixture.rotations(), 1);
+    // and after the whole return
     drop(back);
     let mut back = fixture.reopen("new")?;
     let id = named_chat(&back, "Bob")?.id;

@@ -110,7 +110,7 @@ fn a_wait_knows_the_lost_person_by_its_id() {
 
 #[test]
 fn a_merged_commit_moves_each_due_request() -> Result<()> {
-    let later = u64::MAX;
+    let later = crate::client::state::now()? + RETURN_WAIT;
     let mut now = chat(vec![ask(1, &[]), ask(2, &[]), ask(3, &[5])]);
     now.returns.push(ReturnAsk { due_at: later, ..ask(4, &[]) });
     let mut pair = crate::chat_crypto::tests::pair()?;
@@ -119,6 +119,25 @@ fn a_merged_commit_moves_each_due_request() -> Result<()> {
     assert!(due[0] > 0 && due[1] > 0);
     // one waits for an old client, and one is not due
     assert_eq!(due[2..], [0, later]);
+    Ok(())
+}
+
+/// The clock was days ahead when the request came, and then it was set
+/// right.
+#[test]
+fn a_time_behind_the_longest_wait_is_due() -> Result<()> {
+    let now = crate::client::state::now()?;
+    let at = |due_at| ReturnAsk { due_at, ..ask(1, &[]) };
+    assert!(at(now).is_due(now));
+    assert!(!at(now + 1).is_due(now));
+    assert!(!at(now + RETURN_WAIT).is_due(now));
+    assert!(at(now + RETURN_WAIT + 1).is_due(now));
+    assert!(at(u64::MAX).is_due(now));
+    // another commit gives such a request a good time again
+    let mut chat = chat(vec![at(now + 14 * 24 * 3600)]);
+    let mut pair = crate::chat_crypto::tests::pair()?;
+    pair.a.transaction(|conn| after_commit(conn, &mut chat, None))?;
+    assert!(chat.returns[0].due_at <= now + 2 * RETURN_WAIT);
     Ok(())
 }
 

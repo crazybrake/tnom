@@ -966,6 +966,10 @@ impl Client {
             match self.read_answers(gid) {
                 Ok(None) => {}
                 Ok(Some(id)) => {
+                    #[cfg(feature = "test-hooks")]
+                    if self.stop_after_return {
+                        return Err(anyhow!("stopped after the return"));
+                    }
                     self.sync_chat(&id)?;
                     return self.settle_return(gid, now);
                 }

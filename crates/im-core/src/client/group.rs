@@ -600,16 +600,7 @@ impl Client {
                 return Err(anyhow!("stopped after the group rotation"));
             }
         }
-        // The reply of an earlier append can be lost: then the log has the
-        // commit. A refused device add is dropped, so look there first.
-        let state = self.state()?;
-        let chat = &state.chats[state.chat_index(id)?];
-        let adds = chat.pending_commit.as_ref().is_some_and(|pending| {
-            pending.device.is_some() && pending.seq.is_none()
-        });
-        if adds {
-            self.read_log(id)?;
-        }
+        self.look_for_commit(id)?;
         // A commit refused with an old write token waits for the new one,
         // which comes in the log; the append below tries again.
         match self.append_commit(id) {
@@ -643,6 +634,22 @@ impl Client {
             self.read_log(id)?;
         }
         self.close_boxes(id)
+    }
+
+    /// The reply of an earlier append can be lost: then the log has the
+    /// commit. A refused device add or return is dropped, so this reads
+    /// the log before such a commit goes out again.
+    pub(super) fn look_for_commit(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let dropped = chat.pending_commit.as_ref().is_some_and(|one| {
+            (one.device.is_some() || one.returned.is_some())
+                && one.seq.is_none()
+        });
+        if dropped {
+            self.read_log(id)?;
+        }
+        Ok(())
     }
 
     pub(super) fn append_commit(&mut self, id: &str) -> Result<()> {

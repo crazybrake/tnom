@@ -3,6 +3,7 @@
 use super::*;
 use im_core::backup::{FileError, Reader, Writer};
 use im_core::client::restored_views;
+use im_wire::Fixed;
 
 #[test]
 fn a_restore_writes_a_profile_that_opens_with_no_network() -> Result<()> {
@@ -51,6 +52,72 @@ fn a_file_of_part_1_gives_the_history_only() -> Result<()> {
     assert!(fixture.reopen("new").is_err(), "no state");
     Ok(())
 }
+
+/// A client with a server and a recovery key, and with no chat.
+fn no_chats(fixture: &Fixture) -> Result<Vec<u8>> {
+    let mut alice = fixture.voucher_client("a")?;
+    alice.set_recovery_key(&words(7))?;
+    let saved = alice.saved_chat()?;
+    alice.send(saved, "a note")?;
+    alice.sync()?;
+    file_of(&alice)
+}
+
+#[test]
+fn a_file_with_a_server_and_no_chat_makes_a_profile() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let file = no_chats(&fixture)?;
+    let mut vault = new_vault(&fixture, "new")?;
+    let done = restore(&mut vault, &file[..], &words(7))?;
+    assert_eq!((done.returning, done.profile), (0, true));
+    let mut client = Client::open(vault, fixture.connector())?;
+    client.sync()?;
+    let snapshot = client.snapshot()?;
+    assert!(snapshot.gateways.len() == 1 && snapshot.guide.is_none());
+    // a file with no keys makes none
+    let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sample = samples.join("../../samples/archive-1.tnombackup");
+    let mut vault = new_vault(&fixture, "old")?;
+    let sample = std::fs::read(sample)?;
+    assert!(!restore(&mut vault, &sample[..], &words(7))?.profile);
+    Ok(())
+}
+
+#[test]
+fn a_setup_changes_no_profile_that_is_there() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let file = no_chats(&fixture)?;
+    let link = fixture.client("other")?.link_device(PASSWORD)?;
+    drop(restored(&fixture, "new", &file, &words(7))?);
+    let path = fixture.root.path().join("new");
+    let stored = || -> Result<serde_json::Value> {
+        Vault::open(&path, PASSWORD)?.transaction(|conn| {
+            let state = im_core::vault::record_get(conn, STATE)?;
+            Ok(state.expect("the state"))
+        })
+    };
+    let before = stored()?;
+    let new = |vault| {
+        let (to, token) = (fixture.connection(), Fixed([8; 32]));
+        Client::initialize(vault, fixture.connector(), to, token)
+    };
+    assert!(new(Vault::open(&path, PASSWORD)?).is_err());
+    assert_eq!(stored()?, before);
+    let vault = Vault::open(&path, PASSWORD)?;
+    let to = fixture.connector();
+    let linked = Client::initialize_from_link(vault, to, &link, "Phone");
+    assert!(linked.is_err());
+    assert_eq!(stored()?, before);
+    // the good secret changes nothing too
+    let vault = Vault::open(&path, PASSWORD)?;
+    let (to, token) = (fixture.connection(), fixture.enrollment.clone());
+    let again = Client::initialize(vault, fixture.connector(), to, token);
+    assert!(again.is_err());
+    assert_eq!(stored()?, before);
+    Ok(())
+}
+
+const STATE: &str = "client-state-v2";
 
 #[test]
 fn the_guide_waits_until_the_person_closes_it() -> Result<()> {

@@ -9,7 +9,7 @@ use super::state::*;
 use super::sync::{member, valid_package, Given};
 use super::tokens;
 use super::Problem;
-use super::{hash, state, transfer, Client, ConnectionInfo, Connector};
+use super::{hash, transfer, Client, ConnectionInfo, Connector};
 use crate::group::{AnswerRef, MemberId};
 use crate::{
     chat_crypto::{
@@ -491,10 +491,7 @@ impl Client {
         name: &str,
     ) -> Result<(Self, String)> {
         let code = decode_link(text)?;
-        ensure!(
-            !vault.transaction(state::has_foreign_records)?,
-            "profile could not open"
-        );
+        Self::ensure_no_profile(&mut vault)?;
         vault.transaction(|conn| {
             let connection = ConnectionInfo {
                 endpoint: code.endpoint.clone(),

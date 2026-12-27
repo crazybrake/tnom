@@ -1735,6 +1735,7 @@ fn a_return_shows_its_state_and_its_chat() {
     live.return_waits = vec![im_core::client::ReturnWait {
         name: "Alice".into(),
         late: vec!["Carol".into()],
+        never: false,
     }];
     let (state, mut ui) = open(vec![live]);
     let text = screen(80, 16, &state, &mut ui).join("\n");
@@ -1745,14 +1746,52 @@ fn a_return_shows_its_state_and_its_chat() {
 
 #[test]
 fn a_replaced_profile_shows_no_composer() {
-    let mut snapshot = common::snapshot(vec![chat("a", "bob")]);
+    let mut old = chat("a", "bob");
+    old.problem = Some(im_core::client::Problem::Replaced);
+    let mut snapshot = common::snapshot(vec![old, chat("n", "new")]);
     snapshot.replaced = true;
-    let state = at_start(snapshot);
+    let mut state = at_start(snapshot);
     let mut ui = im_tui::view::UiState::new(true);
     let text = words_of(&screen(80, 16, &state, &mut ui));
     let line = "› This profile was restored on another device";
     assert!(text.contains(line), "{text}");
     assert!(text.contains("/ for commands"), "{text}");
+    // a chat that is newer than the backup
+    state.dispatch(im_app::action::Action::SelectChat("n".into()));
+    state.notice = None;
+    let text = words_of(&screen(80, 16, &state, &mut ui));
+    assert!(!text.contains("restored on another"), "{text}");
+}
+
+#[test]
+fn the_line_of_the_chat_stays_under_long_notes() {
+    let mut group = chat("a", "Team");
+    group.return_waits = vec![im_core::client::ReturnWait {
+        name: "Alice".into(),
+        late: vec!["Carol".into()],
+        never: false,
+    }];
+    let (mut state, mut ui) = open(vec![group]);
+    state.backup.words_needed = true;
+    let text = words_of(&screen(40, 24, &state, &mut ui));
+    assert!(text.contains("Alice can come back"), "{text}");
+    assert!(text.contains("Type your 24 recovery words"), "{text}");
+}
+
+#[test]
+fn the_way_to_remove_is_never_cut() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    let hint = "/remove again removes the member anyway";
+    for width in [40, 50, 60, 80] {
+        state.notice = Some(im_app::state::Notice {
+            text: im_app::recovery::unproved_text(&"Dave ".repeat(9)),
+            error: true,
+            hint: Some(hint),
+        });
+        let text = words_of(&screen(width, 12, &state, &mut ui));
+        assert!(text.contains(hint), "{width}: {text}");
+        assert!(text.contains("This group is not"), "{width}: {text}");
+    }
 }
 
 #[test]
@@ -1810,10 +1849,11 @@ fn the_restore_and_the_words_forms_fit() {
     state.apply(im_app::worker::Event::NeedsSetup);
     state.notice = None;
     let mut ui = UiState::new(true);
+    let loss = im_app::recovery::Loss { chats: 3, copy: true };
     let forms = [
         (Wizard::restore_from("/b".into()), "minutes to days."),
         (Wizard::old_words(), "bring your chats back"),
-        (Wizard::key_loss(3), "began on the lost device"),
+        (Wizard::key_loss(loss), "only in the old backup"),
     ];
     for (form, end) in forms {
         let hint = form.hint().trim().to_owned();

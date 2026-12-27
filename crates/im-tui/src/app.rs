@@ -663,8 +663,12 @@ impl App {
                 let text = recovery::problem_text(problem);
                 state.notice = notice(text, true, Some("/backup"));
             }
-        } else if new.written > old.written && old.key {
-            state.notice = notice("The backup is written", false, None);
+        } else if new.written > old.written
+            && old.key
+            // the shared state said it
+            && (old.destroy_old || !new.destroy_old)
+        {
+            state.notice = notice(recovery::WRITTEN, false, None);
         } else if let Some(text) = recovery::request(new).filter(|text| {
             // the words have a line that stays
             !new.words_needed && self.asked != Some(*text)
@@ -780,10 +784,10 @@ impl App {
                 }
             }
             Phase::Open | Phase::Reading | Phase::Stopped => {
-                if let Panel::KeyLoss(chats) = state.view().panel {
+                if let Panel::KeyLoss(loss) = state.view().panel {
                     let form = self.ui.form.as_ref();
                     if !form.is_some_and(Wizard::is_key_loss) {
-                        self.ui.form = Some(Wizard::key_loss(chats));
+                        self.ui.form = Some(Wizard::key_loss(loss));
                     }
                 } else {
                     self.ui.form = None;
@@ -1431,6 +1435,27 @@ mod tests {
         app.session.state.backup.written = Some(7);
         app.note_backup();
         assert_eq!(shown(&app).as_deref(), Some("The backup is written"));
+    }
+
+    #[test]
+    fn the_word_to_destroy_the_old_files_stays_alone() {
+        use im_core::client::BackupView;
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        let state = &mut app.session.state;
+        let new = BackupView { key: true, ..Default::default() };
+        state.apply(Event::Backup(new.clone()));
+        state.notice = None;
+        app.note_backup();
+        let written =
+            BackupView { written: Some(7), destroy_old: true, ..new };
+        app.session.state.apply(Event::Backup(written));
+        app.note_backup();
+        let notice = app.session.state.notice.take().unwrap();
+        assert!(notice.text.ends_with(recovery::DESTROY_OLD));
+        // no second notice about the same file comes after it
+        app.note_backup();
+        assert!(app.session.state.notice.is_none());
     }
 
     #[test]

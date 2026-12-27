@@ -493,6 +493,36 @@ fn a_new_archive_is_due_after_a_week() -> Result<()> {
 }
 
 #[test]
+fn the_old_files_go_after_the_first_file_with_the_new_key() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut alice, ..) = fixture.pair()?;
+    let at = unix_now();
+    let old = |client: &Client| -> Result<bool> {
+        Ok(client.backup_view_at(at)?.destroy_old)
+    };
+    alice.set_recovery_key(&key(7))?;
+    alice.archive_written(&key(7).keys().id, at, None)?;
+    assert!(!old(&alice)?, "the first key has no old files");
+    alice.set_recovery_key(&key(8))?;
+    alice.set_backup_folder(Path::new("/backups"))?;
+    assert!(!old(&alice)?, "no file with the new key");
+    // the client can stop before the file is there
+    drop(alice);
+    let mut alice = fixture.reopen("a")?;
+    alice.archive_written(&key(7).keys().id, at, None)?;
+    assert!(!old(&alice)?, "a late file of the old key");
+    alice.archive_written(&key(8).keys().id, at, None)?;
+    assert!(old(&alice)?);
+    alice.archive_written(&key(8).keys().id, at + 1, None)?;
+    assert!(!old(&alice)?, "one time");
+    // after a loss the old files are the only way to some chats
+    alice.set_recovery_key_with_loss(&key(9))?;
+    alice.archive_written(&key(9).keys().id, at + 2, None)?;
+    assert!(!old(&alice)?);
+    Ok(())
+}
+
+#[test]
 fn the_offer_comes_after_the_first_chat() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut alice = fixture.client("a")?;

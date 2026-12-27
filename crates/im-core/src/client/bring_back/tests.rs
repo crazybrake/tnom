@@ -85,6 +85,30 @@ fn each_wait_names_the_others_only() {
 }
 
 #[test]
+fn a_wait_knows_the_lost_person_by_its_id() {
+    // all members have one name; 1 and 2 are the lost persons
+    let asks = vec![ask(1, &[3]), ask(1, &[1]), ask(2, &[0, 2, 3])];
+    let mut waiting = chat(asks);
+    waiting.label = Some("Ann".into());
+    waiting.aliases =
+        [1, 2, 3].map(|one| (member(one), "Ann".to_owned())).to_vec();
+    let seen: Vec<_> = waits(&waiting)
+        .into_iter()
+        .map(|one| (one.name, one.late, one.never))
+        .collect();
+    let name = || "Ann".to_owned();
+    assert_eq!(
+        seen,
+        [
+            (name(), vec![name()], false),
+            (name(), vec![], true),
+            // the others can update, and it does not help
+            (name(), vec![name()], true),
+        ]
+    );
+}
+
+#[test]
 fn a_merged_commit_moves_each_due_request() -> Result<()> {
     let later = u64::MAX;
     let mut now = chat(vec![ask(1, &[]), ask(2, &[]), ask(3, &[5])]);

@@ -384,7 +384,7 @@ fn a_request_waits_for_an_old_leaf() -> Result<()> {
     let chat = view(&alice, &a)?;
     let wait = &chat.return_waits[0];
     assert_eq!(wait.name, "Old friend");
-    assert_eq!(wait.late, ["Old friend"]);
+    assert!(wait.never && wait.late.is_empty());
     assert!(chat.problem.is_none());
     assert!(lines(&alice, &a)?.is_empty());
     assert!(!alice.watch_plan()?.polled);

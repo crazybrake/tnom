@@ -2240,9 +2240,16 @@ protocol, stored state, or live acceptance marks.
   (`return_guide` in the vault), and `Command::CloseGuide` ends it. the
   terminal draws them in `view/frame.rs` and `view/panels.rs`
   (`draw_guide`, `draw_backup`). rules: a removal in a group with no proof
-  asks one time; a replaced profile sends nothing. tests:
-  `a_restore_with_keys_opens_the_client`, `the_worker_takes_the_old_words`
-  (`worker.rs`), `the_guide_opens_once_after_a_restore`,
+  asks one time; the yes ends with the next action. a chat with
+  `Problem::Replaced` takes no text, and a newer chat of the same profile
+  does. `Snapshot.replaced` gives one notice in each open session.
+  `Event::Backup` with `BackupView.destroy_old` gives the word to destroy
+  the old files. tests: `a_restore_with_keys_opens_the_client`,
+  `the_worker_takes_the_old_words` (`worker.rs`),
+  `the_guide_opens_once_after_a_restore`,
+  `each_way_out_of_the_guide_closes_it`,
+  `a_replaced_profile_has_no_composer`,
+  `the_first_file_with_a_new_key_says_what_to_destroy`,
   `each_return_state_has_its_line`,
   `a_removal_in_an_unproved_group_asks_first`,
   `a_key_with_a_loss_names_the_number_first` (`im-app/tests/state.rs`),

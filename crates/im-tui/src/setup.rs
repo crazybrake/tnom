@@ -38,7 +38,7 @@ enum Stage {
     /// The words of the recovery key on a device that lives.
     OldWords,
     /// A typed yes to a new key that loses so many chats.
-    KeyLoss(usize),
+    KeyLoss(recovery::Loss),
 }
 
 /// Service values from the environment in debug mode, so that a test
@@ -283,9 +283,9 @@ impl Wizard {
     }
 
     /// The question before a new key that loses so many chats.
-    pub fn key_loss(chats: usize) -> Self {
+    pub fn key_loss(loss: recovery::Loss) -> Self {
         let mut wizard = Self::new(false);
-        wizard.stage = Stage::KeyLoss(chats);
+        wizard.stage = Stage::KeyLoss(loss);
         wizard
     }
 
@@ -311,8 +311,8 @@ impl Wizard {
                 return Some(format!("{devices}\n{soon}").into());
             }
             Stage::OldWords => return Some(recovery::WORDS_NEEDED.into()),
-            Stage::KeyLoss(chats) => {
-                return Some(recovery::loss_text(chats).into());
+            Stage::KeyLoss(loss) => {
+                return Some(recovery::loss_text(loss).into());
             }
             _ => {}
         }
@@ -768,9 +768,10 @@ mod tests {
 
     #[test]
     fn a_loss_needs_a_typed_yes() {
-        let mut wizard = Wizard::key_loss(3);
+        let loss = recovery::Loss { chats: 3, copy: false };
+        let mut wizard = Wizard::key_loss(loss);
         let note = wizard.note();
-        assert_eq!(note, Some(recovery::loss_text(3).into()));
+        assert_eq!(note, Some(recovery::loss_text(loss).into()));
         for text in ["", "no"] {
             wizard.input.clear();
             wizard.paste(text);

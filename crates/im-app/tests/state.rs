@@ -200,11 +200,13 @@ fn each_return_state_has_its_line() {
         assert_eq!(line(&of(state)).as_deref(), Some(text));
     }
     // the side of a member
+    let wait = |late: &[&str], never| ReturnWait {
+        name: "Alice".into(),
+        late: late.iter().map(|&name| name.into()).collect(),
+        never,
+    };
     let waits = |late: &[&str]| ChatView {
-        return_waits: vec![ReturnWait {
-            name: "Alice".into(),
-            late: late.iter().map(|&name| name.into()).collect(),
-        }],
+        return_waits: vec![wait(late, false)],
         ..chat("a", "Team")
     };
     assert_eq!(
@@ -215,11 +217,23 @@ fn each_return_state_has_its_line() {
         line(&waits(&["Carol", "Dave", "Eve"])).unwrap(),
         "Alice can come back after Carol, Dave, and Eve update tnom"
     );
-    // the lost device cannot update
+    // another member with the same name can update
     assert_eq!(
         line(&waits(&["Alice"])).unwrap(),
-        "Alice cannot come back here. Send a new invitation"
+        "Alice can come back after Alice updates tnom"
     );
+    // the lost device cannot, also when the others do
+    let never = "Alice cannot come back here. Send a new invitation";
+    let mut chat_of = waits(&[]);
+    for late in [&[][..], &["Carol"]] {
+        chat_of.return_waits = vec![wait(late, true)];
+        assert_eq!(line(&chat_of).unwrap(), never);
+    }
+    // more persons that wait
+    chat_of.return_waits.push(wait(&["Carol"], false));
+    assert_eq!(line(&chat_of).unwrap(), format!("{never} (and 1 more)"));
+    chat_of.return_waits.push(wait(&["Dave"], false));
+    assert_eq!(line(&chat_of).unwrap(), format!("{never} (and 2 more)"));
     // the end of a group with no proof
     let removed = ChatView {
         problem: Some(Problem::Removed),
@@ -247,16 +261,39 @@ fn the_status_counts_the_chats_that_wait() {
 
 #[test]
 fn a_replaced_profile_has_no_composer() {
-    let mut state = open(vec![chat("a", "ann")]);
-    assert_eq!(state.closed_text(), None);
-    let old =
-        Snapshot { replaced: true, ..snapshot(vec![chat("a", "ann")]) };
-    state.apply(Event::Update(old, true));
     let text = "This profile was restored on another device";
+    let old = ChatView {
+        problem: Some(im_core::client::Problem::Replaced),
+        ..chat("a", "ann")
+    };
+    // the second chat is newer than the backup
+    let both = Snapshot {
+        replaced: true,
+        ..snapshot(vec![old.clone(), chat("n", "new")])
+    };
+    let mut state = open(vec![chat("a", "ann"), chat("n", "new")]);
+    assert_eq!(state.closed_text(), None);
+    state.apply(Event::Update(both.clone(), true));
     assert_eq!(state.closed_text(), Some(text));
+    // the profile says it one time
+    assert_eq!(notice(&state), text);
+    assert!(errored(&state));
+    state.dispatch(Action::DismissNotice);
+    state.apply(Event::Update(both.clone(), true));
+    assert!(state.notice.is_none());
     assert!(state.dispatch(Action::Send(secret("late"))).is_empty());
     assert_eq!(notice(&state), text);
     assert!(errored(&state));
+    state.dispatch(Action::SelectChat("n".into()));
+    assert_eq!(state.closed_text(), None);
+    let commands = state.dispatch(Action::Send(secret("hello")));
+    assert!(
+        matches!(&commands[..], [.., Command::Send(id, _)] if id == "n")
+    );
+    // the next start says it again
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::Ready(both));
+    assert_eq!(notice(&state), text);
 }
 
 fn shows_guide(state: &AppState) -> bool {
@@ -300,6 +337,39 @@ fn the_guide_opens_once_after_a_restore() {
     let mut state = open(vec![chat("a", "ann")]);
     state.dispatch(Action::ShowGuide);
     assert!(!shows_guide(&state) && errored(&state));
+}
+
+#[test]
+fn each_way_out_of_the_guide_closes_it() {
+    let restored = || Snapshot {
+        guide: Some(true),
+        returning: 1,
+        ..snapshot(vec![chat("a", "ann"), chat("b", "bob")])
+    };
+    let closes = |commands: &[Command]| {
+        let close = |c: &&Command| matches!(c, Command::CloseGuide);
+        commands.iter().filter(close).count()
+    };
+    let ways: [fn() -> Action; 5] = [
+        || Action::ClosePanel,
+        || Action::SelectChat("b".into()),
+        || Action::Open("bob".into()),
+        || Action::ShowChats,
+        || Action::Status,
+    ];
+    for way in ways {
+        let mut state = AppState::new(false, "/p".into(), false);
+        state.apply(Event::Ready(restored()));
+        assert_eq!(closes(&state.dispatch(Action::MarkRead)), 0);
+        assert_eq!(closes(&state.dispatch(way())), 1);
+        assert_eq!(state.snapshot.guide, Some(false));
+        state.dispatch(Action::ShowGuide);
+        assert_eq!(closes(&state.dispatch(Action::ClosePanel)), 0);
+    }
+    // a stop with the open guide opens it again at the next start
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::Ready(restored()));
+    assert_eq!(closes(&state.dispatch(Action::Quit)), 0);
 }
 
 #[test]
@@ -352,6 +422,34 @@ fn a_removal_in_an_unproved_group_asks_first() {
     let other = group.members[0].id.clone();
     state.dispatch(Action::RemoveMember(id.clone()));
     assert!(state.dispatch(Action::RemoveMember(other)).is_empty());
+    // the yes ends with the next action, but not by typing it
+    let mut state = open(vec![group.clone(), chat("b", "bob")]);
+    let remove = || Action::RemoveMember(id.clone());
+    let ends: [fn() -> Action; 3] = [
+        || Action::SelectChat("b".into()),
+        || Action::ShowMembers,
+        || Action::ClosePanel,
+    ];
+    for end in ends {
+        state.dispatch(remove());
+        state.dispatch(end());
+        state.dispatch(Action::SelectChat("g".into()));
+        assert!(state.dispatch(remove()).is_empty());
+        state.dispatch(Action::ClosePanel);
+    }
+    state.dispatch(remove());
+    state.dispatch(Action::DismissNotice);
+    state.dispatch(Action::EditDraft(secret("/remove x")));
+    state.dispatch(Action::EditDraft(secret("")));
+    state.dispatch(Action::MarkRead);
+    assert_eq!(state.dispatch(remove()).len(), 1);
+    // another maker is another question
+    state.dispatch(remove());
+    group.unproved = Some("Eve".into());
+    let next = snapshot(vec![group.clone(), chat("b", "bob")]);
+    state.apply(Event::Update(next, true));
+    assert!(state.dispatch(remove()).is_empty());
+    assert!(notice(&state).contains("other than Eve"));
     group.unproved = None;
     let mut state = open(vec![group]);
     assert_eq!(state.dispatch(Action::RemoveMember(id)).len(), 1);
@@ -413,7 +511,7 @@ fn the_old_words_come_before_a_new_key() {
 #[test]
 fn a_key_with_a_loss_names_the_number_first() {
     let lost = |state: &AppState| match state.view().panel {
-        Panel::KeyLoss(chats) => Some(chats),
+        Panel::KeyLoss(loss) => Some((loss.chats, loss.copy)),
         _ => None,
     };
     // the words are gone, or there was never a key
@@ -423,8 +521,8 @@ fn a_key_with_a_loss_names_the_number_first() {
     let mut never = open(vec![chat("a", "bob")]);
     never.backup.without_root = 3;
     never.dispatch(Action::StartRecoveryKey);
-    for mut state in [gone, never] {
-        assert_eq!(lost(&state), Some(3));
+    for (mut state, copy) in [(gone, true), (never, false)] {
+        assert_eq!(lost(&state), Some((3, copy)));
         assert!(state.key_form.is_none());
         assert!(state.dispatch(Action::AcceptLoss).is_empty());
         assert!(matches!(state.view().panel, Panel::RecoveryKey));
@@ -442,34 +540,54 @@ fn a_key_with_a_loss_names_the_number_first() {
     let mut state = without_words();
     assert!(state.dispatch(Action::AcceptLoss).is_empty());
     assert!(state.key_form.is_none());
+    let text =
+        |chats, copy| recovery::loss_text(recovery::Loss { chats, copy });
+    let three = "New files cannot bring back 3 chats that began on the \
+                 lost device";
+    assert_eq!(text(3, false), three);
+    let more = "More chats can be only in the old backup";
+    assert_eq!(text(3, true), format!("{three}. {more}"));
     assert_eq!(
-        recovery::loss_text(3),
-        "New files cannot bring back 3 chats that began on the lost \
-         device"
-    );
-    assert_eq!(
-        recovery::loss_text(1),
+        text(1, false),
         "New files cannot bring back 1 chat that began on the lost device"
     );
 }
 
 #[test]
-fn a_new_key_in_place_of_an_old_one_says_what_to_destroy() {
-    for (old, text) in [
-        (false, "The recovery key works now"),
-        (
-            true,
-            "The recovery key works now. Destroy the old files and the \
-             old words",
-        ),
-    ] {
-        let mut state = open(vec![chat("a", "bob")]);
-        state.backup.key = old;
-        state.dispatch(Action::StartRecoveryKey);
-        let right = asked_words(&state);
-        state.dispatch(Action::RecoveryWords(secret(&right)));
-        assert_eq!(notice(&state), text);
-    }
+fn the_first_file_with_a_new_key_says_what_to_destroy() {
+    use im_core::client::BackupView;
+    let mut state = open(vec![chat("a", "bob")]);
+    let old =
+        BackupView { key: true, written: Some(5), ..Default::default() };
+    state.apply(Event::Backup(old));
+    state.dispatch(Action::StartRecoveryKey);
+    let right = asked_words(&state);
+    state.dispatch(Action::RecoveryWords(secret(&right)));
+    // no file has the new key
+    assert_eq!(notice(&state), "The recovery key works now");
+    let new = BackupView { key: true, ..Default::default() };
+    state.apply(Event::Backup(new.clone()));
+    assert_eq!(notice(&state), "The recovery key works now");
+    let file = BackupView {
+        written: Some(9),
+        last: Some(9),
+        destroy_old: true,
+        ..new
+    };
+    state.apply(Event::Backup(file.clone()));
+    let text = "The backup is written. Destroy the old files and the old \
+                words";
+    assert_eq!(notice(&state), text);
+    let page = state.backup_page();
+    assert!(page.iter().any(|line| line == recovery::DESTROY_OLD));
+    // one time, and not at the next start
+    state.dispatch(Action::DismissNotice);
+    state.apply(Event::Backup(file.clone()));
+    assert!(state.notice.is_none());
+    let mut state = open(vec![chat("a", "bob")]);
+    state.dispatch(Action::DismissNotice);
+    state.apply(Event::Backup(file));
+    assert!(state.notice.is_none());
 }
 
 #[test]

@@ -58,6 +58,11 @@ struct BackupState {
     /// new one came.
     chats: BTreeSet<Vec<u8>>,
     chat_at: Option<u64>,
+    /// This key took the place of an old one with no loss, and this
+    /// device wrote no file with it yet.
+    replaces: bool,
+    /// The last file of this device ended `replaces`.
+    destroy_old: bool,
 }
 
 impl BackupState {
@@ -143,6 +148,9 @@ pub struct BackupView {
     /// The live chats whose root key is not on this primary: a file with
     /// a new recovery key cannot bring them back.
     pub without_root: usize,
+    /// The last file of this device is the first one with a key that
+    /// took the place of an old one: the old files can go now.
+    pub destroy_old: bool,
 }
 
 /// True also when the clock went back behind `at`.
@@ -467,7 +475,9 @@ impl Client {
                     && without_root(conn, &state) == 0,
                 DeviceProblem::NoRoots
             );
+            let replaces = old.keys.is_some() && !loss;
             let mut backup = old.with_keys(keys, &state);
+            backup.replaces = replaces;
             make_copy(conn, &state, &mut backup, now()?)?;
             // each file with this key has the copy: it makes none due
             backup.copy_at = None;
@@ -575,6 +585,7 @@ impl Client {
                 return Ok(());
             }
             backup.last_any = backup.last_any.max(Some(at));
+            backup.destroy_old = std::mem::take(&mut backup.replaces);
             if let Some(files) = files {
                 backup.files = files;
                 backup.last_own = Some(at);
@@ -659,6 +670,7 @@ impl Client {
             stale: backup.stale,
             words_needed,
             without_root,
+            destroy_old: backup.destroy_old,
             folder: backup.folder,
         })
     }

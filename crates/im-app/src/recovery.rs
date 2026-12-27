@@ -5,8 +5,8 @@ use crate::text::clean_text;
 use anyhow::Result;
 use im_core::backup::RecoveryKey;
 use im_core::client::{
-    BackupProblem, BackupView, ChatView, Problem, ReturnState, Roots,
-    Snapshot,
+    BackupProblem, BackupView, ChatView, Problem, ReturnState, ReturnWait,
+    Roots, Snapshot,
 };
 use zeroize::Zeroizing;
 
@@ -73,6 +73,8 @@ pub const NOT_NEEDED: &str =
     "This device has the keys of its chats. It needs no words";
 pub const NOT_THE_KEY: &str =
     "These are not 24 recovery words. Look for a wrong or missing word";
+/// After a file went into the folder.
+pub const WRITTEN: &str = "The backup is written";
 pub const KEY_WORKS: &str = "The recovery key works now";
 pub const KEY_OFFER: &str =
     "Make a recovery key: without a backup, a lost device is a lost \
@@ -97,7 +99,7 @@ pub const RETURN_SOON: &str =
 pub const OLD_MESSAGES_ONLY: &str =
     "This file has the old messages only. Ask a member of each chat for \
      a new invitation.";
-/// After a new key took the place of an old one.
+/// After the first file with a key that took the place of an old one.
 pub const DESTROY_OLD: &str = "Destroy the old files and the old words";
 /// What a backup cannot do, where a person sets it up.
 pub const LIMITS: &str =
@@ -167,33 +169,48 @@ pub fn return_line(chat: &ChatView) -> Option<String> {
             "Removed by {maker}, in a group that was not confirmed"
         ));
     }
-    let wait = chat.return_waits.first()?;
+    let (first, more) = chat.return_waits.split_first()?;
+    let line = wait_text(first);
+    Some(match more.len() {
+        0 => line,
+        count => format!("{line} (and {count} more)"),
+    })
+}
+
+/// Why a person cannot come back yet.
+fn wait_text(wait: &ReturnWait) -> String {
     let name = clean_text(&wait.name);
-    let late: Vec<String> = wait
-        .late
-        .iter()
-        // the lost device of the person never updates
-        .filter(|one| **one != wait.name)
-        .map(|one| clean_text(one))
-        .collect();
+    let late: Vec<_> =
+        wait.late.iter().map(|one| clean_text(one)).collect();
     let others = match late.as_slice() {
-        [] => {
-            return Some(format!(
+        _ if wait.never => {
+            return format!(
                 "{name} cannot come back here. Send a new invitation"
-            ));
+            );
         }
+        [] => return format!("{name} waits to come back"),
         [one] => format!("{one} updates"),
         [one, two] => format!("{one} and {two} update"),
         [first @ .., last] => {
             format!("{}, and {last} update", first.join(", "))
         }
     };
-    Some(format!("{name} can come back after {others} tnom"))
+    format!("{name} can come back after {others} tnom")
 }
 
-/// The question before a new key that loses `chats` live chats.
-pub fn loss_text(chats: usize) -> String {
-    let count = match chats {
+/// What a new key loses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Loss {
+    /// The live chats that new files cannot bring back.
+    pub chats: usize,
+    /// This device holds a copy of the keys that nobody opened: it can
+    /// have more chats.
+    pub copy: bool,
+}
+
+/// The question before a new key that loses chats.
+pub fn loss_text(loss: Loss) -> String {
+    let count = match loss.chats {
         // the chats of the copy that do not live here
         0 => {
             return "New files cannot bring back the chats that are only \
@@ -203,9 +220,14 @@ pub fn loss_text(chats: usize) -> String {
         1 => "1 chat".to_owned(),
         count => format!("{count} chats"),
     };
-    format!(
+    let text = format!(
         "New files cannot bring back {count} that began on the lost device"
-    )
+    );
+    if loss.copy {
+        format!("{text}. More chats can be only in the old backup")
+    } else {
+        text
+    }
 }
 
 /// The answer to good words on a device that lives.
@@ -288,6 +310,9 @@ pub fn key_text(view: &BackupView) -> String {
 /// a backup cannot do.
 pub fn page(view: &BackupView, now: u64) -> Vec<String> {
     let mut page = lines(view, now);
+    if view.destroy_old {
+        page.push(DESTROY_OLD.to_owned());
+    }
     page.push(LIMITS.to_owned());
     page
 }

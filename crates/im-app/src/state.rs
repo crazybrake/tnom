@@ -113,7 +113,7 @@ pub enum Panel {
     /// An input for the words of the recovery key of a lost primary.
     OldWords,
     /// The question before a new recovery key that loses so many chats.
-    KeyLoss(usize),
+    KeyLoss(crate::recovery::Loss),
     /// The state of the backups.
     Backup,
     /// `recovery::RETURN_GUIDE`, or one line with no keys.
@@ -177,6 +177,7 @@ pub const RESTORED_GOES: &str =
      stays. Nobody else sees it.";
 const NOT_GROUP: &str = "Open a group first";
 
+#[derive(Clone)]
 pub struct Notice {
     pub text: String,
     pub error: bool,
@@ -285,8 +286,15 @@ pub struct AppState {
     main_chat_visible: bool,
     /// A direct chat that a first /leave asked about.
     leave_asked: Option<ChatId>,
-    /// A removal in a group with no proof that a first try asked about.
-    remove_asked: Option<(ChatId, MemberId)>,
+    /// A removal in a group with no proof that the last action asked
+    /// about, and the name of the maker in the question.
+    remove_asked: Option<(ChatId, MemberId, String)>,
+    /// The guide of a restore opened, and no command closed it yet.
+    guide_open: bool,
+    /// The worker sent the state of the backups in this open session.
+    backup_known: bool,
+    /// The notice of `Snapshot.replaced` showed.
+    replaced_shown: bool,
     leaving: BTreeSet<ChatId>,
     left_chat_views: BTreeSet<ViewId>,
     /// A chat whose leave could not reach its server: the question of a
@@ -358,6 +366,19 @@ fn reads(action: &Action) -> bool {
             | Action::ShowSetup
             | Action::ShowGuide
             | Action::Leave { .. }
+    )
+}
+
+/// The actions between a question about a removal and its yes: the yes
+/// itself, its typing, and what a screen does by itself.
+fn keeps_question(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Remove(_)
+            | Action::RemoveMember(_)
+            | Action::EditDraft(_)
+            | Action::DismissNotice
+            | Action::MarkRead
     )
 }
 
@@ -441,6 +462,9 @@ impl AppState {
             key_form: None,
             restoring: false,
             remove_asked: None,
+            guide_open: false,
+            backup_known: false,
+            replaced_shown: false,
             backup_file: BackupFile::None,
             restore_error: None,
             path,
@@ -614,8 +638,10 @@ impl AppState {
 
     /// Asks before a new key that loses chats.
     fn ask_loss(&mut self) {
-        let chats = self.backup.without_root;
-        self.cur_mut().panel = Panel::KeyLoss(chats);
+        self.cur_mut().panel = Panel::KeyLoss(crate::recovery::Loss {
+            chats: self.backup.without_root,
+            copy: self.backup.words_needed,
+        });
     }
 
     /// Shows the words of a new recovery key. `loss`: the person
@@ -730,7 +756,12 @@ impl AppState {
         }
         let was_pending = self.action_pending;
         self.current = id;
-        let commands = self.dispatch_current(action);
+        // a yes to a removal comes right after its question
+        if !keeps_question(&action) {
+            self.remove_asked = None;
+        }
+        let mut commands = self.dispatch_current(action);
+        commands.extend(self.end_guide());
         self.drop_unseen_words();
         if self.action_pending && !was_pending {
             self.sender = id;
@@ -739,10 +770,26 @@ impl AppState {
         commands
     }
 
-    /// Why nobody can write in the active chat, if this client is at
-    /// fault.
+    /// Ends the guide of a restore when it left the screen, in whatever
+    /// way.
+    fn end_guide(&mut self) -> Option<Command> {
+        let guide =
+            |view: &ViewState| matches!(view.panel, Panel::ReturnGuide);
+        if !self.guide_open || self.views.values().any(guide) {
+            return None;
+        }
+        self.guide_open = false;
+        self.snapshot.guide = Some(false);
+        Some(Command::CloseGuide)
+    }
+
+    /// Why nobody can write in the active chat, if the person came back
+    /// into it on another device. A chat that is newer than the backup
+    /// goes on here.
     pub fn closed_text(&self) -> Option<&'static str> {
-        self.snapshot.replaced.then(|| Problem::Replaced.description())
+        let chat = self.active_chat()?;
+        let gone = chat.problem == Some(Problem::Replaced);
+        gone.then(|| Problem::Replaced.description())
     }
 
     /// The lines of the page of the backups.
@@ -850,11 +897,12 @@ impl AppState {
     }
 
     fn remove_member(&mut self, who: Who) -> Vec<Command> {
+        let asked = self.remove_asked.take();
         self.group_command(Rights::REMOVE, |state, chat| {
             let member = state.resolve(&chat, who)?;
-            let asked = state.remove_asked.take();
             if let Some(maker) = &chat.unproved {
-                let this = Some((chat.id.clone(), member.clone()));
+                let this =
+                    Some((chat.id.clone(), member.clone(), maker.clone()));
                 if asked != this {
                     state.remove_asked = this;
                     state.fail(crate::recovery::unproved_text(maker));
@@ -1462,6 +1510,7 @@ impl AppState {
         if self.delete_here.as_ref().is_some_and(|chat| *chat != id) {
             self.delete_here = None;
         }
+        self.remove_asked = None;
         for (other, state) in self.views.iter_mut() {
             if *other != view
                 && !state.action_context
@@ -1496,9 +1545,10 @@ impl AppState {
             .map(|chat| chat.id.clone())
     }
 
-    /// The notices of the self log and of a lost removal that did not
-    /// show yet. A snapshot of another event can turn a field on first,
-    /// so the shown marks are kept apart from the snapshot.
+    /// The notices of the self log, of a lost removal, and of a return
+    /// on another device that did not show yet. A snapshot of another
+    /// event can turn a field on first, so the shown marks are kept
+    /// apart from the snapshot.
     fn profile_notes(&mut self, snapshot: &Snapshot) -> Vec<String> {
         let mut notes = Vec::new();
         if let Some(device) = &snapshot.removal_lost {
@@ -1510,6 +1560,10 @@ impl AppState {
         if snapshot.self_log_closed && !self.self_log_shown {
             notes.push(SELF_LOG_CLOSED_TEXT.to_owned());
             self.self_log_shown = true;
+        }
+        if snapshot.replaced && !self.replaced_shown {
+            notes.push(Problem::Replaced.description().to_owned());
+            self.replaced_shown = true;
         }
         notes
     }
@@ -1686,6 +1740,8 @@ impl AppState {
                 // a lost removal that showed no notice yet
                 self.self_log_shown = false;
                 self.removal_shown = None;
+                self.replaced_shown = false;
+                self.restoring = false;
                 let notes = self.profile_notes(&snapshot);
                 let guide = snapshot.guide == Some(true);
                 self.adopt(snapshot);
@@ -1694,6 +1750,7 @@ impl AppState {
                     (guide, self.views.get_mut(&ViewId::MAIN))
                 {
                     view.panel = Panel::ReturnGuide;
+                    self.guide_open = true;
                 }
                 if !notes.is_empty() {
                     self.fail(notes.join(" "));
@@ -2101,7 +2158,18 @@ impl AppState {
             }
             Event::Tor(status) => self.tor = status,
             Event::Bridges(bridges) => self.bridges = bridges,
-            Event::Backup(view) => self.backup = view,
+            Event::Backup(view) => {
+                // the first view of a session is no news
+                let first_file = self.backup_known
+                    && view.destroy_old
+                    && !self.backup.destroy_old;
+                self.backup_known = true;
+                self.backup = view;
+                if first_file {
+                    use crate::recovery::{DESTROY_OLD, WRITTEN};
+                    self.say(format!("{WRITTEN}. {DESTROY_OLD}"));
+                }
+            }
             Event::BackupFile(file) => {
                 // the person left before the file was there
                 if self.backup_file == BackupFile::Writing {
@@ -3064,17 +3132,7 @@ impl AppState {
                 }
                 self.cur_mut().panel = Panel::None;
                 let loss = form.loses_chats();
-                // after a loss the old files are the only way to the
-                // lost chats, if the old words are found
-                if self.backup.key && !loss {
-                    self.say(format!(
-                        "{}. {}",
-                        crate::recovery::KEY_WORKS,
-                        crate::recovery::DESTROY_OLD
-                    ));
-                } else {
-                    self.say(crate::recovery::KEY_WORKS);
-                }
+                self.say(crate::recovery::KEY_WORKS);
                 if self.backup.folder.is_none() {
                     self.hint("/backup folder PATH");
                 }
@@ -3238,15 +3296,7 @@ impl AppState {
                 if matches!(self.cur().panel, Panel::None) {
                     self.cur_mut().search = None;
                 }
-                let panel = std::mem::replace(
-                    &mut self.cur_mut().panel,
-                    Panel::None,
-                );
-                let first = self.snapshot.guide == Some(true);
-                if matches!(panel, Panel::ReturnGuide) && first {
-                    self.snapshot.guide = Some(false);
-                    return vec![Command::CloseGuide];
-                }
+                self.cur_mut().panel = Panel::None;
             }
             Action::Status => self.cur_mut().panel = Panel::Status,
             Action::Debug => {

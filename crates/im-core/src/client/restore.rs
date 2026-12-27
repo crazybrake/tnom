@@ -77,10 +77,12 @@ impl Restored {
 pub struct Restore {
     /// The chats with a history to read.
     pub chats: usize,
-    /// The chats into which the client comes back by itself. None of
-    /// them: the file has no copy of the keys, and the profile has no
-    /// server yet.
+    /// The chats into which the client comes back by itself. A file with
+    /// keys can have none: only saved messages, or each chat ended.
     pub returning: usize,
+    /// The file made a profile that opens with no setup. False: the file
+    /// has no keys of use, and the profile has no server yet.
+    pub profile: bool,
 }
 
 pub(super) fn list(conn: &Connection) -> Result<Vec<RestoredChat>> {
@@ -247,12 +249,13 @@ pub fn restore(
             });
         }
         let chats = list.len();
-        let mut returning = 0;
+        let (mut returning, mut profile) = (0, false);
         if let Some((sealed, copy)) = copy {
             let state = comeback::state_of(conn, copy)?;
             // servers with no access and no chat are no profile
             if !state.unfinished()? {
                 state.save(conn)?;
+                profile = true;
                 let keys = key.keys();
                 backup_state::restored(conn, &state, keys, sealed)?;
                 returning = state.returning.len();
@@ -270,7 +273,7 @@ pub fn restore(
             record_put(conn, GUIDE, &true)?;
         }
         record_put(conn, LIST, &list)?;
-        Ok(Restore { chats, returning })
+        Ok(Restore { chats, returning, profile })
     })
 }
 

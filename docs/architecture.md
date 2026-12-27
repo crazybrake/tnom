@@ -336,11 +336,13 @@ for each open profile:
   client hears news within about a second after a restart of its server. at
   lock the worker stops the watchers; a stop waits at most one `watch`, in
   the watcher thread.
-- a restore (`Command::Restore`): when the file brought keys
-  (`Restore.returning > 0`), the worker opens the client from the same
-  vault with `show_opened`, as an unlock does. `Event::Ready` goes before
-  the first pass, so the history shows while the servers are away. a file
-  with no keys gives `Event::Restored`, and the setup goes on.
+- a restore (`Command::Restore`): when the file made a profile
+  (`Restore.profile`: access to a server or a chat to come back into), the
+  worker opens the client from the same vault with `show_opened`, as an
+  unlock does. `Event::Ready` goes before the first pass, so the history
+  shows while the servers are away. a file with no profile gives
+  `Event::Restored`, and the setup goes on. when the open fails after a
+  good restore, `RESTORED_LOCKED` says that the profile is there.
 - the archives (`Backups`, `crates/im-app/src/backup.rs`): after an unlock,
   each hour, and after a new key or folder, the worker looks if an archive
   is due (7 days, or one hour when a new copy of the keys came). it takes a

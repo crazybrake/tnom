@@ -191,14 +191,20 @@ pub(super) fn waits(chat: &Chat) -> Vec<ReturnWait> {
     let shown = |member: &MemberId| super::names::shown(chat, member);
     let wait = |ask: &ReturnAsk| {
         let late: BTreeSet<&MemberId> = ask.late.iter().collect();
-        let late = late.into_iter().filter(|one| **one != chat.own);
+        // the leaf of the lost device stays old for ever
+        let root = &ask.request.root;
+        let never = late.contains(root);
+        let others = late
+            .into_iter()
+            .filter(|one| **one != chat.own && *one != root);
         ReturnWait {
-            name: shown(&ask.request.root),
-            late: late.map(shown).collect(),
+            name: shown(root),
+            late: others.map(shown).collect(),
+            never,
         }
     };
     let all = chat.returns.iter().map(wait);
-    all.filter(|one| !one.late.is_empty()).collect()
+    all.filter(|one| one.never || !one.late.is_empty()).collect()
 }
 
 fn step(conn: &Connection, chat: &Chat, ask: &ReturnAsk) -> Result<Step> {

@@ -4,6 +4,7 @@ use crate::cell_width;
 use im_app::commands::{typed, usage};
 use im_app::completion::completion;
 use im_app::recovery;
+use im_app::state::Notice;
 use im_app::state::{AppState, Panel, Unread};
 use im_app::text::clean_text;
 use im_app::view::ViewId;
@@ -139,8 +140,10 @@ fn position(feed: &Feed) -> Option<String> {
     })
 }
 
+/// Shows this notice in place of all other texts when there is one.
 fn status_line(
     state: &AppState,
+    notice: Option<&Notice>,
     style: Style,
     width: u16,
     feed: &Feed,
@@ -173,7 +176,7 @@ fn status_line(
         spans.push(Span::styled(text, style.accent()));
         spans.push(Span::styled(" · ", dim));
     }
-    if let Some(notice) = state.notice_of(ViewId::MAIN) {
+    if let Some(notice) = notice {
         let tone =
             if notice.error { style.error() } else { style.accent() };
         let text = match notice.hint {
@@ -403,22 +406,32 @@ pub(super) fn draw_main(
         notes.extend(wrap(&text, room));
     }
     let line = state.active_chat().and_then(recovery::return_line);
-    notes.extend(line.iter().flat_map(|line| wrap(line, room)));
+    let line = line.map(|line| wrap(&line, room)).unwrap_or_default();
+    // the line of the chat has a row under each other note
+    notes.truncate(MAX_NOTES - line.len().min(1));
+    notes.extend(line);
     notes.truncate(MAX_NOTES);
     let notes: Vec<Line> = notes
         .into_iter()
         .map(|row| Line::styled(format!(" {row}"), style.warning()))
         .collect();
-    // a notice shows in full
-    let noticed = state.notice_of(ViewId::MAIN).is_some();
-    let status_rows = if noticed {
-        let status = status_line(state, style, area.width, &ui.feed);
+    // a notice shows in full, or its text ends early and its hint stays
+    let most = MAX_NOTICE.max(usize::from(area.height / 3));
+    let mut notice = state.notice_of(ViewId::MAIN).cloned();
+    let mut status_rows = 1;
+    while let Some(shown) = &mut notice {
+        let status =
+            status_line(state, Some(shown), style, area.width, &ui.feed);
         let text: String =
             status.spans.iter().map(|one| one.content.as_ref()).collect();
-        wrap(&text, room).len().clamp(1, MAX_NOTICE)
-    } else {
-        1
-    };
+        status_rows = wrap(&text, room).len().max(1);
+        let words = shown.text.trim_end_matches('…');
+        let Some((rest, _)) = words.rsplit_once(' ') else { break };
+        if status_rows <= most {
+            break;
+        }
+        shown.text = format!("{rest}…");
+    }
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(sync_height.min(4) as u16),
@@ -428,7 +441,7 @@ pub(super) fn draw_main(
         Constraint::Length(confirm.len() as u16),
         Constraint::Length(composer_rows + 2),
         Constraint::Length(shown.len() as u16),
-        Constraint::Length(status_rows as u16),
+        Constraint::Length(status_rows.min(most) as u16),
     ])
     .split(area);
     frame.render_widget(
@@ -472,9 +485,10 @@ pub(super) fn draw_main(
     }
     frame.render_widget(Paragraph::new(shown), chunks[5]);
     // the feed set its position now
-    let status = status_line(state, style, area.width, &ui.feed);
+    let shown = notice.as_ref();
+    let status = status_line(state, shown, style, area.width, &ui.feed);
     let mut status = Paragraph::new(status);
-    if noticed {
+    if shown.is_some() {
         status = status.wrap(Wrap { trim: false });
     }
     frame.render_widget(status, chunks[6]);

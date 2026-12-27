@@ -166,9 +166,10 @@ no step. the server tables of `tnomd` have a version of their own (see
 
 status: all clients make a recovery key, write archives, and restore the
 history. a file with a copy of the keys also makes a profile that comes
-back into its chats by itself; no screen shows that state yet. on iOS the
-share sheet takes the file: the client writes it to a temporary directory
-and removes it after the sheet closes or the profile closes.
+back into its chats by itself; the terminal shows that state, and the Mac
+and the iPhone do not yet. on iOS the share sheet takes the file: the
+client writes it to a temporary directory and removes it after the sheet
+closes or the profile closes.
 
 the vault record `backup` (`client/backup_state.rs`) holds the archive key,
 the key ID, on the primary also the key of the roots, the folder, the times
@@ -176,8 +177,9 @@ of the last archives, the answer "later", and the names of the files that
 this device wrote. it also holds the last sealed
 [copy of the keys](#the-copy-of-the-keys), the time when it came to this
 device, on the primary a hash of its content, the group IDs of the chats,
-and the time when the last new chat came. it never holds the recovery key
-or its words.
+and the time when the last new chat came. `replaces` says that the key took
+the place of an old one and no file has the new one yet; the first file
+turns it into `destroy_old`. it never holds the recovery key or its words.
 
 a device writes an archive when its last one in the folder is 7 days old,
 or when a new copy of the keys came after it and it is at least one hour
@@ -294,8 +296,11 @@ refused; only a setup that did not finish is replaced. a text that waited
 in the outbox shows as failed.
 
 a file with no copy of the keys gives the history only: the setup then asks
-for a server, and a second restore replaces the first one. a file with a
-copy also writes in the same transaction:
+for a server, and a second restore replaces the first one. the same is true
+for a copy with no server access and no chat. any other copy makes a
+profile (`Restore.profile`), also with no chat to come back into, and each
+`Client::initialize...` call then refuses the vault. a file with a copy
+also writes in the same transaction:
 
 - the client state with the servers of the copy, no chat, and one entry in
   `State.returning` for each chat of the copy;

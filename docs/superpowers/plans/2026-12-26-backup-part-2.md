@@ -563,7 +563,8 @@ exact texts:
       `the_devices_form_takes_the_old_words`.
 - [ ] **Step 2:** run `cargo test -q -p im-app --lib` and
       `cargo test -q -p im-tui`; expect FAIL.
-- [ ] **Step 3:** write it. after `Restore.returning > 0` the worker opens
+- [ ] **Step 3:** write it. with `Restore.profile` (the file made a
+      profile, also one with no chat to come back into) the worker opens
       the client from the same vault and starts the sync; the wait for the
       network does not hold the screen of the history.
 - [ ] **Step 4:** run the tests again; expect PASS. commit.

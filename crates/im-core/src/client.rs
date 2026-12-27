@@ -623,8 +623,11 @@ pub struct Snapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReturnWait {
     pub name: String,
-    /// The members that must update their client first.
+    /// The other members that must update their client first.
     pub late: Vec<String>,
+    /// The lost device itself is too old, and it never updates: only a
+    /// new invitation helps.
+    pub never: bool,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -948,10 +951,7 @@ impl Client {
         connection: ConnectionInfo,
         enrollment: Token,
     ) -> Result<Self> {
-        ensure!(
-            !vault.transaction(state::has_foreign_records)?,
-            "profile could not open"
-        );
+        Self::ensure_no_profile(&mut vault)?;
         let mut gateway = Gateway::new(0, connection);
         gateway.enrollment = Some(enrollment.clone());
         let state = State {
@@ -975,6 +975,17 @@ impl Client {
         );
         vault.transaction(|conn| state.save(conn))?;
         Ok(Self::from_parts(vault, mailboxes))
+    }
+
+    /// A setup overwrites the state, so it needs a vault with no profile.
+    /// The state of a setup that did not finish is none.
+    fn ensure_no_profile(vault: &mut Vault) -> Result<()> {
+        ensure!(
+            Self::connection(vault)?.is_none()
+                && !vault.transaction(state::has_foreign_records)?,
+            "profile could not open"
+        );
+        Ok(())
     }
 
     fn from_parts(vault: Vault, mailboxes: Mailboxes) -> Self {

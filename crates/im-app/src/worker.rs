@@ -905,6 +905,9 @@ fn unlock(
     }
 }
 
+const RESTORED_LOCKED: &str =
+    "The restore is done, but the profile did not open. Unlock it to go \
+     on";
 const NOT_SAVED: &str = "The history could not be saved";
 
 fn restore_file(
@@ -1569,7 +1572,28 @@ fn publish_ready(
 }
 
 /// The program that shows the events is gone.
+#[derive(Debug)]
 struct NobodyListens;
+
+/// Opens the client of a profile that a restore made.
+fn open_restored(
+    vault: Vault,
+    connector: Box<dyn Connector>,
+    events: &SyncSender<Event>,
+    tor: &Tor,
+) -> Result<Option<Client>, NobodyListens> {
+    let opened = match Client::open(vault, connector) {
+        Ok(new) => show_opened(new, None, events, tor)?,
+        Err(error) => {
+            tracing::warn!(%error, "a restored profile did not open");
+            None
+        }
+    };
+    if opened.is_none() {
+        let _ = events.send(Event::Failed(true, RESTORED_LOCKED));
+    }
+    Ok(opened)
+}
 
 /// Shows a client that opened, before any server answers. None when
 /// its state could not be read.
@@ -1742,7 +1766,7 @@ fn run(
                 };
                 let event = match result {
                     // the file made a profile: it needs no setup
-                    Ok(done) if done.returning > 0 => None,
+                    Ok(done) if done.profile => None,
                     Ok(_) => pending_vault
                         .as_ref()
                         .and_then(|vault| restored_views(vault).ok())
@@ -1756,20 +1780,11 @@ fn run(
                     }
                 } else if let Some(vault) = pending_vault.take() {
                     let connector = connector(&cancellation, &tor);
-                    match Client::open(vault, connector) {
-                        Ok(new) => {
-                            match show_opened(new, None, &events, &tor) {
-                                Ok(opened) => client = opened,
-                                Err(_) => return,
-                            }
-                            last_sync = Instant::now() - HEARTBEAT;
-                        }
-                        Err(error) => {
-                            let failure = failure_of(&error);
-                            let _ =
-                                events.send(Event::UnlockFailed(failure));
-                        }
+                    match open_restored(vault, connector, &events, &tor) {
+                        Ok(opened) => client = opened,
+                        Err(_) => return,
                     }
+                    last_sync = Instant::now() - HEARTBEAT;
                 }
             }
             Ok(Command::DeleteHere(id)) if pending_vault.is_some() => {
@@ -2333,6 +2348,61 @@ pub(crate) mod tests {
         commands.send(new()).unwrap();
         assert_eq!(opened(&events).guide, Some(false));
         commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn a_restore_with_a_server_and_no_chat_opens_the_client() {
+        let served = Served::new();
+        let right = served.service.lock().unwrap().add_voucher().unwrap();
+        let voucher = im_wire::voucher::VoucherCode {
+            endpoint: served.address.to_string(),
+            pin: served.pin(),
+            right,
+        };
+        let mut bob = served.bob();
+        bob.redeem(&voucher.encode()).unwrap();
+        let chat = bob.snapshot().unwrap().chats[0].id.clone();
+        bob.delete_here(chat).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        file_with_keys(&root, &mut bob);
+        drop(bob);
+        let (commands, events) = spawn().unwrap();
+        commands.send(open(root.path().join("new"))).unwrap();
+        until(&events, |e| matches!(e, Event::NeedsSetup));
+        let file = root.path().join("file");
+        let restore = Command::Restore { file, key: words(7) };
+        commands.send(restore).unwrap();
+        let seen = opened(&events);
+        assert_eq!((seen.returning, seen.gateways.len()), (0, 1));
+        commands.send(Command::Lock).unwrap();
+        until(&events, |e| matches!(e, Event::Locked));
+        commands.send(open(root.path().join("new"))).unwrap();
+        assert_eq!(opened(&events).gateways.len(), 1);
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn a_restored_profile_that_does_not_open_says_it_is_there() {
+        let root = tempfile::tempdir().unwrap();
+        // no state: the open fails as with a damaged one
+        let vault =
+            Vault::create(&root.path().join("p"), PASSWORD).unwrap();
+        let tor = Tor::new(no_tor());
+        let to = connector(&Cancellation::default(), &tor);
+        let (sender, events) = mpsc::sync_channel(8);
+        let opened = open_restored(vault, to, &sender, &tor).unwrap();
+        assert!(opened.is_none());
+        let event = events.try_recv().unwrap();
+        assert!(matches!(event, Event::Failed(true, RESTORED_LOCKED)));
+        let mut state =
+            crate::state::AppState::new(false, "/p".into(), false);
+        state.apply(event);
+        let shown = state.notice.unwrap().text;
+        assert_eq!(
+            shown,
+            "The restore is done, but the profile did not open. Unlock \
+             it to go on"
+        );
     }
 
     #[test]
@@ -2960,21 +3030,30 @@ pub(crate) mod tests {
             events.recv_timeout(limit).unwrap(),
             Event::Connecting(true)
         ));
-        assert!(!events
-            .try_iter()
-            .any(|event| { matches!(event, Event::Connecting(false)) }));
-        drop(guard);
-        let mut finished = false;
-        loop {
-            match events.recv_timeout(limit).unwrap() {
-                Event::Connecting(false) => finished = true,
-                Event::Update(_, true) => {
-                    assert!(finished);
-                    break;
-                }
-                _ => {}
+        // A pass can end while the connection is still being made. No
+        // pass says that the service answered.
+        let answered = |snapshot: &Snapshot| {
+            snapshot
+                .gateways
+                .iter()
+                .all(|g| g.confirmed && g.problem.is_none())
+        };
+        let mut attempting = true;
+        let mut follow = |event: Event| match event {
+            Event::Connecting(now) => {
+                assert_ne!(attempting, now);
+                attempting = now;
+                false
             }
-        }
+            Event::Update(snapshot, online) => {
+                assert!(!attempting);
+                online && answered(&snapshot)
+            }
+            _ => false,
+        };
+        assert!(!events.try_iter().any(&mut follow));
+        drop(guard);
+        while !follow(events.recv_timeout(limit).unwrap()) {}
         commands.send(Command::NetworkActive(false, 0)).unwrap();
         commands.send(Command::SetCodeWarning(true)).unwrap();
         while !matches!(

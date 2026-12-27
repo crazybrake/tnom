@@ -615,7 +615,9 @@ iPhone do the same work but do not show its state yet. the format is in
 each own device writes its own files with the same key. a new recovery key
 does not open the old files: keep the old words as long as you keep them.
 after you remove a device, make a new key, as the removed device knows the
-old one. then destroy the old files and the old words.
+old one. destroy the old files and the old words after the first file with
+the new key is written, not before: the client then says
+`Destroy the old files and the old words`.
 
 when you removed a lost main device, the device that took its place does
 not have the keys of the old chats. a line stays on its screen until you
@@ -659,7 +661,9 @@ return. `/leave` in a chat that waits ends its return. in a group, wait
 until a second member writes before you remove somebody: until then the
 client asks one time before each removal, as the group can be a false one.
 a device that finds that you came back on another one shows
-`This profile was restored on another device` and sends nothing.
+`This profile was restored on another device`, in a notice and in each chat
+that you came back into. these chats take no text there. a chat that is
+newer than the backup and the saved messages go on.
 
 a file of an older version has no keys. it brings only the messages back:
 `/setup` goes on to a server, a voucher, or a link, and you need a new

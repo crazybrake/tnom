@@ -134,6 +134,14 @@ bool im_ios_participant_action(uint64_t token, uint32_t code,
     if (code == 1) fixture[@"verification"] = @{
         @"emoji": @[@"🍎 🔵"], @"words": @[@"apple blue"],
         @"hex": @[@"0123 4567"]};
+    if (code == 8 && [NSProcessInfo.processInfo.arguments
+        containsObject:@"--unproved"]) {
+        BOOL asked = fixture[@"remove_question"] != NSNull.null;
+        fixture[@"remove_question"] = asked ? (id)NSNull.null
+            : @"This group is not confirmed yet";
+        if (asked) fixture[@"notice"] = @"Removal sent";
+    }
+    if (code == 14) fixture[@"remove_question"] = NSNull.null;
     if (code == 12) {
         fixture[@"verified"] = @YES;
         if ([fixture[@"direct"] boolValue]) {
@@ -173,6 +181,8 @@ void im_ios_participant_close(uint64_t token) {
         @"alias": @"", @"role": @"member", @"verified": @NO,
         @"devices": @2, @"dark": @YES,
         @"verification": NSNull.null, @"notice": NSNull.null,
+        @"remove_question": NSNull.null,
+        @"remove_anyway": @"Remove anyway",
         @"actions": @[
             @{@"code": @1, @"title": @"Verify", @"reason": NSNull.null},
             @{@"code": @2, @"title": @"Set Alias",

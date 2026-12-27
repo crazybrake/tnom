@@ -208,7 +208,10 @@ fn the_chat_picker_takes_text_and_arrows() {
 fn a_form_takes_text_and_submits() {
     let form = KeyContext { form: true, ..base() };
     let text = map_key(plain(KeyCode::Char('x')), &form);
-    assert!(matches!(text, UiEvent::Local(LocalEdit::FormInsert('x'))));
+    assert!(matches!(
+        text,
+        UiEvent::Local(LocalEdit::Form(ComposerEdit::Insert('x')))
+    ));
     let enter = map_key(plain(KeyCode::Enter), &form);
     assert!(matches!(enter, UiEvent::Local(LocalEdit::SubmitForm)));
 }
@@ -241,7 +244,10 @@ fn the_enrollment_form_closes_with_esc_or_ctrl_c() {
     let ctrl_c = map_key(ctrl('c'), &form);
     assert!(matches!(ctrl_c, UiEvent::Action(Action::ClosePanel)));
     let text = map_key(plain(KeyCode::Char('x')), &form);
-    assert!(matches!(text, UiEvent::Local(LocalEdit::FormInsert('x'))));
+    assert!(matches!(
+        text,
+        UiEvent::Local(LocalEdit::Form(ComposerEdit::Insert('x')))
+    ));
     let unlock = KeyContext { form: true, ..base() };
     let quit = map_key(ctrl('c'), &unlock);
     assert!(matches!(quit, UiEvent::Action(Action::Quit)));
@@ -301,4 +307,25 @@ fn tab_and_shift_tab_complete() {
         let back = map_key(key, &typed());
         assert!(matches!(back, UiEvent::Local(LocalEdit::CompleteBack)));
     }
+}
+
+#[test]
+fn a_form_has_the_keys_of_a_line() {
+    let context = KeyContext { form: true, ..KeyContext::default() };
+    let press = |code, modifiers| {
+        map_key(KeyEvent::new(code, modifiers), &context)
+    };
+    let none = KeyModifiers::NONE;
+    let control = KeyModifiers::CONTROL;
+    let edit = |event| match event {
+        UiEvent::Local(LocalEdit::Form(edit)) => edit,
+        _ => panic!("no edit"),
+    };
+    use ComposerEdit::*;
+    assert!(matches!(edit(press(KeyCode::Left, none)), Left));
+    assert!(matches!(edit(press(KeyCode::Right, none)), Right));
+    assert!(matches!(edit(press(KeyCode::Delete, none)), Delete));
+    assert!(matches!(edit(press(KeyCode::Char('a'), control)), Home));
+    let word = edit(press(KeyCode::Char('w'), control));
+    assert!(matches!(word, DeleteWord));
 }

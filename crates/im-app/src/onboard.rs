@@ -14,11 +14,11 @@ pub const LINK_START: &str = "Link to my other device";
 pub const LINK_CODE: &str = "Paste the link code from your other device";
 pub const LINK_NAME: &str = "Name of this device";
 pub const COMPARE: &str = "Compare this code with your other device.";
-/// The first start of a profile says that it has no backup (release
+/// The first start of a profile says what a backup is for (release
 /// 0.1, scenario 13).
 pub const NO_BACKUP: &str =
-    "There is no backup. If you lose all your devices, this profile and \
-     its chats are gone.";
+    "Without a backup, a lost device is a lost profile. After your first \
+     chat you can make a recovery key.";
 pub const NOT_LINK_CODE: &str = "This is not a link code";
 pub const BAD_NAME: &str = "Use a short name without line breaks";
 pub const LINK_FAILED: &str =

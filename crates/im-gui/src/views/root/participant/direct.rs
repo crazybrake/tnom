@@ -92,9 +92,12 @@ impl NativeParticipant {
         let name = im_app::text::clean_text(&chat.label);
         let devices_note =
             im_app::onboard::all_devices_note(&state.snapshot.devices);
+        let line = im_app::recovery::return_line(chat);
+        let header: Vec<_> =
+            [Some(&name), line.as_ref()].into_iter().flatten().collect();
         Some(json!({
             "direct": true, "title": "Info", "name": name,
-            "header": [name], "alias": name,
+            "return_line": line, "header": header, "alias": name,
             "editor_title": "Chat name",
             "editor_help": "Only on this device. Leave empty to restore \
                 the default name.",
@@ -105,10 +108,13 @@ impl NativeParticipant {
             "server": server, "appearance": appearance,
             "actions": actions, "verification": self.verification_data(
                 state, &chat.verification_code),
-            "remove_message": format!("The chat and its history go from \
-                this device. The other person sees that you left, and \
-                cannot write to you in this chat again.{}",
-                devices_note),
+            "remove_message": if chat.restored {
+                im_app::state::restored_goes(chat).to_owned()
+            } else {
+                format!("The chat and its history go from this device. \
+                    The other person sees that you left, and cannot \
+                    write to you in this chat again.{devices_note}")
+            },
             "notice": crate::views::composer::error_notice(state,
                 self.view),
         }))

@@ -1,9 +1,10 @@
 //! MLS for groups: commits with adds, removals, and a new group state;
 //! leave proposals; and records sealed to one member.
 
+use super::bring_back::{judge_return, links_after, roots};
 use super::{
-    invalid, leaf_change, leaf_roots, load, member_key, parse, pinned,
-    sender_root, welcome_error, SUITE,
+    group_links, invalid, keeps_link, leaf_change, leaf_of, leaf_roots,
+    load, member_key, parse, pinned, sender_root, welcome_error, SUITE,
 };
 use crate::{
     group::{
@@ -17,7 +18,7 @@ use crate::{
 use anyhow::{anyhow, ensure, Result};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use im_wire::{Fixed, Token, MAX_ENVELOPE};
-use openmls::prelude::*;
+use openmls::{framing::errors::MessageDecryptionError, prelude::*};
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::{
     crypto::OpenMlsCrypto,
@@ -68,6 +69,8 @@ pub(crate) struct CommitInfo {
     pub removed: Vec<MemberId>,
     pub leaving: Vec<MemberId>,
     pub devices: Vec<DeviceChange>,
+    /// The person that came back by a return in this commit.
+    pub returned: Option<MemberId>,
     pub new_state: GroupState,
 }
 
@@ -251,9 +254,12 @@ pub(crate) fn commit(
     let mut after = before.clone();
     for package in &plan.adds {
         ensure!(package.ciphersuite() == SUITE, "invalid key package");
-        let root = device::root_of(package.leaf_node(), gid)
+        let link = device::link_of(package.leaf_node(), gid)
             .map_err(|_| invalid())?;
-        after.insert(package_id(package)?, root);
+        // Only `bring_back` makes a commit with a return link.
+        ensure!(!link.returns, RuleBroken(RuleError::Return));
+        let old = after.insert(package_id(package)?, link.root);
+        ensure!(old.is_none(), invalid());
     }
     // A person goes with all its leaves.
     let mut removing = BTreeSet::new();
@@ -332,6 +338,7 @@ pub(crate) fn commit(
         devices: &roster.devices,
         most_devices: roster.most_devices,
         leaves: roster.leaves,
+        returned: None,
     })
     .map_err(RuleBroken)?;
     let parameters = next_extensions.map(|extensions| {
@@ -373,15 +380,7 @@ pub(crate) fn commit(
         let staged = staging.stage(&mut group, &provider, signer);
         group.set_configuration(provider.storage(), &with_tree)?;
         (commit, welcome, _) = staged?.into_messages();
-        let pending = group.pending_commit().ok_or_else(invalid)?;
-        let next = pending
-            .export_ratchet_tree(
-                provider.crypto(),
-                group.export_ratchet_tree(),
-            )
-            .map_err(|_| invalid())?
-            .ok_or_else(invalid)?;
-        tree = Some(next.tls_serialize_detached()?);
+        tree = Some(pending_tree(&group, &provider)?);
     }
     let commit = commit.to_bytes()?;
     let welcome = welcome.map(|welcome| welcome.to_bytes()).transpose()?;
@@ -391,6 +390,22 @@ pub(crate) fn commit(
         "commit exceeds envelope limit"
     );
     Ok(Committed { commit, welcome, tree, leaving: roster.leaving })
+}
+
+/// The tree of the epoch that the pending commit makes.
+pub(super) fn pending_tree(
+    group: &MlsGroup,
+    provider: &Provider,
+) -> Result<Vec<u8>> {
+    let pending = group.pending_commit().ok_or_else(invalid)?;
+    let next = pending
+        .export_ratchet_tree(
+            provider.crypto(),
+            group.export_ratchet_tree(),
+        )
+        .map_err(|_| invalid())?
+        .ok_or_else(invalid)?;
+    Ok(next.tls_serialize_detached()?)
 }
 
 /// The parts of a commit, so that it can be made a second time.
@@ -706,6 +721,11 @@ pub(super) fn process_error(
 ) -> anyhow::Error {
     match error {
         ProcessMessageError::StorageError(error) => error.into(),
+        ProcessMessageError::ValidationError(
+            ValidationError::UnableToDecrypt(
+                MessageDecryptionError::AeadError,
+            ),
+        ) => super::OtherKeys.into(),
         _ => invalid(),
     }
 }
@@ -713,7 +733,8 @@ pub(super) fn process_error(
 /// Opens one group record. A commit is merged only when it keeps the
 /// group rules; else the group stays in its epoch. With `detect_loss`, a
 /// commit that takes the own leaf while the own person stays is not
-/// merged: it gives `SelfRemoved`.
+/// merged: it gives `SelfRemoved`. A valid return of the own person that
+/// takes the own leaf always gives `ReplacedByReturn`.
 pub(crate) fn open_group(
     conn: &Connection,
     gid: &[u8],
@@ -733,7 +754,7 @@ pub(crate) fn open_group(
     }
     // Only a commit changes the tree, so only a commit needs all roots.
     let before = if matches!(message.content_type(), ContentType::Commit) {
-        Some(leaf_roots(&group)?)
+        Some(group_links(&group)?)
     } else {
         None
     };
@@ -770,18 +791,32 @@ pub(crate) fn open_group(
             Ok(Opened::Leaving(from))
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
-            let before = before.ok_or_else(invalid)?;
-            let mut after = before.clone();
+            let links = before.ok_or_else(invalid)?;
+            let next = links_after(&group, &links, &staged)?;
+            let back =
+                judge_return(&group, &links, &next, sender.index, &staged)
+                    .map_err(|_| invalid())?;
+            if let Some(back) = back {
+                if staged.self_removed() {
+                    return Err(super::ReplacedByReturn(back.leaf).into());
+                }
+                group.merge_staged_commit(&provider, *staged)?;
+                return Ok(Opened::Commit(Box::new(CommitInfo {
+                    committer: from,
+                    added: Vec::new(),
+                    removed: Vec::new(),
+                    leaving: Vec::new(),
+                    devices: back.devices,
+                    returned: Some(back.root),
+                    new_state: old,
+                })));
+            }
+            let before = roots(&links);
+            let mut after = roots(&next);
             let mut proposed = BTreeSet::new();
             for queued in staged.queued_proposals() {
                 match queued.proposal() {
-                    Proposal::Add(add) => {
-                        let package = add.key_package();
-                        let root =
-                            device::root_of(package.leaf_node(), gid)
-                                .map_err(|_| invalid())?;
-                        after.insert(package_id(package)?, root);
-                    }
+                    Proposal::Add(_) => {}
                     Proposal::Remove(remove) => {
                         let target = members
                             .iter()
@@ -800,13 +835,12 @@ pub(crate) fn open_group(
                                 remove.removed(),
                             )?
                         {
-                            proposed.insert(leaf.clone());
+                            proposed.insert(leaf);
                         } else if queued.sender()
                             != &Sender::Member(sender.index)
                         {
                             return Err(invalid());
                         }
-                        after.remove(&leaf);
                     }
                     Proposal::GroupContextExtensions(_) => {}
                     _ => return Err(invalid()),
@@ -829,10 +863,8 @@ pub(crate) fn open_group(
                 if !rekey {
                     leaf_change(leaf, sender)?;
                 }
-                // An update keeps the root, so a device cannot drop its
-                // link and become a new person.
-                let root = device::root_of(leaf, gid).ok();
-                ensure!(root.as_ref() == Some(&from), invalid());
+                let link = links.get(&leaf_of(sender)?);
+                ensure!(keeps_link(link, leaf, gid, rekey), invalid());
                 let before = group
                     .public_group()
                     .leaf(sender.index)
@@ -865,6 +897,8 @@ pub(crate) fn open_group(
                     devices: &roster.devices,
                     most_devices: roster.most_devices,
                     leaves: roster.leaves,
+                    // `judge_return` found no return link
+                    returned: None,
                 })
                 .map_err(|_| invalid())?;
             }
@@ -890,6 +924,7 @@ pub(crate) fn open_group(
                 leaving: roster.leaving,
                 // A rekey keeps the devices of the person.
                 devices: if rekey { Vec::new() } else { roster.devices },
+                returned: None,
                 new_state,
             })))
         }
@@ -908,6 +943,14 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
     Ok(welcome)
 }
 
+/// What a welcome gives.
+pub(crate) struct JoinedGroup {
+    pub gid: Vec<u8>,
+    pub state: GroupState,
+    /// The person that made the welcome: the signer of the group info.
+    pub maker: MemberId,
+}
+
 /// Joins a group from a welcome. The new leaf must be `own_leaf`, and
 /// its root `own_root` must be in the roles of the group state. The
 /// group must have the `expected` ID of the code. A stored group with
@@ -915,7 +958,7 @@ fn group_welcome(bytes: &[u8]) -> Result<Welcome> {
 /// (a leave or a removal), so it is deleted first. With no expected ID
 /// (a join from before codes named the group), stored state is never
 /// replaced.
-pub(crate) fn join_group(
+pub(crate) fn join_as(
     conn: &Connection,
     bytes: &[u8],
     tree: Option<&[u8]>,
@@ -923,7 +966,7 @@ pub(crate) fn join_group(
     own_root: &MemberId,
     expected: Option<&Token>,
     active: &[Vec<u8>],
-) -> Result<(Vec<u8>, GroupState)> {
+) -> Result<JoinedGroup> {
     let provider = Provider::new(conn);
     // A member that joined adds others too.
     let processed = ProcessedWelcome::new_from_welcome(
@@ -976,6 +1019,9 @@ pub(crate) fn join_group(
         .ok_or_else(invalid)?;
     let leaf = staged.own_leaf_node().ok_or_else(invalid)?;
     let root = device::root_of(leaf, gid.as_slice()).ok();
+    let maker = staged.welcome_sender()?;
+    let maker =
+        device::root_of(maker, gid.as_slice()).map_err(|_| invalid())?;
     // A new person joins as a member; a device joins a person.
     let role = state.roles.get(own_root);
     let allowed = if own_leaf == own_root {
@@ -996,7 +1042,24 @@ pub(crate) fn join_group(
         group.delete(provider.storage())?;
         return Err(invalid());
     }
-    Ok((group.group_id().as_slice().to_vec(), state))
+    let gid = group.group_id().as_slice().to_vec();
+    Ok(JoinedGroup { gid, state, maker })
+}
+
+/// `join_as` with no maker, for the tests.
+#[cfg(test)]
+pub(crate) fn join_group(
+    conn: &Connection,
+    bytes: &[u8],
+    tree: Option<&[u8]>,
+    own_leaf: &MemberId,
+    own_root: &MemberId,
+    expected: Option<&Token>,
+    active: &[Vec<u8>],
+) -> Result<(Vec<u8>, GroupState)> {
+    let joined =
+        join_as(conn, bytes, tree, own_leaf, own_root, expected, active)?;
+    Ok((joined.gid, joined.state))
 }
 
 /// The X25519 form of an Ed25519 member key. HPKE to this key needs no

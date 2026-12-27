@@ -111,6 +111,7 @@ from `rules.rs`:
 | remove a person | a member with `REMOVE`; never an owner |
 | leave | each member; an owner only when it is the last member |
 | add a device leaf | only the same person (the root of the committer), with no right; in a group, a person that is a member |
+| bring a person back: one new leaf with a return link takes the place of all leaves of that person | each other member, with no right; the person is present, the number of the link is higher than the number of each of its leaves, and the commit changes nothing else; the role stays |
 | remove a device leaf | only the same person, with no right, or the leaf itself by its own proposal |
 | roles, admin rights, invitations | the rights of `roles`, `admin_rights`, `invitations` in `rules.rs` |
 
@@ -137,19 +138,30 @@ the rights are bits of `Rights`: `SEND`, `INVITE`, `REMOVE`, `DELETE`,
 | `ask_history` and the move of history | `history_move.rs` | the primary uploads the history of each chat to a transfer log, in parts; the new device downloads it |
 | `saved_chat` | `saved.rs` | the saved messages, kept on each own device |
 | `remove_device` | `devices.rs` | any own device removes another, also the primary, after the profile password: a removal in the self group (a removed primary hands its role to the remover), then in each chat each leaf of the own root that no staying device named (`SelfApp::Leaves`), at once; a live device that did not tell its leaves goes too, and comes back by the return below; the remover with the manage token of the self log rotates it (`rotate_self`) and gives the new tokens to each staying device (`SelfApp::Tokens`); the self group check also keeps the name and date of each staying device; a manager's removal (the own person holds the manage token of a group) rotates the group tokens in the same commit, and a direct chat rotates its tokens at once: the holder of its manage token rotates and sends a `direct_access` record to each leaf that stays; the owner of a group where the remover has no manage token rotates later |
+| bring a person back | `bring_back.rs`, `return_record.rs` | an automatic step of each member with write: it keeps the request of a person that lost all devices, waits 0 to 10 s, commits the return, and answers with the welcome and the tokens; a holder of the manage token rotates them |
+| come back after the loss of all devices | `restore.rs`, `comeback.rs` | a restore of a file with a copy of the keys makes a new primary with the root keys, and it writes a request into each chat of the copy; with the answer it joins as the one device of the person, with the old history, names, and marks. an older device or restore of the person is then replaced (`Chat.replaced`, `Problem::Replaced`): it sends nothing in the chat, does not come back by itself, and the person can only delete it there; the whole profile knows it too (`State.replaced_at`, `Client::replaced`). in a group the client shows who made the welcome (`ChatView.unproved`) until another known member writes. a group that ends before that keeps the name, and its entry stays in the later copies (`State.kept`), so another restore can ask again. a chat with old tokens needs a new invitation (`ReturnState`) |
+| get the roots after a lost primary | `backup_state.rs`, `key_copy.rs`, `kept.rs` | the device that removed the lost primary is the primary with no roots of the old chats (`BackupView.words_needed`). `take_roots` opens its sealed copy of the keys with the 24 words and stores the root of each chat that it has; then it can link devices. a chat that only the copy has (the lost primary did not move it), or that is lost here, stays in `State.kept` (`kept.rs`) and goes into each later copy, so a restore of a later file brings the person back into it; this device does not ask for the return itself. the entry goes when the chat lives here with its root, or when the person deletes it. without the words, `set_recovery_key_with_loss` makes a new copy with only the chats that have a root here (`chats_without_root` counts the live others) |
 | the return to a chat | `transfer.rs`, `devices.rs` | a device that a removal took from a chat marks it lost (`Chat.lost`, `Problem::Lost`), commits and sends nothing in it, and tells the primary once (`SelfApp::Lost`); the primary starts a new transfer of that chat to the device and shows a notice; the device replaces the MLS group and keeps the chat record, history, own data, and the verification of the same peer key; its waiting texts of the chat show as failed. a primary that a removal took from a chat sends nothing and is not brought back (`Problem::LostPrimary`): the person leaves the chat and asks a member for a new add. a chat lost for good (on the primary, or a failed join at a return) drops its waiting deletions too. the primary drops each transfer to a removed device and sends it no welcome. a lost chat refuses a send and a deletion. a person can leave a lost chat. a message sent between the loss and the return is not readable by the returned device |
 
 in `crates/im-core/src/chat_crypto/group.rs`: `commit` (a `Plan` of adds,
 removes, and a new group state), `leave` and `leave_all` (remove
 proposals), `commit_proposals`, `join_group`, `seal_to_member`,
-`seal_to_leaf`. in `self_group.rs`: `create_self`, `add_self_device`,
-`join_self`.
+`seal_to_leaf`. in `bring_back.rs`: `bring_back`, the commit that brings a
+person back in a direct chat or a group
+([rule](protocol.md#return-of-a-person)).
+in `self_group.rs`: `create_self`, `add_self_device`, `join_self`.
+
+until the return, a restored chat is not a chat of this model: `restore`
+(`client/restore.rs`) puts the history of an
+[archive](storage.md#archive-of-a-profile) into the vault, only to read. it
+has no members to send to, no tokens, and no MLS group. when a chat with
+the same group ID gets ready in the profile, the old entries move into it
+and the restored chat goes.
 
 ## what does not exist yet
 
-- the recovery key: a primary that took the role from a removed primary
-  holds no roots, so it cannot link a new device
-  (`DeviceProblem::NoRoots`).
+- a return into a chat that only the copy of the keys has, by a device that
+  lives: such a chat comes back only by a restore of a later file.
 - a join of a new device to a chat with no work of the primary (for example
   an MLS external commit): today the primary must run each step of the
   move.

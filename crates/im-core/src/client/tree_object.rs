@@ -51,8 +51,9 @@ const REF_BYTES: usize = 32 + 32 + 32 + 2 + 32;
 /// The bytes of a sealed tree reference in a welcome record.
 const SEALED_REF: usize = NONCE + REF_BYTES + TAG;
 const REF_LABEL: &[u8] = b"tnom-tree-ref-v1\0";
-/// The secret of a welcome in the self group: the self group seals the
-/// whole record, so the reference needs no other secret.
+/// The secret of a welcome in the self group, or in the answer to a
+/// person that comes back: the whole record is sealed, so the reference
+/// needs no other secret.
 pub(super) const SELF_SECRET: [u8; 32] = [0; 32];
 
 /// Where the tree of a welcome is, and how to open it.
@@ -109,6 +110,10 @@ enum Held {
     Chat(Outgoing, Token),
     /// A welcome to an own device, by the self group.
     Own(SelfApp),
+    /// The welcome record of a person that comes back, and the leaf it
+    /// was made for: a later return can have another one. Its answer is
+    /// sealed when the tree is on the server, with the tokens of then.
+    Answer { leaf: MemberId, welcome: Blob },
 }
 
 /// An upload of the tree of one merged commit.
@@ -409,6 +414,24 @@ pub(super) fn hold_own_welcome(
     Ok(None)
 }
 
+/// The same for the welcome record of a person that comes back; true
+/// when it waits.
+pub(super) fn hold_answer(
+    conn: &Connection,
+    chat: &str,
+    gateway: GatewayId,
+    commit: &[u8],
+    (leaf, welcome): (&MemberId, &Blob),
+) -> Result<bool> {
+    let Some(mut upload) = upload_for(conn, chat, gateway, commit)? else {
+        return Ok(false);
+    };
+    let (leaf, welcome) = (leaf.clone(), welcome.clone());
+    upload.held.push(Held::Answer { leaf, welcome });
+    record_put(conn, &up_key(&digest(commit)), &upload)?;
+    Ok(true)
+}
+
 // The upload of this commit: an existing one, or a new one from the
 // tree of the pending commit, sealed in parts now.
 fn upload_for(
@@ -639,6 +662,19 @@ impl Client {
                         }
                     }
                     Held::Own(_) => {}
+                    Held::Answer { leaf, welcome } => {
+                        let welcome = Blob::new(with_tree(
+                            welcome.data(),
+                            &tree,
+                            &SELF_SECRET,
+                        )?)?;
+                        // the person can delete the chat before this
+                        if let Ok(index) = state.chat_index(&upload.chat) {
+                            super::bring_back::queue_answer(
+                                conn, &mut state, index, &leaf, &welcome,
+                            )?;
+                        }
+                    }
                 }
             }
             record_delete_prefix(conn, key)?;

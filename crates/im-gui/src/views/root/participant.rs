@@ -150,6 +150,8 @@ impl NativeParticipant {
             })).collect();
         let verification = self.verification_data(state, &found.code);
         Some(json!({
+            "remove_question": self.removal_question(state),
+            "remove_anyway": im_app::recovery::REMOVE_ANYWAY,
             "name": row.title, "header": member_header(found),
             "alias": found.alias.as_deref().unwrap_or(""),
             "role": role_label(found.role), "verified": found.verified,
@@ -158,6 +160,12 @@ impl NativeParticipant {
             "notice": crate::views::composer::error_notice(state,
                 self.view),
         }))
+    }
+
+    /// The question of a removal that waits for its second press.
+    fn removal_question(&self, state: &AppState) -> Option<String> {
+        let (asked, text) = state.removal_question(self.view)?;
+        (Some(&asked) == self.member.as_ref()).then_some(text)
     }
 
     fn command(
@@ -181,6 +189,12 @@ impl NativeParticipant {
                 Panel::Verify { chat, member, .. }
                 if chat == &self.chat && member == &self.member)
             .then_some(Action::ClosePanel);
+        }
+        // Cancel on the question before a removal
+        if code == 14 {
+            return self
+                .removal_question(state)
+                .map(|_| Action::ClosePanel);
         }
         if code == 12 {
             return self.verifying(state).then_some(Action::ConfirmVerify);
@@ -466,6 +480,11 @@ impl Root {
                 ))
             .then_some(Action::ClosePanel)
         });
+        // with no question left, the next plain alert is a first press
+        let cancel = cancel.or_else(|| {
+            let question = state.removal_question(target.view);
+            question.map(|_| Action::ClosePanel)
+        });
         if let Some(action) = cancel {
             crate::views::perform_in(
                 &self.bridge,
@@ -538,6 +557,63 @@ mod tests {
         assert_eq!(json["alias"], "A");
         state.snapshot.chats[0].id = "other".into();
         assert!(target.snapshot(&state).is_none());
+    }
+
+    #[test]
+    fn a_native_removal_in_an_unproved_group_asks_first() {
+        let (mut state, mut target) = fixture();
+        state.snapshot.chats[0].unproved = Some("Dave".into());
+        assert!(
+            target.snapshot(&state).unwrap()["remove_question"].is_null()
+        );
+        assert!(target.command(14, "", &state).is_none(), "no question");
+        let remove = target.command(8, "", &state).unwrap();
+        assert!(state.dispatch(remove).is_empty());
+        let json = target.snapshot(&state).unwrap();
+        let text = im_app::recovery::unproved_text("Dave");
+        assert_eq!(json["remove_question"], text);
+        assert_eq!(json["remove_anyway"], im_app::recovery::REMOVE_ANYWAY);
+        // a cancel ends it, and the next removal asks again
+        let cancel = target.command(14, "", &state).unwrap();
+        state.dispatch(cancel);
+        assert!(
+            target.snapshot(&state).unwrap()["remove_question"].is_null()
+        );
+        for commands in [0, 1] {
+            let remove = target.command(8, "", &state).unwrap();
+            assert_eq!(state.dispatch(remove).len(), commands);
+        }
+    }
+
+    #[test]
+    fn a_native_chat_carries_its_return_line() {
+        use im_core::client::ReturnState;
+        let (mut state, _) = fixture();
+        let chat = &mut state.snapshot.chats[0];
+        chat.restored = true;
+        chat.returning = Some(ReturnState::Waiting);
+        let line = im_app::recovery::return_line(chat).unwrap();
+        let group =
+            NativeParticipant::new_group(&state, ViewId::MAIN, true)
+                .unwrap();
+        let json = group.snapshot(&state).unwrap();
+        assert_eq!(json["group_info"]["return_line"], line);
+        let first = &json["group_info"]["sections"][0]["rows"][0];
+        assert!(first["detail"].as_str().unwrap().contains(&line));
+        state.snapshot.chats[0].kind = GroupKind::Direct;
+        let direct =
+            NativeParticipant::new_direct(&state, ViewId::MAIN, true)
+                .unwrap();
+        let json = direct.snapshot(&state).unwrap();
+        assert_eq!(json["return_line"], line);
+        let header = json["header"].as_array().unwrap();
+        assert!(header.contains(&serde_json::json!(line)));
+        let goes = im_app::state::RETURNING_GOES;
+        assert_eq!(json["remove_message"], goes);
+        state.snapshot.chats[0].returning = None;
+        let json = direct.snapshot(&state).unwrap();
+        assert!(json["return_line"].is_null());
+        assert_eq!(json["header"].as_array().unwrap().len(), 1);
     }
 
     #[test]

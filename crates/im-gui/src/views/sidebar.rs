@@ -929,7 +929,11 @@ impl Sidebar {
         let blocked =
             found.and_then(crate::model::chat_menu::phone_leave_block);
         let pending = state.leave_pending(&chat) || state.action_pending();
-        let label = if row.group { "Leave group" } else { "Delete chat" };
+        let label = match found.is_some_and(|chat| chat.restored) {
+            true => "Delete from this device",
+            false if row.group => "Leave group",
+            false => "Delete chat",
+        };
         let trash = super::form_button(("chat-trash", index), cx)
             .focus_ring(crate::mobile::focus_visible(window, cx))
             .debug_selector(move || format!("chat-trash-{index}"))
@@ -1145,6 +1149,9 @@ impl Render for Sidebar {
             .then(|| crate::model::header::phone_connection(state, None))
             .flatten();
         let (mut dot, online) = match state.online {
+            _ if state.has_no_server() => {
+                (theme.muted_foreground, "no server")
+            }
             Some(true) => (theme.success, "online"),
             Some(false) => (theme.danger, "offline"),
             None => (
@@ -1322,11 +1329,22 @@ impl Render for Sidebar {
                 cx,
             ))
             .when(!phone || !self.search_open, |list| {
-                list.child(header).child(super::sync_status::strip(
-                    &self.bridge,
-                    self.view,
-                    cx,
-                ))
+                list.child(header)
+                    .child(super::sync_status::strip(
+                        &self.bridge,
+                        self.view,
+                        cx,
+                    ))
+                    .children(super::comeback::status_line(
+                        &self.bridge,
+                        self.view,
+                        cx,
+                    ))
+                    .children(super::backup::chats_bar(
+                        &self.bridge,
+                        self.view,
+                        cx,
+                    ))
             })
             .when(!phone || self.search_open, |list| {
                 let row = div()

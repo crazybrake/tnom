@@ -1,9 +1,13 @@
+use super::forms::wrap;
 use super::{feed, Feed, Style, UiState};
 use crate::cell_width;
 use im_app::commands::{typed, usage};
 use im_app::completion::completion;
+use im_app::recovery;
+use im_app::state::Notice;
 use im_app::state::{AppState, Panel, Unread};
 use im_app::text::clean_text;
+use im_app::view::ViewId;
 use im_core::brand;
 use im_core::client::{ChatView, Problem, Setup, Verification};
 use im_core::group::{GroupKind, Rights};
@@ -17,6 +21,10 @@ use ratatui::{
 
 const WIDE_STATUS: u16 = 50;
 const MAX_SUGGESTIONS: usize = 5;
+/// The most rows of the notes under the state of the connection, and of
+/// a notice.
+const MAX_NOTES: usize = 4;
+const MAX_NOTICE: usize = 3;
 
 /// Cuts text to a number of terminal cells.
 pub(super) fn fit(text: &str, cells: usize) -> String {
@@ -38,6 +46,9 @@ fn chat_state(chat: &ChatView, style: Style) -> Span<'static> {
     // Saved messages have no peer to verify.
     if chat.saved {
         return Span::styled("notes to self", style.dim());
+    }
+    if chat.restored {
+        return Span::styled("from a backup, only to read", style.dim());
     }
     if chat.setup == Setup::Pending {
         return Span::styled("… setup pending", style.warning());
@@ -129,8 +140,10 @@ fn position(feed: &Feed) -> Option<String> {
     })
 }
 
+/// Shows this notice in place of all other texts when there is one.
 fn status_line(
     state: &AppState,
+    notice: Option<&Notice>,
     style: Style,
     width: u16,
     feed: &Feed,
@@ -141,6 +154,7 @@ fn status_line(
         None => state.online,
     };
     let (mark, mark_style) = match online {
+        _ if state.has_no_server() => ("● no server", style.dim()),
         Some(true) => ("● online", style.good()),
         Some(false) => ("● offline", style.error()),
         None => ("● connecting", style.warning()),
@@ -162,7 +176,7 @@ fn status_line(
         spans.push(Span::styled(text, style.accent()));
         spans.push(Span::styled(" · ", dim));
     }
-    if let Some(notice) = state.notice_of(im_app::view::ViewId::MAIN) {
+    if let Some(notice) = notice {
         let tone =
             if notice.error { style.error() } else { style.accent() };
         let text = match notice.hint {
@@ -190,10 +204,13 @@ fn status_line(
             .map_or_else(|| "no name".to_owned(), clean_text),
         _ => state.snapshot.own_label.clone(),
     };
+    if !own.is_empty() {
+        spans.push(Span::styled(format!("{own} · "), dim));
+    }
     let hints = if width >= WIDE_STATUS {
-        format!("{own} · ^O chats · Alt-Up select · / commands")
+        "^O chats · Alt-Up select · / commands"
     } else {
-        format!("{own} · / commands")
+        "/ commands"
     };
     spans.push(Span::styled(hints, dim));
     Line::from(spans)
@@ -246,6 +263,7 @@ fn suggestion_lines(
 fn draw_composer(
     frame: &mut Frame,
     area: Rect,
+    state: &AppState,
     ui: &UiState,
     inner_width: u16,
 ) {
@@ -283,6 +301,20 @@ fn draw_composer(
             ])
         })
         .collect();
+    // the line takes only commands in a chat of a backup, and on a
+    // device whose person came back on another one
+    let restored = state.active_chat().is_some_and(|chat| chat.restored);
+    let closed = state
+        .closed_text()
+        .or_else(|| restored.then_some("Only to read"))
+        .filter(|_| ui.composer.text().is_empty());
+    let lines = match closed {
+        Some(text) => vec![Line::styled(
+            format!(" ›  {text} · / for commands"),
+            style.dim(),
+        )],
+        None => lines,
+    };
     frame.render_widget(Paragraph::new(lines), inner);
     frame.set_cursor_position(Position::new(
         inner.x + 3 + column,
@@ -351,6 +383,9 @@ pub(super) fn draw_main(
     });
     let connection = im_app::sync_status::summary(state);
     let mut sync = vec![format!("{connection} · /status")];
+    if let Some(back) = recovery::return_status(&state.snapshot) {
+        sync.push(format!("{back} · /restore"));
+    }
     if let Some(history) = im_app::sync_status::history_line(state) {
         sync.push(history);
     }
@@ -363,15 +398,50 @@ pub(super) fn draw_main(
         })
         .sum();
     let confirm = confirm_lines(state, area.width);
+    let room = usize::from(area.width.saturating_sub(2)).max(1);
+    // the request for the old words stays until it is done
+    let mut notes = Vec::new();
+    if state.backup.words_needed {
+        let text = format!("{}. /backup words", recovery::WORDS_NEEDED);
+        notes.extend(wrap(&text, room));
+    }
+    let line = state.active_chat().and_then(recovery::return_line);
+    let line = line.map(|line| wrap(&line, room)).unwrap_or_default();
+    // the line of the chat has a row under each other note
+    notes.truncate(MAX_NOTES - line.len().min(1));
+    notes.extend(line);
+    notes.truncate(MAX_NOTES);
+    let notes: Vec<Line> = notes
+        .into_iter()
+        .map(|row| Line::styled(format!(" {row}"), style.warning()))
+        .collect();
+    // a notice shows in full, or its text ends early and its hint stays
+    let most = MAX_NOTICE.max(usize::from(area.height / 3));
+    let mut notice = state.notice_of(ViewId::MAIN).cloned();
+    let mut status_rows = 1;
+    while let Some(shown) = &mut notice {
+        let status =
+            status_line(state, Some(shown), style, area.width, &ui.feed);
+        let text: String =
+            status.spans.iter().map(|one| one.content.as_ref()).collect();
+        status_rows = wrap(&text, room).len().max(1);
+        let words = shown.text.trim_end_matches('…');
+        let Some((rest, _)) = words.rsplit_once(' ') else { break };
+        if status_rows <= most {
+            break;
+        }
+        shown.text = format!("{rest}…");
+    }
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(sync_height.min(4) as u16),
         Constraint::Length(u16::from(warning.is_some())),
+        Constraint::Length(notes.len() as u16),
         Constraint::Min(1),
         Constraint::Length(confirm.len() as u16),
         Constraint::Length(composer_rows + 2),
         Constraint::Length(shown.len() as u16),
-        Constraint::Length(1),
+        Constraint::Length(status_rows.min(most) as u16),
     ])
     .split(area);
     frame.render_widget(
@@ -391,6 +461,8 @@ pub(super) fn draw_main(
             chunks[2],
         );
     }
+    frame.render_widget(Paragraph::new(notes), chunks[3]);
+    let chunks = &chunks[1..];
     feed::draw(frame, chunks[3], state, ui);
     frame.render_widget(
         Paragraph::new(confirm).style(style.warning()),
@@ -409,11 +481,15 @@ pub(super) fn draw_main(
             inner,
         );
     } else {
-        draw_composer(frame, chunks[4], ui, inner_width);
+        draw_composer(frame, chunks[4], state, ui, inner_width);
     }
     frame.render_widget(Paragraph::new(shown), chunks[5]);
-    frame.render_widget(
-        Paragraph::new(status_line(state, style, area.width, &ui.feed)),
-        chunks[6],
-    );
+    // the feed set its position now
+    let shown = notice.as_ref();
+    let status = status_line(state, shown, style, area.width, &ui.feed);
+    let mut status = Paragraph::new(status);
+    if shown.is_some() {
+        status = status.wrap(Wrap { trim: false });
+    }
+    frame.render_widget(status, chunks[6]);
 }

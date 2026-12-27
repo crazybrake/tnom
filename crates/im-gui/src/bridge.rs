@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 pub struct Bridge {
     pub preferences: Option<crate::model::preferences::PreferenceWriter>,
     pub native_settings_visible: bool,
+    /// The phone opens Settings at the page "Backup".
+    pub backup_requested: bool,
     pub session: Session,
     pub platform: Option<std::sync::Arc<dyn crate::platform::Platform>>,
     /// The names of the actions that the views performed.
@@ -33,6 +35,7 @@ impl Bridge {
         session.state.set_auto_select(ViewId::MAIN, false);
         Ok(Self {
             native_settings_visible: false,
+            backup_requested: false,
             preferences,
             session,
             platform: None,

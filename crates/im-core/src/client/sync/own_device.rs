@@ -28,6 +28,9 @@ fn state(chat: Chat) -> State {
         outbox: Vec::new(),
         last_chat: None,
         code_warning: true,
+        returning: Vec::new(),
+        replaced_at: None,
+        kept: Vec::new(),
         own: None,
     }
 }
@@ -296,6 +299,7 @@ fn an_own_commit_that_adds_a_device_counts_it() -> Result<()> {
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        returned: None,
         title: None,
     });
     let mut st = state(chat);
@@ -355,8 +359,214 @@ fn a_joiner_counts_the_devices_that_exist() -> Result<()> {
             (&d_id, &d_id),
         )
     })?;
-    assert!(joined);
+    assert!(joined.is_some());
     assert_eq!(chat.devices_of(&t.b.id), 2);
     assert_eq!(chat.devices_of(&t.c.id), 1);
+    Ok(())
+}
+
+/// The person of `a` comes back by a commit of the leaf `helper`.
+fn return_of_a(
+    a: &mut Vault,
+    a_key: &Token,
+    b: &mut Vault,
+    helper: &Token,
+    gid: &[u8],
+) -> Result<Vec<u8>> {
+    use crate::group::device::{sign_numbered, LinkKind, Numbered};
+    let root = a.transaction(|conn| Ok(direct::signer_of(conn, a_key)))?;
+    let numbered = Numbered { number: 1, kind: LinkKind::Return };
+    let (_, package) = direct::device_package_with(|id| {
+        sign_numbered(&root, gid, id, numbered).map(Some)
+    })?;
+    b.transaction(|conn| {
+        let signer = direct::signer_of(conn, helper);
+        let made = crate::chat_crypto::bring_back(
+            conn,
+            gid,
+            &signer,
+            package,
+            usize::MAX,
+        )?;
+        Ok(made.commit)
+    })
+}
+
+/// Stages a rekey of the own leaf as the pending commit, which the log
+/// has at `seq`.
+fn stage_own(
+    vault: &mut Vault,
+    chat: &mut Chat,
+    key: &Token,
+    seq: u64,
+) -> Result<Vec<u8>> {
+    let gid = chat.group.clone().unwrap();
+    let commit = vault.transaction(|conn| {
+        let signer = direct::signer_of(conn, key);
+        let made = crate::chat_crypto::rekey_leaf(
+            conn, &gid, &signer, &signer, None,
+        )?;
+        Ok(made.0)
+    })?;
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit.clone())?,
+        seq: Some(seq),
+        welcome: None,
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+        device: None,
+        rekey: None,
+        returned: None,
+        title: None,
+    });
+    chat.note_own_record(seq);
+    Ok(commit)
+}
+
+/// The old leaf skips the return, and its own commit that lost the
+/// epoch does not merge when its record comes.
+fn skips_the_return(
+    vault: &mut Vault,
+    chat: Chat,
+    commits: [Vec<u8>; 2],
+) -> Result<State> {
+    let gid = chat.group.clone().unwrap();
+    let mut st = state(chat);
+    let look = |vault: &mut Vault| {
+        vault.transaction(|conn| {
+            let waits = crate::chat_crypto::pending_commit(conn, &gid)?;
+            Ok((crate::chat_crypto::epoch(conn, &gid)?, waits))
+        })
+    };
+    let (epoch, waits) = look(vault)?;
+    assert!(waits);
+    let [back, own] = commits;
+    feed(vault, &mut st, 3, back)?;
+    assert!(st.chats[0].pending_commit.is_none());
+    assert_eq!(look(vault)?, (epoch, false));
+    feed(vault, &mut st, 4, own)?;
+    assert_eq!(look(vault)?, (epoch, false));
+    let chat = &st.chats[0];
+    assert!(chat.lost && chat.replaced);
+    assert!(chat.messages.iter().next().is_none());
+    Ok(st)
+}
+
+#[test]
+fn a_return_drops_the_own_commit_in_a_direct_chat() -> Result<()> {
+    let mut p = direct::pair()?;
+    let (a_key, b_key, gid) =
+        (p.a_key.clone(), p.b_key.clone(), p.gid.clone());
+    // the own rekey needs the device capability
+    let (_a2, commit) =
+        direct::device_of(&mut p.a, &a_key, &a_key, &b_key, &gid)?;
+    p.b.transaction(|conn| {
+        crate::chat_crypto::open(
+            conn, &gid, &b_key, &a_key, &a_key, &commit,
+        )
+    })?;
+    let back = return_of_a(&mut p.a, &a_key, &mut p.b, &b_key, &gid)?;
+    let mut chat = direct_chat(&p);
+    let own = stage_own(&mut p.a, &mut chat, &a_key, 4)?;
+    skips_the_return(&mut p.a, chat, [back, own])?;
+    Ok(())
+}
+
+#[test]
+fn a_return_drops_the_own_commit_in_a_group() -> Result<()> {
+    for departing in [false, true] {
+        let mut t = trio::trio()?;
+        let gid = t.gid.clone();
+        let (a_key, b_key) = (t.a.id.0.clone(), t.b.id.0.clone());
+        let (_a2, commit) = trio::device_of(&mut t.a, &gid)?;
+        t.b.vault.transaction(|conn| {
+            crate::chat_crypto::open_group(conn, &gid, &commit, true)
+        })?;
+        let back = return_of_a(
+            &mut t.a.vault,
+            &a_key,
+            &mut t.b.vault,
+            &b_key,
+            &gid,
+        )?;
+        let mut chat = group_chat(&mut t)?;
+        chat.departing = departing;
+        let own = stage_own(&mut t.a.vault, &mut chat, &a_key, 4)?;
+        let st = skips_the_return(&mut t.a.vault, chat, [back, own])?;
+        // a departing chat is at its end, and `depart` deletes it
+        let closed = matches!(st.chats[0].stage, Stage::Closed);
+        assert_eq!(closed, departing);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_own_commit_with_a_lost_reply_merges_one_time() -> Result<()> {
+    let mut p = direct::pair()?;
+    let mut chat = direct_chat(&p);
+    let (_a2, package) =
+        direct::device_package(
+            Some(&p.a.transaction(|conn| {
+                Ok(direct::signer_of(conn, &p.a_key))
+            })?),
+            &p.gid,
+        )?;
+    let commit = p.a.transaction(|conn| {
+        let signer = direct::signer_of(conn, &p.a_key);
+        let made = crate::chat_crypto::change_devices(
+            conn,
+            &p.gid,
+            &signer,
+            &p.a_key,
+            &p.b_key,
+            &[package],
+            &[],
+        )?;
+        Ok(made.0)
+    })?;
+    chat.pending_commit = Some(PendingCommit {
+        commit: Blob::new(commit.clone())?,
+        seq: None,
+        welcome: None,
+        replies: Vec::new(),
+        access: Vec::new(),
+        close: Vec::new(),
+        user: false,
+        rotated: false,
+        exclude: Vec::new(),
+        leaving: Some(Vec::new()),
+        device: None,
+        rekey: None,
+        returned: None,
+        title: None,
+    });
+    let mut st = state(chat);
+    // another record is not the pending commit
+    let mut other = commit.clone();
+    *other.last_mut().unwrap() ^= 1;
+    feed(&mut p.a, &mut st, 3, other)?;
+    assert!(st.chats[0].pending_commit.is_some());
+    let gid = p.gid.clone();
+    let waits = |vault: &mut Vault| {
+        vault.transaction(|conn| {
+            crate::chat_crypto::pending_commit(conn, &gid)
+        })
+    };
+    assert!(waits(&mut p.a)?);
+    feed(&mut p.a, &mut st, 4, commit.clone())?;
+    assert!(st.chats[0].pending_commit.is_none());
+    assert!(!waits(&mut p.a)?);
+    // a second copy, and one with a number that is known by now
+    st.chats[0].own_records.push(6);
+    for seq in [5, 6] {
+        feed(&mut p.a, &mut st, seq, commit.clone())?;
+    }
+    assert_eq!(st.chats[0].devices_of(&st.chats[0].own), 2);
+    assert!(st.chats[0].pending_commit.is_none());
     Ok(())
 }

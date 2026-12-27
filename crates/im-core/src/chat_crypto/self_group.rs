@@ -86,8 +86,10 @@ pub(crate) fn create_self(
         state.primary == own && state.leaves() == BTreeSet::from([own]),
         "invalid self state"
     );
+    let gid = crate::vault::random_bytes::<32>()?.to_vec();
     new_group(
         conn,
+        gid,
         signer,
         credential,
         self_capabilities(),

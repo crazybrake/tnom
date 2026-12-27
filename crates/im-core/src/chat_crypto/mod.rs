@@ -1,7 +1,7 @@
 use crate::{
     group::{
         check, device, extension, new_identity, Change, GroupKind,
-        GroupState, MemberId,
+        GroupState, MemberId, RuleError,
     },
     mls::Provider,
     vault::random_bytes,
@@ -10,6 +10,7 @@ use anyhow::{anyhow, ensure, Result};
 use im_wire::{Fixed, Token, MAX_ENVELOPE};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::storage::StorageProvider as _;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -20,24 +21,27 @@ const SUITE: Ciphersuite =
 /// A text sealed just before a commit still opens after it.
 const MAX_PAST_EPOCHS: usize = 4;
 
+mod bring_back;
+use bring_back::{judge_return, links_after};
 mod group;
 // The client link flow comes in a later task.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod self_group;
 
+pub(crate) use bring_back::{bring_back, return_leaf, ReplacedByReturn};
 #[cfg(feature = "test-hooks")]
 pub(crate) use group::only_first_leave;
 #[cfg(test)]
-pub(crate) use group::seal_to_member;
-#[cfg(test)]
 pub(crate) use group::tests as group_tests;
 pub(crate) use group::{
-    commit, commit_proposals, departure, epoch, join_group, keep_signer,
+    commit, commit_proposals, departure, epoch, join_as, keep_signer,
     leaf_map, leave_all, open_from_group, open_group,
     own_name_legacy_matches, own_name_revision, own_names, raw_private,
     root_signer, seal_to_leaf, update_group_capabilities, Departure,
-    Opened, Plan, RuleBroken,
+    JoinedGroup, Opened, Plan, RuleBroken,
 };
+#[cfg(test)]
+pub(crate) use group::{join_group, seal_to_member};
 
 pub(crate) struct KeyChange {
     pub candidate: Token,
@@ -67,6 +71,19 @@ impl fmt::Display for PendingEpoch {
 }
 
 impl std::error::Error for PendingEpoch {}
+
+/// The keys of the group do not open a record of an epoch that it has.
+/// A repeated record gives another error: its keys were right.
+#[derive(Debug)]
+pub(crate) struct OtherKeys;
+
+impl fmt::Display for OtherKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("sealed with other keys")
+    }
+}
+
+impl std::error::Error for OtherKeys {}
 
 /// A valid commit takes the own leaf from the chat, and the own person
 /// stays. The group stays in its epoch.
@@ -105,21 +122,34 @@ fn member_key(credential: &Credential, signature: &[u8]) -> Result<Token> {
     Ok(Fixed(signature.try_into().map_err(|_| invalid())?))
 }
 
-/// The root of each leaf of a group, by leaf key. A leaf with a bad
+/// The link of each leaf, by leaf key.
+type Links = BTreeMap<MemberId, device::LeafLink>;
+
+/// The link of each leaf of a group, by leaf key. A leaf with a bad
 /// device link is an error, so that its commit or welcome is refused.
-pub(super) fn leaf_roots(
-    group: &MlsGroup,
-) -> Result<BTreeMap<MemberId, MemberId>> {
+fn group_links(group: &MlsGroup) -> Result<Links> {
     let gid = group.group_id().as_slice();
-    let mut roots = BTreeMap::new();
+    let mut links = BTreeMap::new();
     for member in group.members() {
         let leaf =
             group.public_group().leaf(member.index).ok_or_else(invalid)?;
-        let root = device::root_of(leaf, gid).map_err(|_| invalid())?;
+        let link = device::link_of(leaf, gid).map_err(|_| invalid())?;
         let key = member_key(&member.credential, &member.signature_key)?;
-        roots.insert(MemberId(key), root);
+        links.insert(MemberId(key), link);
     }
-    Ok(roots)
+    Ok(links)
+}
+
+/// The root of each leaf of a group, by leaf key.
+pub(super) fn leaf_roots(
+    group: &MlsGroup,
+) -> Result<BTreeMap<MemberId, MemberId>> {
+    Ok(bring_back::roots(&group_links(group)?))
+}
+
+/// The link of each leaf of a stored group. It checks every link.
+pub(crate) fn leaf_links(conn: &Connection, gid: &[u8]) -> Result<Links> {
+    group_links(&load(conn, gid)?)
 }
 
 /// The root of one sender, from the link of its leaf. The tree of the
@@ -231,6 +261,63 @@ pub(crate) fn key_package(
         .clone())
 }
 
+/// The reference of a key package: the name of its private keys.
+pub(crate) fn package_ref(
+    conn: &Connection,
+    package: &KeyPackage,
+) -> Result<KeyPackageRef> {
+    Ok(package.hash_ref(Provider::new(conn).crypto())?)
+}
+
+/// The private keys of a key package. A join deletes them, so a caller
+/// that can need the package again writes them back.
+pub(crate) fn package_keys(
+    conn: &Connection,
+    name: &KeyPackageRef,
+) -> Result<Option<KeyPackageBundle>> {
+    Ok(Provider::new(conn).storage().key_package(name)?)
+}
+
+pub(crate) fn keep_package(
+    conn: &Connection,
+    name: &KeyPackageRef,
+    keys: &KeyPackageBundle,
+) -> Result<()> {
+    Provider::new(conn).storage().write_key_package(name, keys)?;
+    Ok(())
+}
+
+pub(crate) fn forget_package(
+    conn: &Connection,
+    name: &KeyPackageRef,
+) -> Result<()> {
+    Provider::new(conn).storage().delete_key_package(name)?;
+    Ok(())
+}
+
+/// Whether these bytes are a private message of the group that a leaf
+/// can open after a join in the epoch `from`. A commit of an epoch that
+/// is over lost to another one, so it is not.
+pub(crate) fn can_open(
+    conn: &Connection,
+    gid: &[u8],
+    from: u64,
+    bytes: &[u8],
+) -> Result<bool> {
+    let message = parse(bytes).and_then(|message| {
+        message.try_into_protocol_message().map_err(|_| invalid())
+    });
+    let Ok(message @ ProtocolMessage::PrivateMessage(_)) = message else {
+        return Ok(false);
+    };
+    if message.group_id().as_slice() != gid {
+        return Ok(false);
+    }
+    let commit = message.content_type() == ContentType::Commit;
+    let first = if commit { from.max(epoch(conn, gid)?) } else { from };
+    Ok(message.epoch().as_u64() >= first)
+}
+
 /// Creates a group with one member and the group state.
 pub(crate) fn create_group(
     conn: &Connection,
@@ -240,6 +327,7 @@ pub(crate) fn create_group(
 ) -> Result<Vec<u8>> {
     new_group(
         conn,
+        random_bytes::<32>()?.to_vec(),
         signer,
         credential,
         leaf_capabilities(),
@@ -247,17 +335,32 @@ pub(crate) fn create_group(
     )
 }
 
-/// Creates a group with one leaf, a new random ID, and these context
+/// The same with the ID of another group, as a bad member can do it.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn create_group_as(
+    conn: &Connection,
+    gid: &[u8],
+    signer: &SignatureKeyPair,
+    credential: CredentialWithKey,
+    state: &GroupState,
+) -> Result<Vec<u8>> {
+    let extensions = extension::context_extensions(state, false)?;
+    let capabilities = leaf_capabilities();
+    let gid = gid.to_vec();
+    new_group(conn, gid, signer, credential, capabilities, extensions)
+}
+
+/// Creates a group with one leaf, this ID, and these context
 /// extensions.
 fn new_group(
     conn: &Connection,
+    gid: Vec<u8>,
     signer: &SignatureKeyPair,
     credential: CredentialWithKey,
     capabilities: Capabilities,
     extensions: Extensions<GroupContext>,
 ) -> Result<Vec<u8>> {
     let provider = Provider::new(conn);
-    let gid = random_bytes::<32>()?.to_vec();
     let config =
         MlsGroupCreateConfig::builder()
             .ciphersuite(SUITE)
@@ -521,7 +624,7 @@ pub(crate) fn open(
     ciphertext: &[u8],
 ) -> Result<Option<(Vec<u8>, MemberId)>> {
     Ok(open_devices(conn, gid, own, peer, creator, ciphertext)?
-        .0
+        .text
         .map(|(body, from, _)| (body, from)))
 }
 
@@ -529,8 +632,17 @@ pub(crate) fn open(
 /// device.
 pub(crate) type OpenedText = (Vec<u8>, MemberId, MemberId);
 
+/// What a record of a direct chat gives: a text, or the changes of a
+/// merged commit.
+pub(crate) struct OpenedDirect {
+    pub text: Option<OpenedText>,
+    pub devices: Vec<device::DeviceChange>,
+    /// The person that came back by a return in this commit.
+    pub returned: Option<MemberId>,
+}
+
 /// Like `open`, and also returns the leaf of the sending device and
-/// the device changes of a merged commit.
+/// the changes of a merged commit.
 pub(crate) fn open_devices(
     conn: &Connection,
     gid: &[u8],
@@ -538,7 +650,7 @@ pub(crate) fn open_devices(
     peer: &Token,
     creator: &Token,
     ciphertext: &[u8],
-) -> Result<(Option<OpenedText>, Vec<device::DeviceChange>)> {
+) -> Result<OpenedDirect> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let members: Vec<_> = group.members().collect();
@@ -550,14 +662,13 @@ pub(crate) fn open_devices(
     }
     // Only a commit changes the tree, so only a commit needs all roots.
     let before = if matches!(message.content_type(), ContentType::Commit) {
-        let before = leaf_roots(&group)?;
-        roster(&before, own, peer)?;
+        let before = group_links(&group)?;
+        roster(&bring_back::roots(&before), own, peer)?;
         // MLS can put a later leaf in the slot of the creator leaf, so
         // the creator is a person of the chat, not leaf 0.
         let local = group.own_leaf_node().ok_or_else(invalid)?;
-        if before.get(&leaf_id(local)?).map(|root| &root.0) != Some(own) {
-            return Err(invalid());
-        }
+        let local = before.get(&leaf_id(local)?);
+        ensure!(local.is_some_and(|l| l.root.0 == *own), invalid());
         Some(before)
     } else {
         None
@@ -569,13 +680,9 @@ pub(crate) fn open_devices(
     if message.epoch().as_u64() > group.epoch().as_u64() {
         return Err(PendingEpoch.into());
     }
-    let processed =
-        group.process_message(&provider, message).map_err(|error| {
-            match error {
-                ProcessMessageError::StorageError(error) => error.into(),
-                _ => invalid(),
-            }
-        })?;
+    let processed = group
+        .process_message(&provider, message)
+        .map_err(group::process_error)?;
     let sender = pinned(&members, processed.sender())?;
     // A device sends as its root.
     let from = sender_root(&group, sender)?;
@@ -592,18 +699,43 @@ pub(crate) fn open_devices(
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(message) => {
             let leaf = leaf_of(sender)?;
-            Ok((Some((message.into_bytes(), from, leaf)), Vec::new()))
+            Ok(OpenedDirect {
+                text: Some((message.into_bytes(), from, leaf)),
+                devices: Vec::new(),
+                returned: None,
+            })
         }
         ProcessedMessageContent::StagedCommitMessage(staged) => {
-            // Only an own device can take the own leaf: it removes a
-            // device of the own person.
+            let before = before.as_ref().ok_or_else(invalid)?;
+            let after = links_after(&group, before, &staged)?;
+            let back = judge_return(
+                &group,
+                before,
+                &after,
+                sender.index,
+                &staged,
+            )
+            .map_err(|_| invalid())?;
+            if let Some(back) = back {
+                roster(&bring_back::roots(&after), own, peer)?;
+                if staged.self_removed() {
+                    return Err(ReplacedByReturn(back.leaf).into());
+                }
+                group.merge_staged_commit(&provider, *staged)?;
+                return Ok(OpenedDirect {
+                    text: None,
+                    devices: back.devices,
+                    returned: Some(back.root),
+                });
+            }
+            // Else only an own device can take the own leaf: it removes
+            // a device of the own person.
             if staged.self_removed() && from.0 != *own {
                 return Err(invalid());
             }
             let updates = staged.queued_proposals().all(|proposal| {
                 matches!(proposal.proposal(), Proposal::Update(_))
             });
-            let before = before.as_ref().ok_or_else(invalid)?;
             let old = group.public_group().leaf(sender.index);
             // Each person may give its leaf the capabilities of this
             // version.
@@ -615,17 +747,15 @@ pub(crate) fn open_devices(
             let mut devices = Vec::new();
             if (from.0 != *creator || !updates || rekey) && !capabilities {
                 devices = device_commit(
-                    &group, &members, before, sender, &staged, rekey,
+                    &group, before, &after, sender, &staged, rekey,
                 )?;
             }
             if let Some(leaf) = staged.update_path_leaf_node() {
                 if !rekey {
                     changed(leaf, sender)?;
                 }
-                // An update keeps the root, so a device cannot drop its
-                // link and become a new person.
-                let root = device::root_of(leaf, gid).ok();
-                ensure!(root.as_ref() == Some(&from), invalid());
+                let link = before.get(&leaf_of(sender)?);
+                ensure!(keeps_link(link, leaf, gid, rekey), invalid());
             }
             for update in staged.update_proposals() {
                 let member = pinned(&members, update.sender())?;
@@ -635,7 +765,7 @@ pub(crate) fn open_devices(
                 return Err(SelfRemoved.into());
             }
             group.merge_staged_commit(&provider, *staged)?;
-            Ok((None, devices))
+            Ok(OpenedDirect { text: None, devices, returned: None })
         }
         ProcessedMessageContent::ProposalMessage(proposal) => {
             let Proposal::Update(update) = proposal.proposal() else {
@@ -650,44 +780,50 @@ pub(crate) fn open_devices(
     }
 }
 
+/// Whether the new leaf `new` of a committer has a legal link after the
+/// link `old`. An update keeps the link, so a device cannot drop it and
+/// become a new person. A rekey makes a new link to the same root: it
+/// has the kind `device`, and its number is not lower. So a leaf that
+/// came by a return is a normal device leaf after its rekey, and the
+/// used return link still has no higher number than the leaf.
+fn keeps_link(
+    old: Option<&device::LeafLink>,
+    new: &LeafNode,
+    gid: &[u8],
+    rekey: bool,
+) -> bool {
+    let (Some(old), Ok(new)) = (old, device::link_of(new, gid)) else {
+        return false;
+    };
+    if rekey {
+        new.root == old.root && !new.returns && new.number >= old.number
+    } else {
+        new == *old
+    }
+}
+
 /// Checks a commit of a direct chat that only adds or removes leaves
-/// of the root of its sender. The two persons must stay.
+/// of the root of its sender. The two persons must stay. The maps are
+/// the links before and after its adds and removals.
 fn device_commit(
     group: &MlsGroup,
-    members: &[Member],
-    before: &BTreeMap<MemberId, MemberId>,
+    before: &Links,
+    after: &Links,
     sender: &Member,
     staged: &StagedCommit,
     rekey: bool,
 ) -> Result<Vec<device::DeviceChange>> {
-    let gid = group.group_id().as_slice();
-    let committer = before
-        .get(&MemberId(member_key(
-            &sender.credential,
-            &sender.signature_key,
-        )?))
-        .ok_or_else(invalid)?;
-    let mut after = before.clone();
+    let before = &bring_back::roots(before);
+    let mut after = bring_back::roots(after);
+    let committer = before.get(&leaf_of(sender)?).ok_or_else(invalid)?;
     for queued in staged.queued_proposals() {
         if queued.sender() != &Sender::Member(sender.index) {
             return Err(invalid());
         }
         match queued.proposal() {
-            Proposal::Add(add) => {
-                let leaf = add.key_package().leaf_node();
-                let root =
-                    device::root_of(leaf, gid).map_err(|_| invalid())?;
-                after.insert(leaf_id(leaf)?, root);
-            }
-            Proposal::Remove(remove) => {
-                let target =
-                    pinned(members, &Sender::Member(remove.removed()))?;
-                after.remove(&MemberId(member_key(
-                    &target.credential,
-                    &target.signature_key,
-                )?));
-            }
-            Proposal::GroupContextExtensions(_) => {}
+            Proposal::Add(_)
+            | Proposal::Remove(_)
+            | Proposal::GroupContextExtensions(_) => {}
             _ => return Err(invalid()),
         }
     }
@@ -724,6 +860,8 @@ fn device_commit(
         devices: &roster.devices,
         most_devices: roster.most_devices,
         leaves: roster.leaves,
+        // `judge_return` found no return link
+        returned: None,
     })
     .map_err(|_| invalid())?;
     // A rekey keeps the devices of the person: it shows no change.
@@ -754,8 +892,11 @@ pub(crate) fn change_devices(
     for package in adds {
         ensure!(package.ciphersuite() == SUITE, invalid());
         let leaf = package.leaf_node();
-        let root = device::root_of(leaf, gid).map_err(|_| invalid())?;
-        after.insert(leaf_id(leaf)?, root);
+        let link = device::link_of(leaf, gid).map_err(|_| invalid())?;
+        // Only `bring_back` makes a commit with a return link.
+        ensure!(!link.returns, RuleBroken(RuleError::Return));
+        let old = after.insert(leaf_id(leaf)?, link.root);
+        ensure!(old.is_none(), invalid());
     }
     let mut removals = Vec::new();
     for member in group.members() {
@@ -784,6 +925,7 @@ pub(crate) fn change_devices(
         devices: &roster.devices,
         most_devices: roster.most_devices,
         leaves: roster.leaves,
+        returned: None,
     })
     .map_err(RuleBroken)?;
     // The first device makes MLS refuse key packages of old clients.
@@ -909,22 +1051,26 @@ pub(super) fn capabilities_only(
         })
 }
 
-/// Gives the own leaf a new key with a link to `root`, in one pending
-/// commit with no proposals. Other leaf fields stay. Returns the commit
-/// and the new leaf.
+/// Gives the own leaf a new key with a device link to `root`, in one
+/// pending commit with no proposals. The link has `number`, or version 1
+/// with none; it must not be lower than the number of the leaf. Other
+/// leaf fields stay. Returns the commit and the new leaf.
 pub(crate) fn rekey_leaf(
     conn: &Connection,
     gid: &[u8],
     signer: &SignatureKeyPair,
     root: &SignatureKeyPair,
+    number: Option<u64>,
 ) -> Result<(Vec<u8>, MemberId)> {
     let provider = Provider::new(conn);
     let mut group = load(conn, gid)?;
     let leaf = group.own_leaf_node().ok_or_else(invalid)?.clone();
     let root_id =
         MemberId(Fixed(root.public().try_into().map_err(|_| invalid())?));
+    let old = device::link_of(&leaf, gid).map_err(|_| invalid())?;
     ensure!(
-        device::root_of(&leaf, gid).ok() == Some(root_id)
+        old.root == root_id
+            && number.unwrap_or(0) >= old.number
             && group::devices_on(&group),
         invalid()
     );
@@ -935,7 +1081,7 @@ pub(crate) fn rekey_leaf(
         "pending proposals block the rekey"
     );
     let (new_signer, credential, id) = new_identity(conn)?;
-    let link = device::sign_link(root, gid, &id)?;
+    let link = device::sign_device(root, gid, &id, number)?;
     let mut list: Vec<_> = leaf
         .extensions()
         .iter()

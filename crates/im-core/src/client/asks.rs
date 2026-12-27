@@ -511,7 +511,10 @@ fn writes(chat: &Chat) -> bool {
 fn not_lost(state: &State, index: usize) -> Result<()> {
     ensure!(
         !state.chats[index].lost,
-        ClientProblem(super::transfer::lost_problem(state))
+        ClientProblem(super::transfer::lost_problem(
+            state,
+            &state.chats[index]
+        ))
     );
     Ok(())
 }

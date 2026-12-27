@@ -161,15 +161,23 @@ impl NativeParticipant {
             "",
             None,
         ));
+        let count = format!(
+            "{} members · {}",
+            chat.members.len(),
+            chat.role.map(role_label).unwrap_or("member")
+        );
+        let line = im_app::recovery::return_line(chat);
+        let detail = match &line {
+            Some(line) => format!("{line}\n{count}"),
+            None => count,
+        };
         let mut sections = vec![
             section(
                 "",
                 vec![json!({
                     "code": 0,
                     "title": im_app::text::clean_text(&chat.label),
-                    "detail": format!("{} members · {}",
-                        chat.members.len(),
-                        chat.role.map(role_label).unwrap_or("member")),
+                    "detail": detail,
                     "header": true,
                 })],
             ),
@@ -259,16 +267,19 @@ impl NativeParticipant {
                 )],
             ));
         }
+        let leave = if chat.restored {
+            "Delete from this device"
+        } else {
+            "Leave group"
+        };
         let leave_reason =
             phone_leave_block(chat).or(busy).or_else(|| {
                 state
                     .leave_pending(&chat.id)
                     .then_some("Leaving the group")
             });
-        sections.push(section(
-            "",
-            vec![row(55, "Leave group", "", "", leave_reason)],
-        ));
+        sections
+            .push(section("", vec![row(55, leave, "", "", leave_reason)]));
         let mut cache = group.members.borrow_mut();
         if cache.as_ref().is_none_or(|(at, _)| *at != gen) {
             *cache = Some((gen, member_rows(chat)));
@@ -359,7 +370,8 @@ impl NativeParticipant {
             Panel::Invitation(code) => Some(code.as_str()),
             _ => None,
         };
-        let data = json!({"sections": sections, "members": members,
+        let data = json!({"return_line": line,
+            "sections": sections, "members": members,
             "invites": invites, "requests": requests,
             "rights": [section("Admin rights", rights)],
             "title": chat.title, "own_name": chat.own_name,
@@ -369,10 +381,18 @@ impl NativeParticipant {
             "invitation": invitation, "busy": state.action_pending(),
             "notice": crate::views::composer::error_notice(state,
                 self.view),
-            "leave_message": format!("You stop getting the messages of \
-                this group. To come back, you need a new invitation.{}",
-                im_app::onboard::all_devices_note(
-                    &state.snapshot.devices)),
+            "leave_title": if chat.restored { "Delete the old messages?" }
+                else { "Leave group?" },
+            "leave_action": if chat.restored { "Delete" }
+                else { "Leave" },
+            "leave_message": if chat.restored {
+                im_app::state::restored_goes(chat).to_owned()
+            } else {
+                format!("You stop getting the messages of this group. To \
+                    come back, you need a new invitation.{}",
+                    im_app::onboard::all_devices_note(
+                        &state.snapshot.devices))
+            },
         });
         let mut result = self
             .member

@@ -1,3 +1,4 @@
+use super::forms::wrap;
 use super::frame::fit;
 use super::{Style, UiState, VerifyView};
 use crate::{cell_width, verification_visible, wrap_text};
@@ -388,7 +389,6 @@ fn draw_status(
     state: &AppState,
     ui: &mut UiState,
 ) {
-    let style = ui.style;
     let room = panel_width(area.width).saturating_sub(4) as usize;
     let mut lines = vec![
         plain(fit(&format!("Profile:  {}", state.path.display()), room)),
@@ -438,7 +438,19 @@ fn draw_status(
             wrap_text(&text, room.max(1))
         })
         .collect();
-    let inner = open_box(frame, area, "Status", rows.len() + 1, style);
+    scroll_panel(frame, area, "Status", &rows, ui);
+}
+
+/// A panel whose rows scroll when they do not fit.
+fn scroll_panel(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    rows: &[String],
+    ui: &mut UiState,
+) {
+    let style = ui.style;
+    let inner = open_box(frame, area, title, rows.len() + 1, style);
     let body = inner.height.saturating_sub(1) as usize;
     ui.panel_scroll = ui.panel_scroll.min(rows.len().saturating_sub(body));
     let shown: Vec<Line> = rows
@@ -455,6 +467,47 @@ fn draw_status(
         Paragraph::new("PgUp/PgDn scroll · Esc close").style(style.dim()),
         chunks[1],
     );
+}
+
+fn draw_guide(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    ui: &mut UiState,
+) {
+    let room = panel_width(area.width).saturating_sub(7) as usize;
+    let guide = state.guide();
+    let one = guide.lines.len() == 1;
+    let mut rows = Vec::new();
+    for (at, line) in guide.lines.iter().enumerate() {
+        for (part, row) in wrap(line, room).into_iter().enumerate() {
+            rows.push(match part {
+                _ if one => row,
+                0 => format!("{}. {row}", at + 1),
+                _ => format!("   {row}"),
+            });
+        }
+    }
+    scroll_panel(frame, area, guide.title, &rows, ui);
+}
+
+fn draw_backup(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    ui: &mut UiState,
+) {
+    let room = panel_width(area.width).saturating_sub(4) as usize;
+    let mut page = state.backup_page();
+    if state.backup.words_needed {
+        page.push("/backup words  takes the words".to_owned());
+    }
+    if state.snapshot.guide.is_some() {
+        page.push("/restore  shows what happens after a restore".into());
+    }
+    let rows: Vec<String> =
+        page.iter().flat_map(|line| wrap(line, room)).collect();
+    scroll_panel(frame, area, "Backup", &rows, ui);
 }
 
 /// The code that `y` copies: an invitation, or an open link code that
@@ -546,12 +599,21 @@ fn draw_devices(
                 TransferState::ReadOnly => {
                     "read only on this device".to_owned()
                 }
+                TransferState::Unproved => {
+                    "waits until another member writes".to_owned()
+                }
             };
             lines.push(plain(fit(
                 &format!("  {}: {text}", clean_text(&transfer.chat)),
                 room,
             )));
         }
+    }
+    if state.backup.words_needed {
+        lines.push(plain(""));
+        let text = im_app::recovery::WORDS_NEEDED;
+        lines.extend(wrap(text, room).into_iter().map(plain));
+        lines.push(plain("/backup words  takes the words"));
     }
     if let Some(text) = im_app::onboard::link_elsewhere(&snapshot.devices)
     {
@@ -615,7 +677,14 @@ pub(super) fn draw(
         Panel::Status => draw_status(frame, area, state, ui),
         Panel::Debug => draw_debug(frame, area, state, style),
         // The form view draws the hidden inputs.
-        Panel::Enroll | Panel::LinkPassword | Panel::RemovePassword => {}
+        Panel::Enroll
+        | Panel::LinkPassword
+        | Panel::RemovePassword
+        | Panel::RecoveryKey
+        | Panel::OldWords
+        | Panel::KeyLoss(_) => {}
+        Panel::Backup => draw_backup(frame, area, state, ui),
+        Panel::ReturnGuide => draw_guide(frame, area, state, ui),
         Panel::Devices => draw_devices(frame, area, state, style),
         Panel::Members | Panel::Requests | Panel::Invites => {
             draw_group_panel(frame, area, state, style);

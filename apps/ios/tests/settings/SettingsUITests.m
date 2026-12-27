@@ -14,6 +14,8 @@
         self.app.launchArguments = @[@"--slow-link"];
     if ([self.name containsString:@"JoinReturn"])
         self.app.launchArguments = @[@"--empty"];
+    if ([self.name containsString:@"OldWords"])
+        self.app.launchArguments = @[@"--old-words"];
     [self.app launch];
 }
 - (void)testSettingsNavigatesAndReturnsToThePreviousScreen {
@@ -53,6 +55,49 @@
 - (void)openDevices {
     [self.app.buttons[@"fixture-open-settings"] tap];
     [self.app.cells[@"settings-devices"] tap];
+}
+- (void)capture:(NSString *)name {
+    XCTAttachment *image = [XCTAttachment
+        attachmentWithScreenshot:XCUIScreen.mainScreen.screenshot];
+    image.name = name;
+    image.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:image];
+}
+- (void)testOldWordsAreAskedBeforeALoss {
+    [self openDevices];
+    XCUIElement *start = self.app.buttons[@"settings-backup-old"];
+    XCTAssertTrue([start waitForExistenceWithTimeout:5]);
+    [self capture:@"devices"];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    [self.app.cells[@"settings-backup"] tap];
+    XCUIElement *guide = self.app.cells[@"settings-backup-guide"];
+    XCTAssertTrue([guide waitForExistenceWithTimeout:5]);
+    [self capture:@"backup"];
+    [guide tap];
+    XCTAssertTrue([self.app.navigationBars[@"What happens now"]
+        waitForExistenceWithTimeout:5]);
+    [self capture:@"guide"];
+    [self.app.navigationBars.buttons.firstMatch tap];
+    XCTAssertTrue([start waitForExistenceWithTimeout:5]);
+    [start tap];
+    XCUIElement *field = self.app.textFields[@"settings-backup-words"];
+    XCTAssertTrue([field waitForExistenceWithTimeout:5]);
+    [field tap]; [field typeText:@"other words\n"];
+    XCTAssertTrue([self.app.staticTexts[@"Wrong word"]
+        waitForExistenceWithTimeout:5]);
+    XCTAssertEqualObjects(field.value, @"other words");
+    [self capture:@"old-words"];
+    [self.app.buttons[@"settings-backup-lost"] tap];
+    XCUIElement *lose = self.app.alerts.buttons[@"Make a new key"];
+    XCTAssertTrue([lose waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(self.app.alerts.staticTexts[
+        @"Three chats are lost"].exists);
+    [self capture:@"loss"];
+    [lose tap];
+    XCTAssertTrue([self.app.navigationBars[@"Recovery key"]
+        waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(self.app.staticTexts[@"Write the words down"].exists);
+    [self capture:@"new-words"];
 }
 - (void)testPasswordRetryShowsTheQRWithoutScrolling {
     [self openDevices];

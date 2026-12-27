@@ -480,7 +480,11 @@ NSString *ImInvitationSummary(NSString *code) {
 }
 - (void)confirmRow:(NSDictionary *)row {
     uint32_t code = [row[@"code"] unsignedIntValue];
-    NSString *title = code == 55 ? @"Leave group?" : @"Revoke invitation?";
+    NSString *title = code == 55
+        ? self.data[@"leave_title"] ?: @"Leave group?"
+        : @"Revoke invitation?";
+    NSString *action = code == 55
+        ? self.data[@"leave_action"] ?: @"Leave" : @"Revoke";
     NSString *message =
         code == 55 ? self.data[@"leave_message"] : row[@"detail"];
     UIAlertController *alert = [UIAlertController
@@ -494,9 +498,9 @@ NSString *ImInvitationSummary(NSString *code) {
     __weak ImGroupInfoPage *weakSelf = self;
     [alert
         addAction:[UIAlertAction
-                      actionWithTitle:code == 55 ? @"Leave" : @"Revoke"
+                      actionWithTitle:action
                                 style:UIAlertActionStyleDestructive
-                              handler:^(__unused UIAlertAction *action) {
+                              handler:^(__unused UIAlertAction *tapped) {
                                   ImGroupInfoPage *page = weakSelf;
                                   if (page)
                                       page.run(code,

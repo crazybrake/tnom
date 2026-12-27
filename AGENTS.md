@@ -170,6 +170,9 @@ do not read whole directories. read only the lines that the task needs.
 | verification code, symbols | [`crates/im-core/src/identity/`](crates/im-core/src/identity/) |
 | MLS and chat crypto | [`crates/im-core/src/mls.rs`](crates/im-core/src/mls.rs), [`chat_crypto/`](crates/im-core/src/chat_crypto/) |
 | group MLS: commits, leave | [`crates/im-core/src/chat_crypto/group.rs`](crates/im-core/src/chat_crypto/group.rs) |
+| return of a person: the commit and its check | [`crates/im-core/src/chat_crypto/bring_back.rs`](crates/im-core/src/chat_crypto/bring_back.rs) |
+| return of a person: the restored client | [`client/comeback.rs`](crates/im-core/src/client/comeback.rs) |
+| return of a person: request, wait, answer | [`client/bring_back.rs`](crates/im-core/src/client/bring_back.rs), [`client/return_record.rs`](crates/im-core/src/client/return_record.rs) |
 | client API | [`crates/im-core/src/client.rs`](crates/im-core/src/client.rs), [`state.rs`](crates/im-core/src/client/state.rs), [`sync.rs`](crates/im-core/src/client/sync.rs) |
 | client groups, invitations | [`crates/im-core/src/client/group.rs`](crates/im-core/src/client/group.rs) |
 | group join attempt | [`crates/im-core/src/client/join.rs`](crates/im-core/src/client/join.rs) |
@@ -185,6 +188,7 @@ do not read whole directories. read only the lines that the task needs.
 | own data on each own device | [`own_data.rs`](crates/im-core/src/client/own_data.rs) |
 | history of a chat, its storage | [`history.rs`](crates/im-core/src/client/history.rs) |
 | move of the history to an own device | [`history_move.rs`](crates/im-core/src/client/history_move.rs) |
+| backup: words, file, restore | [`backup/`](crates/im-core/src/backup/), [`client/backup.rs`](crates/im-core/src/client/backup.rs), [`key_copy.rs`](crates/im-core/src/client/key_copy.rs), [`kept.rs`](crates/im-core/src/client/kept.rs), [`restore.rs`](crates/im-core/src/client/restore.rs), [`im-app backup.rs`](crates/im-app/src/backup.rs) |
 | saved messages | [`saved.rs`](crates/im-core/src/client/saved.rs) |
 | tree of a large group out of its welcome | [`tree_object.rs`](crates/im-core/src/client/tree_object.rs) |
 | VOPRF tokens | [`crates/im-token/src/lib.rs`](crates/im-token/src/lib.rs) |
@@ -203,7 +207,7 @@ do not read whole directories. read only the lines that the task needs.
 | commands and state | [`commands.rs`](crates/im-app/src/commands.rs), [`state.rs`](crates/im-app/src/state.rs) |
 | worker thread | [`crates/im-app/src/worker.rs`](crates/im-app/src/worker.rs) |
 | watchers: wait for news of a server | [`watcher.rs`](crates/im-app/src/watcher.rs), [`client/watch.rs`](crates/im-core/src/client/watch.rs) |
-| options and logs | [`crates/im-cli/src/`](crates/im-cli/src/) |
+| options and logs | [`crates/im-cli/src/`](crates/im-cli/src/); no secret in a log: [`logs.rs`](crates/im-evidence/tests/logs.rs) |
 | product name, paths | [`brand.rs`](crates/im-core/src/brand.rs), [`paths.rs`](crates/im-core/src/paths.rs) |
 | tests across crates | [`crates/im-evidence/tests/`](crates/im-evidence/tests/) |
 | GUI check with live data | [`tools/gui-stand/README.md`](tools/gui-stand/README.md) |

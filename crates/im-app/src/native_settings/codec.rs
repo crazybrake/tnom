@@ -1,11 +1,16 @@
 //! Bounded native Settings presentation and input decoding.
 use super::{
-    AuthorizationKind, LinkConfirmation, SettingsFlow, SettingsReply,
-    SettingsRequest,
+    AuthorizationKind, BackupStep, LinkConfirmation, SettingsFlow,
+    SettingsReply, SettingsRequest,
 };
-use crate::{session::Session, text::clean_text};
+use crate::{
+    recovery,
+    session::Session,
+    state::{BackupFile, Panel},
+    text::clean_text,
+};
 use im_core::{
-    client::{Bridges, ServerKey},
+    client::{Bridges, Problem, ServerKey},
     group::MemberId,
 };
 use serde::Deserialize;
@@ -32,6 +37,7 @@ pub struct UiContext {
     pub biometric_error: Option<String>,
     pub initial_devices: bool,
     pub initial_connection: bool,
+    pub initial_backup: bool,
     pub preference_pending: bool,
     pub preference_error: Option<String>,
 }
@@ -65,6 +71,18 @@ enum Input {
         color: Option<u32>,
     },
     HistoryRetry,
+    BackupKey,
+    BackupWritten,
+    BackupOld,
+    BackupLost,
+    BackupAcceptLoss,
+    BackupCancel,
+    BackupShare {
+        directory: String,
+    },
+    BackupSent {
+        sent: bool,
+    },
     BeginLink,
     BeginRemove {
         leaf: MemberId,
@@ -124,6 +142,54 @@ fn server_json(g: &super::SettingsServer) -> Value {
         "route": if g.via_tor { "Tor" } else { "Direct" },
         "client_protocol": im_wire::PROTOCOL_VERSION,
         "transport": "TLS"
+    })
+}
+
+/// The guide of a restore, in a profile that a restore made.
+fn guide_json(session: &Session) -> Value {
+    if session.state.snapshot.guide.is_none() {
+        return Value::Null;
+    }
+    let guide = session.state.guide();
+    json!({ "title": guide.title, "lines": guide.lines })
+}
+
+/// The page "Backup". The words have their own call.
+fn backup_json(flow: &SettingsFlow, session: &Session, now: u64) -> Value {
+    let view = &session.state.backup;
+    let (file, failed) = match &session.state.backup_file {
+        BackupFile::Ready(path) => (path.to_str(), None),
+        BackupFile::Failed(text) => (None, Some(*text)),
+        BackupFile::None | BackupFile::Writing => (None, None),
+    };
+    let (panel, loss) = match flow.panel(session) {
+        Some(Panel::OldWords) => (Some("words"), None),
+        Some(Panel::KeyLoss(loss)) => {
+            (Some("loss"), Some(recovery::loss_text(*loss)))
+        }
+        Some(Panel::RecoveryKey) => (Some("key"), None),
+        _ => (None, None),
+    };
+    json!({
+        "panel": panel,
+        "loss_text": loss,
+        "loss_action": recovery::LOSE_CHATS,
+        "words_text": view.words_needed.then_some(recovery::WORDS_NEEDED),
+        "words_action": recovery::TYPE_WORDS,
+        "words_title": recovery::OLD_WORDS_TITLE,
+        "words_lost": recovery::WORDS_LOST,
+        "roots_error": session.state.roots_error,
+        "roots_pending": session.state.roots_pending,
+        "write_down": recovery::WRITE_DOWN,
+        "notes": recovery::notes(view),
+        "key": view.key,
+        "key_text": recovery::key_text(view),
+        "last_text": recovery::last_text(view.last, now),
+        "can_make": view.primary.is_none(),
+        "asked": flow.recovery_asked(session),
+        "writing": session.state.backup_file == BackupFile::Writing,
+        "file": file,
+        "failed": failed,
     })
 }
 
@@ -232,6 +298,31 @@ impl SettingsPresentation {
                 self.error = None;
                 return true;
             }
+            Input::BackupKey => {
+                return self.backup(session, BackupStep::Start)
+            }
+            Input::BackupWritten => {
+                return self.backup(session, BackupStep::Written)
+            }
+            Input::BackupOld => {
+                return self.backup(session, BackupStep::OldWords)
+            }
+            Input::BackupLost => {
+                return self.backup(session, BackupStep::Lost)
+            }
+            Input::BackupAcceptLoss => {
+                return self.backup(session, BackupStep::AcceptLoss)
+            }
+            Input::BackupCancel => {
+                return self.backup(session, BackupStep::Cancel)
+            }
+            Input::BackupShare { directory } => {
+                let step = BackupStep::Share(directory.into());
+                return self.backup(session, step);
+            }
+            Input::BackupSent { sent } => {
+                return self.backup(session, BackupStep::Sent(sent))
+            }
             Input::Theme { .. } => {
                 self.error = Some("Invalid native theme request");
                 return false;
@@ -312,6 +403,41 @@ impl SettingsPresentation {
         };
         let reply = self.flow.dispatch(session, request);
         self.reply(reply)
+    }
+    fn backup(&mut self, session: &mut Session, step: BackupStep) -> bool {
+        self.error = None;
+        self.flow.backup(session, step);
+        true
+    }
+    /// The three asked words. False when they are wrong.
+    pub fn recovery_check(
+        &mut self,
+        session: &mut Session,
+        words: Zeroizing<String>,
+    ) -> bool {
+        self.backup(session, BackupStep::Check(words));
+        let right = self.flow.recovery_asked(session).is_none();
+        if !right {
+            self.error = Some(recovery::WRONG_WORDS);
+        }
+        right
+    }
+    /// The words of the lost primary, from the native field. True when
+    /// the worker has them.
+    pub fn old_words(
+        &mut self,
+        session: &mut Session,
+        input: &[u8],
+    ) -> bool {
+        if input.len() > MAX_REQUEST {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(input) else {
+            return false;
+        };
+        let words = Zeroizing::new(text.to_owned());
+        self.backup(session, BackupStep::TakeRoots(words));
+        session.state.roots_pending
     }
     pub fn password(
         &mut self,
@@ -486,7 +612,7 @@ impl SettingsPresentation {
             self.transfers + PAGE,
             shot.transfers.len(),
         );
-        let value = json!({
+        let mut value = json!({
             "version": ui.version,
             "theme": ui.theme,
             "palette": palette,
@@ -496,6 +622,7 @@ impl SettingsPresentation {
             "biometric_pending": ui.biometric_pending,
             "initial_devices": ui.initial_devices,
             "initial_connection": ui.initial_connection,
+            "initial_backup": ui.initial_backup,
             "preference_pending": ui.preference_pending,
             "connection": shot.connection,
             "tor": shot.tor,
@@ -524,12 +651,21 @@ impl SettingsPresentation {
             "expires_minutes": shot.expires_at.map(|expiry| {
                 expiry.saturating_sub(now).div_ceil(60)
             }),
+            "backup": backup_json(&self.flow, session, now),
             "error": error,
             "next_servers": next_servers,
             "previous_servers": previous_servers,
             "next_transfers": next_transfers,
             "previous_transfers": previous_transfers
         });
+        let snapshot = &session.state.snapshot;
+        let replaced = Problem::Replaced.description();
+        value["returning"] = json!(snapshot.returning);
+        value["return_text"] = json!(recovery::return_status(snapshot));
+        value["replaced"] = json!(snapshot.replaced);
+        value["replaced_text"] =
+            json!(snapshot.replaced.then_some(replaced));
+        value["guide"] = guide_json(session);
         let bytes = serde_json::to_vec(&value).ok()?;
         Some(if bytes.len() > MAX_SNAPSHOT {
             serde_json::to_vec(&json!({
@@ -816,5 +952,157 @@ mod tests {
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["overflow"], true);
         assert!(bytes.len() < 1024);
+    }
+
+    fn page(ui: &mut SettingsPresentation, session: &Session) -> Value {
+        let bytes = ui.snapshot(session, 0, &UiContext::default());
+        serde_json::from_slice(&bytes.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_snapshot_carries_the_return_and_its_guide() {
+        let (mut session, _commands, _events) = session();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let none = page(&mut ui, &session);
+        assert_eq!(none["returning"], 0);
+        assert_eq!(none["replaced"], false);
+        for text in ["return_text", "replaced_text", "guide"] {
+            assert!(none[text].is_null(), "{text}");
+        }
+        let snapshot = &mut session.state.snapshot;
+        snapshot.returning = 2;
+        snapshot.replaced = true;
+        snapshot.guide = Some(false);
+        let back = page(&mut ui, &session);
+        assert_eq!(back["returning"], 2);
+        assert_eq!(back["return_text"], "Coming back to 2 chats");
+        assert_eq!(back["replaced"], true);
+        assert_eq!(
+            back["replaced_text"],
+            im_core::client::Problem::Replaced.description()
+        );
+        let guide = recovery::RETURN_GUIDE;
+        assert_eq!(back["guide"]["title"], guide.title);
+        assert_eq!(back["guide"]["lines"], json!(guide.lines));
+    }
+
+    #[test]
+    fn the_backup_page_has_the_shared_notes() {
+        let (mut session, _commands, _events) = session();
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let notes = |ui: &mut _, session: &_| {
+            page(ui, session)["backup"]["notes"].clone()
+        };
+        let limits = recovery::LIMITS;
+        assert_eq!(notes(&mut ui, &session), json!([limits]));
+        session.state.backup.destroy_old = true;
+        assert_eq!(
+            notes(&mut ui, &session),
+            json!([recovery::DESTROY_OLD, limits])
+        );
+        session.state.backup.keep_old = true;
+        assert_eq!(
+            notes(&mut ui, &session),
+            json!([recovery::KEEP_OLD, limits])
+        );
+        session.state.backup.renew = true;
+        assert_eq!(
+            notes(&mut ui, &session),
+            json!([recovery::RENEW, recovery::KEEP_OLD, limits])
+        );
+        let page = page(&mut ui, &session);
+        assert_eq!(page["backup"]["write_down"], recovery::WRITE_DOWN);
+    }
+
+    #[test]
+    fn the_backup_page_takes_the_old_words() {
+        let (mut session, commands, events) = session();
+        session.state.backup.key = true;
+        session.state.backup.words_needed = true;
+        session.state.backup.without_root = 3;
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let shown = page(&mut ui, &session);
+        assert_eq!(shown["backup"]["words_text"], recovery::WORDS_NEEDED);
+        assert_eq!(shown["link_problem"], recovery::WORDS_NEEDED);
+        assert!(shown["backup"]["panel"].is_null());
+        // both the request and a new key open the form of the words
+        for op in ["backup_old", "backup_key"] {
+            let request = json!({ "op": op }).to_string();
+            assert!(ui.request(&mut session, request.as_bytes()));
+            let shown = page(&mut ui, &session);
+            assert_eq!(shown["backup"]["panel"], "words", "{op}");
+            assert!(shown["backup"]["asked"].is_null());
+            let cancel = br#"{"op":"backup_cancel"}"#;
+            assert!(ui.request(&mut session, cancel));
+            assert!(page(&mut ui, &session)["backup"]["panel"].is_null());
+        }
+        ui.request(&mut session, br#"{"op":"backup_old"}"#);
+        // bytes that are no text, and too many of them, change nothing
+        for bad in [&b"\xff\xfe"[..], &vec![b'a'; MAX_REQUEST + 1]] {
+            assert!(!ui.old_words(&mut session, bad));
+            let shown = page(&mut ui, &session);
+            assert!(shown["backup"]["roots_error"].is_null());
+        }
+        assert!(!ui.old_words(&mut session, b"private secret words"));
+        let shown = page(&mut ui, &session);
+        assert!(shown["backup"]["roots_error"].is_string());
+        assert!(!shown.to_string().contains("private secret"));
+        assert!(commands.try_recv().is_err());
+        let key = im_core::backup::RecoveryKey::generate().unwrap();
+        assert!(ui.old_words(&mut session, key.words().as_bytes()));
+        use crate::worker::{Command, Event};
+        let sent = commands.try_recv();
+        assert!(matches!(sent, Ok(Command::TakeRoots { .. })));
+        assert_eq!(
+            page(&mut ui, &session)["backup"]["roots_pending"],
+            true
+        );
+        events.send(Event::RootsTaken(Err("other words"))).unwrap();
+        session.tick();
+        let shown = page(&mut ui, &session);
+        assert_eq!(shown["backup"]["roots_error"], "other words");
+        assert_eq!(shown["backup"]["panel"], "words");
+        let roots = im_core::client::Roots { chats: 3, kept: 0 };
+        events.send(Event::RootsTaken(Ok(roots))).unwrap();
+        session.tick();
+        assert!(page(&mut ui, &session)["backup"]["panel"].is_null());
+    }
+
+    #[test]
+    fn lost_words_ask_before_a_key_with_a_loss() {
+        let (mut session, commands, _events) = session();
+        session.state.backup.key = true;
+        session.state.backup.words_needed = true;
+        session.state.backup.without_root = 3;
+        let mut ui = SettingsPresentation::open(&mut session).unwrap();
+        let run = |ui: &mut SettingsPresentation,
+                   session: &mut Session,
+                   op: &str| {
+            let request = json!({ "op": op }).to_string();
+            assert!(ui.request(session, request.as_bytes()));
+            page(ui, session)["backup"].clone()
+        };
+        // no yes with no question
+        run(&mut ui, &mut session, "backup_old");
+        let shown = run(&mut ui, &mut session, "backup_accept_loss");
+        assert_eq!(shown["panel"], "words");
+        assert!(session.state.key_form.is_none());
+        let shown = run(&mut ui, &mut session, "backup_lost");
+        assert_eq!(shown["panel"], "loss");
+        let text =
+            recovery::loss_text(recovery::Loss { chats: 3, copy: true });
+        assert_eq!(shown["loss_text"], text);
+        assert!(shown["asked"].is_null());
+        let shown = run(&mut ui, &mut session, "backup_accept_loss");
+        assert_eq!(shown["panel"], "key");
+        let words = ui.flow.recovery_words(&session).unwrap();
+        let all: Vec<&str> = words.split(' ').collect();
+        let asked = ui.flow.recovery_asked(&session).unwrap();
+        let right = asked.map(|place| all[place - 1]).join(" ");
+        assert!(ui.recovery_check(&mut session, right.into()));
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(crate::worker::Command::RecoveryKeyWithLoss(_))
+        ));
     }
 }

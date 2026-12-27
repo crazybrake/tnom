@@ -153,3 +153,20 @@ fn a_bridges_file_that_cannot_be_read_stops_the_start() {
         "{error}"
     );
 }
+
+#[test]
+fn a_backup_file_that_cannot_be_read_stops_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = im()
+        .arg("--restore")
+        .arg(dir.path().join("missing"))
+        .env("HOME", dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(64));
+    let error = text(output.stderr);
+    assert!(
+        error.contains("The backup file could not be read"),
+        "{error}"
+    );
+}

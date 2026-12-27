@@ -1,6 +1,7 @@
 #import "Settings.h"
 #import "LimitedField.h"
 #import "SettingsDevices.h"
+#import "Backup.h"
 #import "Background.h"
 
 @interface ImSettings ()
@@ -8,7 +9,7 @@
 @property(nonatomic, weak)
     id<UINavigationControllerDelegate> previousDelegate;
 @property(nonatomic) BOOL previousBarHidden;
-@property(nonatomic) uint64_t token;
+@property(nonatomic, readwrite) uint64_t token;
 @property(nonatomic) BOOL closing;
 @property(nonatomic) BOOL needsRefresh;
 @property(nonatomic, readwrite, strong) NSDictionary *data;
@@ -50,14 +51,19 @@ static id Value(NSDictionary *data, NSString *key) {
     [self applyTheme];
     self.navigation.delegate = self;
     [self.navigation.view endEditing:YES];
-    [self show:[self.data[@"initial_connection"] boolValue]
+    [self show:[self.data[@"initial_backup"] boolValue] ? @"backup"
+        : [self.data[@"initial_connection"] boolValue]
         ? @"connection" : ([self.data[@"initial_devices"] boolValue]
             ? @"devices" : @"root")];
 }
 - (ImSettingsPage *)page:(NSString *)kind {
     BOOL device = [@[@"devices",@"authorize",@"join",@"link"]
         containsObject:kind];
-    ImSettingsPage *page = device
+    BOOL backup = [kind hasPrefix:@"backup"];
+    ImSettingsPage *page = backup
+        ? [[ImBackupPage alloc]
+            initWithStyle:UITableViewStyleInsetGrouped]
+        : device
         ? [[ImSettingsDevicesPage alloc]
             initWithStyle:UITableViewStyleInsetGrouped]
         : [[ImSettingsPage alloc]
@@ -65,7 +71,9 @@ static id Value(NSDictionary *data, NSString *key) {
     page.kind = kind; page.owner = self;
     page.title = @{@"root":@"Settings", @"appearance":@"Appearance",
         @"connection":@"Connection", @"devices":@"Devices",
-        @"servers":@"Servers", @"server":@"Server"}[kind];
+        @"servers":@"Servers", @"server":@"Server",
+        @"backup":@"Backup", @"backup-words":@"Recovery key",
+        @"backup-check":@"Recovery key"}[kind];
     return page;
 }
 - (void)show:(NSString *)kind {
@@ -391,6 +399,8 @@ static id Value(NSDictionary *data, NSString *key) {
           @"push":@"connection"},
         @{@"id":@"settings-devices", @"title":@"Devices",
           @"push":@"devices"},
+        @{@"id":@"settings-backup", @"title":@"Backup",
+          @"push":@"backup"},
         @{@"id":@"settings-code-warning",
           @"title":@"Warn before a code goes into a chat"}
     ];
@@ -576,6 +586,28 @@ static id Value(NSDictionary *data, NSString *key) {
         } else self.tableView.tableHeaderView = nil;
     }
 }
+// A field with no label fills its row, and its text starts at the margin
+// of the cell, as the text of each other row.
+- (void)place:(UITextField *)field in:(UITableViewCell *)cell {
+    cell.accessoryView = nil;
+    cell.isAccessibilityElement = NO;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    if (field.superview == cell.contentView) return;
+    for (UIView *view in cell.contentView.subviews)
+        if ([view isKindOfClass:UITextField.class])
+            [view removeFromSuperview];
+    field.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:field];
+    UILayoutGuide *margin = cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [field.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor],
+        [field.trailingAnchor
+            constraintEqualToAnchor:margin.trailingAnchor],
+        [field.topAnchor
+            constraintEqualToAnchor:cell.contentView.topAnchor],
+        [field.bottomAnchor
+            constraintEqualToAnchor:cell.contentView.bottomAnchor]]];
+}
 - (void)configure:(UITableViewCell *)cell row:(NSDictionary *)row {
     cell.accessibilityIdentifier = row[@"id"];
     cell.textLabel.text = row[@"title"];
@@ -679,6 +711,10 @@ static id Value(NSDictionary *data, NSString *key) {
         edit.enabled = ![self.owner.data[@"busy"] boolValue];
         cell.accessoryView = edit;
         cell.isAccessibilityElement = NO;
+        return;
+    }
+    if (row[@"field"] && ![row[@"title"] length]) {
+        [self place:row[@"field"] in:cell];
         return;
     }
     if (row[@"field"]) {
@@ -851,6 +887,9 @@ static id Value(NSDictionary *data, NSString *key) {
     NSDictionary *row = [self rowAt:path];
     BOOL value = [row[@"value"] boolValue];
     NSString *identifier = value ? @"settings-value" : @"settings-row";
+    // its field stays in the cell, so no other row takes the cell
+    if (row[@"field"] && ![row[@"title"] length])
+        identifier = @"settings-field";
     UITableViewCell *cell = [tableView
         dequeueReusableCellWithIdentifier:identifier];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:value

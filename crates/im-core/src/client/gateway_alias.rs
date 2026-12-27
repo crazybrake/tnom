@@ -92,6 +92,9 @@ impl super::state::State {
         if self.chats.iter().any(|chat| chat.gateway == id) {
             return Some("Remove this server's chats first");
         }
+        if self.returning.iter().any(|one| one.gateway == id) {
+            return Some("Remove this server's chats first");
+        }
         if self.chats.is_empty()
             && self.own.is_none()
             && self.outbox.is_empty()

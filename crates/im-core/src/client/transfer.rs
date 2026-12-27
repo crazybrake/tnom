@@ -9,7 +9,10 @@ use super::{Client, ConnectionInfo, ReturnView};
 use crate::{
     chat_crypto::{self, self_group, Plan},
     group::{
-        device::{sign_link, verify_link, DeviceChange, DeviceLink},
+        device::{
+            link_of, sign_device, sign_link, verify_link, DeviceChange,
+            DeviceLink,
+        },
         forget_signer,
         link_code::{GatewayGrant, GRANT_VERSION},
         load_signer, new_identity, GroupKind, LogRef, MemberId,
@@ -112,6 +115,16 @@ pub(super) enum SelfApp {
     /// A commit took this device from the chat while it stays an own
     /// device: the primary can add it again.
     Lost { version: u16, gid: Blob },
+    /// The primary gives the key of the archives, never the recovery
+    /// key or the key of the roots.
+    BackupKey { version: u16, archive: Secret, id: Blob },
+    /// A device with no archive key asks the primary for it.
+    BackupAsk { version: u16 },
+    /// The primary gives the sealed copy of the roots for the archives.
+    /// No device can open it without the words.
+    KeyCopy { version: u16, copy: super::key_copy::SealedCopy },
+    /// An own device wrote an archive with this key at this time.
+    BackupMade { version: u16, id: Blob, at: u64 },
 }
 
 /// The raw private key of a root signer. It is erased on drop, it has
@@ -212,6 +225,9 @@ pub enum TransferState {
     OldPeer(String),
     /// This person only reads the group.
     ReadOnly,
+    /// This client came back into the group, and no other member proved
+    /// yet that it is the real one.
+    Unproved,
 }
 
 /// Computed progress of a chat transfer; never a stored or wire field.
@@ -252,6 +268,10 @@ impl SelfApp {
             | Self::NoteDeleted { version, .. }
             | Self::History { version, .. }
             | Self::Tokens { version, .. }
+            | Self::BackupKey { version, .. }
+            | Self::KeyCopy { version, .. }
+            | Self::BackupAsk { version }
+            | Self::BackupMade { version, .. }
             | Self::Lost { version, .. } => *version,
         }
     }
@@ -290,10 +310,16 @@ fn accepts(
         | SelfApp::Gateway { .. }
         | SelfApp::Data { .. }
         | SelfApp::Note { .. }
-        | SelfApp::NoteDeleted { .. } => from != own,
+        | SelfApp::NoteDeleted { .. }
+        | SelfApp::BackupMade { .. } => from != own,
+        SelfApp::BackupKey { .. } | SelfApp::KeyCopy { .. } => {
+            from == primary && own != primary
+        }
         // The primary sends it; a device that removed another may too.
         SelfApp::Tokens { .. } => from != own,
-        SelfApp::HistoryAsk { .. } => own == primary && from != own,
+        SelfApp::HistoryAsk { .. } | SelfApp::BackupAsk { .. } => {
+            own == primary && from != own
+        }
         SelfApp::History { to, .. } => {
             from == primary && to == own && own != primary
         }
@@ -304,10 +330,15 @@ fn accepts(
 
 /// A chat that a new device can join: a ready direct chat or group,
 /// on any gateway (the offer names a gateway that is not the first).
-/// A departing chat is hidden and goes to no device; a lost chat can
-/// add no device.
+/// A lost chat can add no device.
 pub(super) fn transferable(chat: &Chat) -> bool {
-    if chat.departing || chat.lost {
+    !chat.lost && joinable(chat)
+}
+
+/// The same with a lost chat. A departing chat is hidden and goes to no
+/// device.
+pub(super) fn joinable(chat: &Chat) -> bool {
+    if chat.departing {
         return false;
     }
     let joinable = match chat.kind {
@@ -541,6 +572,19 @@ pub(super) fn receive(
             );
             Ok(())
         }
+        SelfApp::BackupKey { archive, id, .. } => {
+            let id = id.data();
+            super::backup_state::took_key(conn, state, &archive, id)
+        }
+        SelfApp::KeyCopy { copy, .. } => {
+            super::backup_state::took_copy(conn, copy)
+        }
+        SelfApp::BackupAsk { .. } => {
+            super::backup_state::key_asked(conn, from)
+        }
+        SelfApp::BackupMade { id, at, .. } => {
+            super::backup_state::made(conn, state, id.data(), at)
+        }
         SelfApp::Lost { gid, .. } => {
             brought_back(conn, state, from, gid.data())
         }
@@ -657,6 +701,7 @@ fn rooted_offer(
     }
     let root = chat_crypto::root_signer(&secret.0, &offer.root)?;
     let (signer, _, leaf) = new_identity(conn)?;
+    // this device does not know the caps of the chat yet
     let link = sign_link(&root, &gid, &leaf)?;
     let extensions = crate::group::extension::member_extensions_at(
         offer.own_name.as_deref(),
@@ -724,10 +769,15 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
     // The adopt of a departing group stays until the chat is deleted:
     // `delete_chat` needs it to erase the root of a maker.
     let mut keep_adopt = false;
+    let comes_back = super::comeback::can_come_back(state, gid);
+    super::kept::forget(conn, state, gid)?;
     if let Some(index) = chat_of(state, gid) {
         let chat = &mut state.chats[index];
         let id = chat.id.clone();
-        if chat.kind == GroupKind::Direct {
+        // a lost or replaced device has no leaf that could leave; one
+        // that comes back gets a new leaf, and leaves with it
+        let over = chat.lost && !comes_back;
+        if chat.kind == GroupKind::Direct || over {
             super::group::delete_chat(conn, state, &id)?;
         } else {
             chat.departing = true;
@@ -794,6 +844,7 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
     chat.lost = true;
     chat.pending_commit = None;
+    super::kept::note_unproved(state, index)?;
     drop_sealed(state, index);
     let Some(own) = state.own.as_mut() else { return Ok(()) };
     // no device adds the primary again
@@ -808,8 +859,40 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     Ok(())
 }
 
-/// The problem of a lost chat: the primary does not come back.
-pub(super) fn lost_problem(state: &State) -> super::Problem {
+/// A return of the own person took this device from a chat: another
+/// device goes on, and this one stops for good. The record is skipped,
+/// so MLS stays in its epoch. A pending own commit goes: its record can
+/// come later in the log, and its merge would move this device to an
+/// epoch that no other leaf has. No own return, new token, or waiting
+/// record may reach the others. A departing chat is at its end.
+pub(super) fn replaced(
+    conn: &Connection,
+    state: &mut State,
+    index: usize,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    chat_crypto::clear_pending(conn, &gid)?;
+    chat.pending_commit = None;
+    chat.rotation = None;
+    chat.replaced = true;
+    chat.lost = true;
+    if chat.departing {
+        chat.stage = Stage::Closed;
+    }
+    drop_sealed(state, index);
+    drop_queued(state, index);
+    state.replaced_at.get_or_insert(now()?);
+    super::kept::forget(conn, state, &gid)?;
+    super::comeback::give_up(conn, state, &gid)
+}
+
+/// The problem of a lost chat: the primary does not come back, and a
+/// replaced device neither.
+pub(super) fn lost_problem(state: &State, chat: &Chat) -> super::Problem {
+    if chat.replaced {
+        return super::Problem::Replaced;
+    }
     let own = state.own.as_ref();
     let primary = own.is_some_and(|own| {
         own.devices.as_ref().is_some_and(|list| list.primary == own.leaf)
@@ -824,7 +907,7 @@ pub(super) fn lost_problem(state: &State) -> super::Problem {
 /// Drops the waiting records of a chat that are sealed to an epoch
 /// that this device left. A text among them shows as failed; a
 /// deletion stays, because it is not sealed.
-fn drop_sealed(state: &mut State, index: usize) {
+pub(super) fn drop_sealed(state: &mut State, index: usize) {
     let chat = &mut state.chats[index];
     state.outbox.retain(|item| {
         if item.chat != chat.id {
@@ -974,13 +1057,14 @@ fn leaf_made(
     let chat = &state.chats[index];
     // The primary holds the root, also of a chat that it adopted.
     let signer = load_signer(conn, &chat.own)?;
+    let number = next_link_number(conn, chat, now()?)?;
     let own = state.own.as_mut().ok_or_else(invalid)?;
     let Some(transfer) = own.transfer.iter_mut().find(|t| {
         t.gid == gid && t.device == *from && t.step == Step::Offered
     }) else {
         return Ok(());
     };
-    let link = sign_link(&signer, gid, leaf)?;
+    let link = sign_device(&signer, gid, leaf, number)?;
     transfer.step = Step::Linked;
     own.outbox.push(SelfApp::Link {
         version: EVENT_VERSION,
@@ -1113,6 +1197,7 @@ pub(super) fn welcomed(
         }
         GroupKind::Group => {
             join_group_chat(conn, state, arrival, gid, payload, gateway)
+                .map(|(chat, _)| chat)
         }
     };
     if let Some(index) = back {
@@ -1156,8 +1241,15 @@ pub(super) fn welcomed(
 /// A lost chat takes the group of its new leaf from `new`, the chat
 /// that the join made. It keeps its ID, history, own data, place, and
 /// verification of the same peer; the old leaf key goes.
-fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
-    let old_leaf = chat.leaf.clone().filter(|leaf| *leaf != chat.own);
+pub(super) fn came_back(
+    conn: &Connection,
+    chat: &mut Chat,
+    new: Chat,
+) -> Result<()> {
+    let old_leaf = chat.leaf.clone().filter(|leaf| {
+        // a second answer to one request gives the same leaf
+        *leaf != chat.own && Some(leaf) != new.leaf.as_ref()
+    });
     chat.leaf = new.leaf;
     chat.creator = new.creator;
     // a check of another key is no check of this one
@@ -1188,12 +1280,14 @@ fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
     chat.unexplained = new.unexplained;
     chat.own_names = new.own_names;
     chat.device_counts = new.device_counts;
+    chat.link_number = new.link_number;
     chat.pending_join = None;
     if !new.caps.is_empty() {
         chat.caps = new.caps;
     }
     chat.name_members()?;
     chat.lost = false;
+    chat.replaced = false;
     if let Some(leaf) = old_leaf {
         forget_signer(conn, &leaf)?;
     }
@@ -1202,7 +1296,10 @@ fn came_back(conn: &Connection, chat: &mut Chat, new: Chat) -> Result<()> {
 
 /// The maker added the primary only when each person of the chat had
 /// sent caps, and the primary cannot read those old records.
-fn known_caps(chat: &mut Chat, told: &[(MemberId, BTreeSet<String>)]) {
+pub(super) fn known_caps(
+    chat: &mut Chat,
+    told: &[(MemberId, BTreeSet<String>)],
+) {
     let group = chat.group_state.as_ref();
     let people = group.map_or_else(
         || chat.peer.iter().cloned().collect(),
@@ -1225,7 +1322,7 @@ fn known_caps(chat: &mut Chat, told: &[(MemberId, BTreeSet<String>)]) {
 }
 
 /// The direct chat of a new device; it starts at the add.
-fn join_direct(
+pub(super) fn join_direct(
     conn: &Connection,
     arrival: Arrival,
     gid: &[u8],
@@ -1269,15 +1366,16 @@ fn join_direct(
 }
 
 /// The group of a new device: its cursor and chain start at the add,
-/// and the tokens come with the offer.
-fn join_group_chat(
+/// and the tokens come with the offer. Gives the maker of the welcome
+/// too.
+pub(super) fn join_group_chat(
     conn: &Connection,
     state: &State,
     arrival: Arrival,
     gid: &[u8],
     payload: &[u8],
     gateway: GatewayId,
-) -> Result<Chat> {
+) -> Result<(Chat, MemberId)> {
     let offer = arrival.offer;
     // a lost chat of this group ID is not active: it comes back
     let active: Vec<Vec<u8>> = state
@@ -1291,15 +1389,16 @@ fn join_group_chat(
     let mut chat = Chat::new(offer.root.clone(), Stage::Ready, gateway)?;
     chat.maker = arrival.maker.clone();
     chat.leaf = Some(arrival.leaf.clone());
-    let joined = super::group::join_from_welcome(
+    let maker = super::group::join_from_welcome(
         conn,
         &mut chat,
         payload,
         Some(&expected),
         &active,
         (&arrival.leaf, &offer.root),
-    )?;
-    if !joined || chat.group.as_deref() != Some(gid) {
+    )?
+    .ok_or_else(invalid)?;
+    if chat.group.as_deref() != Some(gid) {
         return Err(invalid());
     }
     let group = chat.group_state.clone().ok_or_else(invalid)?;
@@ -1310,7 +1409,24 @@ fn join_group_chat(
     chat.manage = offer.manage.clone().filter(|_| manage);
     chat.label.clone_from(&offer.label);
     super::own_data::apply_offer(&mut chat, &offer);
-    Ok(chat)
+    Ok((chat, maker))
+}
+
+/// The welcome record of an own add that merged at `seq`: the new leaf
+/// starts its cursor and chain there. A broken chain gives a zero point,
+/// as for a new person.
+pub(super) fn welcome_record(
+    chat: &Chat,
+    seq: u64,
+    welcome: &Blob,
+) -> Vec<u8> {
+    let chain =
+        if chat.chain_broken { [0; 32] } else { chat.chain.hash.0 };
+    let mut record = WELCOME_MAGIC.to_vec();
+    record.extend_from_slice(&seq.to_be_bytes());
+    record.extend_from_slice(&chain);
+    record.extend_from_slice(welcome.data());
+    record
 }
 
 /// After the add of a device merged on the primary: a system line,
@@ -1335,17 +1451,7 @@ pub(super) fn added(
         own_proposal: false,
     };
     chat.note_devices(&[change], (seq, at), 0);
-    // The new device starts its cursor and chain at the add. A broken
-    // chain gives a zero point, as for a new person.
-    let chain = if chat.chain_broken {
-        Fixed([0; 32])
-    } else {
-        chat.chain.hash.clone()
-    };
-    let mut payload = WELCOME_MAGIC.to_vec();
-    payload.extend_from_slice(&seq.to_be_bytes());
-    payload.extend_from_slice(&chain.0);
-    payload.extend_from_slice(welcome.data());
+    let payload = welcome_record(chat, seq, welcome);
     // A rotation after the offer changed the tokens; these are current.
     let holds = chat
         .group_state
@@ -1413,8 +1519,16 @@ pub(super) fn views(state: &State) -> Vec<TransferView> {
         .iter()
         .filter(|t| t.step != Step::Done)
         .filter_map(|t| {
-            let chat = &state.chats[chat_of(state, &t.gid)?];
+            let index = chat_of(state, &t.gid)?;
+            let chat = &state.chats[index];
             let state = match t.step {
+                // also before the next `advance` stores the reason
+                Step::Waiting(_)
+                    if super::comeback::unproved(state, index) =>
+                {
+                    TransferState::Unproved
+                }
+                Step::Waiting(WaitReason::Unproved) => TransferState::Soon,
                 Step::Waiting(WaitReason::OldPeer) => {
                     TransferState::OldPeer(waited_for(chat, &t.late))
                 }
@@ -1557,6 +1671,7 @@ pub(super) fn commit_add(
         leaving: Some(Vec::new()),
         device: Some(device.clone()),
         rekey: None,
+        returned: None,
         title: None,
     });
     Ok(true)
@@ -1607,7 +1722,65 @@ fn commit_group_add(
     Ok(true)
 }
 
+/// Whether the link in a package has version 2 and the chat has no own
+/// link of version 2 yet. The caps can change after the root signed the
+/// link, so the add must ask for `return-v1` again.
+fn needs_return_cap(chat: &Chat, package: Option<&Blob>) -> bool {
+    let (Some(gid), Some(package)) = (&chat.group, package) else {
+        return false;
+    };
+    chat.link_number == 0
+        && valid_package(package.data()).is_ok_and(|package| {
+            link_of(package.leaf_node(), gid)
+                .is_ok_and(|link| link.number > 0)
+        })
+}
+
+/// Whether each client of the chat reads the add of a device.
+fn add_ready(
+    conn: &Connection,
+    chat: &Chat,
+    package: Option<&Blob>,
+) -> Result<bool> {
+    Ok(devices_ready(conn, chat)?
+        && (!needs_return_cap(chat, package)
+            || chat_has(conn, chat, RETURN_V1)?))
+}
+
+/// The persons that the add of a device waits for.
+fn late_for(
+    conn: &Connection,
+    chat: &Chat,
+    package: Option<&Blob>,
+) -> Result<Vec<MemberId>> {
+    let mut late = unready_members(conn, chat)?;
+    if needs_return_cap(chat, package) {
+        late.extend(unready_for(conn, chat, RETURN_V1)?);
+        late.sort();
+        late.dedup();
+    }
+    Ok(late)
+}
+
+/// Whether the chat goes to no own device now: its group has no proof,
+/// or this device has no leaf that could add one.
+fn is_held(state: &State, index: usize) -> bool {
+    state.chats[index].lost || super::comeback::unproved(state, index)
+}
+
+/// Whether a transfer waits for a proof that came: the next pass goes
+/// on with it, and no news in a log starts that pass.
+pub(super) fn proof_came(state: &State) -> bool {
+    let Some(own) = &state.own else { return false };
+    own.transfer.iter().any(|t| {
+        t.step == Step::Waiting(WaitReason::Unproved)
+            && chat_of(state, &t.gid)
+                .is_some_and(|index| !is_held(state, index))
+    })
+}
+
 /// Moves each transfer of the primary one step, if it can go on now.
+/// A chat that is lost or not proved goes to no device.
 /// At most one add commit waits at a time, and each add starts a
 /// pause for the others.
 fn advance(
@@ -1637,17 +1810,25 @@ fn advance(
     for transfer in &mut transfers {
         let index = chat_of(state, &transfer.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
+        let package = transfer.package.as_ref();
         match transfer.step {
+            // the package is on its way, and `packaged` takes it only in
+            // this step; a second offer would find the arrival there
+            Step::Linked if package.is_none() => {}
+            // a `Linked` one would be polled for as long as nobody answers
+            Step::Waiting(_) | Step::Linked if is_held(state, index) => {
+                transfer.step = Step::Waiting(WaitReason::Unproved);
+            }
             Step::Waiting(_) if reads_only(chat) => {
                 transfer.step = Step::Waiting(WaitReason::Reader);
             }
-            Step::Waiting(WaitReason::Reader)
-                if !devices_ready(conn, chat)? =>
+            Step::Waiting(WaitReason::Reader | WaitReason::Unproved)
+                if !add_ready(conn, chat, package)? =>
             {
                 transfer.step = Step::Waiting(WaitReason::OldPeer);
-                transfer.late = unready_members(conn, chat)?;
+                transfer.late = late_for(conn, chat, package)?;
             }
-            Step::Waiting(_) if devices_ready(conn, chat)? => {
+            Step::Waiting(_) if add_ready(conn, chat, package)? => {
                 if transfer.package.is_some() {
                     transfer.step = Step::Linked;
                 } else {
@@ -1661,7 +1842,7 @@ fn advance(
                 }
             }
             Step::Waiting(WaitReason::OldPeer) => {
-                transfer.late = unready_members(conn, chat)?;
+                transfer.late = late_for(conn, chat, package)?;
             }
             // Another commit took the epoch, so the add goes again.
             Step::Committing
@@ -1687,9 +1868,9 @@ fn advance(
                 };
                 if reads_only(chat) {
                     transfer.step = Step::Waiting(WaitReason::Reader);
-                } else if !devices_ready(conn, chat)? {
+                } else if !add_ready(conn, chat, Some(&package))? {
                     transfer.step = Step::Waiting(WaitReason::OldPeer);
-                    transfer.late = unready_members(conn, chat)?;
+                    transfer.late = late_for(conn, chat, Some(&package))?;
                 } else if commit_add(
                     conn,
                     &mut state.chats[index],
@@ -2120,6 +2301,7 @@ pub(super) mod tests {
             link: DeviceLink {
                 root: id(9),
                 signature: Blob::new(vec![2; 64]).unwrap(),
+                numbered: None,
             },
         }
     }
@@ -2506,6 +2688,9 @@ pub(super) mod tests {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
+            replaced_at: None,
+            kept: Vec::new(),
             own: Some(own),
         }
     }
@@ -2623,6 +2808,38 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_backup_key_of_another_device_is_ignored() {
+        let [primary, own, other] = [1, 2, 3].map(id);
+        let key = SelfApp::BackupKey {
+            version: EVENT_VERSION,
+            archive: Secret::new(Zeroizing::new(vec![5; 32])),
+            id: Blob::new(vec![6; 8]).unwrap(),
+        };
+        assert!(accepts(&key, &primary, &own, &primary));
+        assert!(!accepts(&key, &other, &own, &primary));
+        assert!(!accepts(&key, &other, &primary, &primary));
+        assert!(!accepts(&key, &primary, &primary, &primary));
+        let copy = SelfApp::KeyCopy {
+            version: EVENT_VERSION,
+            copy: super::super::key_copy::SealedCopy {
+                id: [6; 8],
+                at: 1,
+                sealed: gid(),
+            },
+        };
+        assert!(accepts(&copy, &primary, &own, &primary));
+        assert!(!accepts(&copy, &other, &own, &primary));
+        assert!(!accepts(&copy, &other, &primary, &primary));
+        let made = SelfApp::BackupMade {
+            version: EVENT_VERSION,
+            id: Blob::new(vec![6; 8]).unwrap(),
+            at: 1,
+        };
+        assert!(accepts(&made, &other, &own, &primary));
+        assert!(!accepts(&made, &own, &own, &primary));
+    }
+
+    #[test]
     fn only_the_primary_takes_a_lost_chat() {
         let (primary, device) = (id(1), id(2));
         let lost = SelfApp::Lost { version: EVENT_VERSION, gid: gid() };
@@ -2649,6 +2866,7 @@ pub(super) mod tests {
             leaving: None,
             device: None,
             rekey: None,
+            returned: None,
             title: None,
         });
         state.chats.push(chat);
@@ -2779,6 +2997,7 @@ pub(super) mod tests {
                 leaving: None,
                 device: Some(device),
                 rekey: None,
+                returned: None,
                 title: None,
             })
         };
@@ -2873,7 +3092,7 @@ pub(super) mod tests {
         lost(&mut state, 0)?;
         assert!(state.chats[0].lost);
         assert!(state.own.as_ref().unwrap().outbox.is_empty());
-        let problem = lost_problem(&state);
+        let problem = lost_problem(&state, &state.chats[0]);
         assert_eq!(problem, Problem::LostPrimary);
         assert_eq!(problem.description(), LOST_PRIMARY_TEXT);
         // a change of the group gets the same problem
@@ -2887,7 +3106,7 @@ pub(super) mod tests {
         assert_eq!(refused(&state), Some(Problem::LostPrimary));
         // another device waits for the primary
         state.own.as_mut().unwrap().leaf = id(2);
-        assert_eq!(lost_problem(&state), Problem::Lost);
+        assert_eq!(lost_problem(&state, &state.chats[0]), Problem::Lost);
         assert_eq!(refused(&state), Some(Problem::Lost));
         Ok(())
     }
@@ -2927,12 +3146,228 @@ pub(super) mod tests {
         assert_eq!(own.transfer.len(), 1);
         assert_eq!(own.transfer[0].device, device);
         assert_eq!(own.returned.len(), 1);
+        // the repair of a chat that is not proved waits too
+        let waits = |state: &State| {
+            state.own.as_ref().unwrap().transfer[0].step.clone()
+        };
+        state.returning =
+            crate::client::comeback::tests::unproved_return(&gid);
+        vault.transaction(|conn| {
+            advance(conn, &mut state, 0, Duration::ZERO)
+        })?;
+        assert_eq!(waits(&state), Step::Waiting(WaitReason::Unproved));
+        assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        assert!(!proof_came(&state));
+        // so does an add whose package is here
+        state.own.as_mut().unwrap().transfer[0].step = Step::Linked;
+        state.own.as_mut().unwrap().transfer[0].package =
+            Some(Blob::new(vec![1])?);
+        vault.transaction(|conn| {
+            advance(conn, &mut state, 0, Duration::ZERO)
+        })?;
+        assert_eq!(waits(&state), Step::Waiting(WaitReason::Unproved));
+        // a lost chat takes no device, with a return or with none
+        for returns in [true, false] {
+            state.chats[0].lost = true;
+            if returns {
+                state.returning[0].joined = false;
+            } else {
+                state.returning.clear();
+            }
+            for step in [Step::Waiting(WaitReason::OldPeer), Step::Linked]
+            {
+                let one = &mut state.own.as_mut().unwrap().transfer[0];
+                one.step = step;
+                one.package = Some(Blob::new(vec![1])?);
+                vault.transaction(|conn| {
+                    advance(conn, &mut state, 0, Duration::ZERO)
+                })?;
+                let held = Step::Waiting(WaitReason::Unproved);
+                assert_eq!(waits(&state), held);
+                assert!(!proof_came(&state));
+            }
+            let package = &mut state.own.as_mut().unwrap().transfer[0];
+            package.package = None;
+            package.step = Step::Waiting(WaitReason::OldPeer);
+            vault.transaction(|conn| {
+                advance(conn, &mut state, 0, Duration::ZERO)
+            })?;
+            assert!(state.own.as_ref().unwrap().outbox.is_empty());
+        }
+        state.chats[0].lost = false;
+        assert!(proof_came(&state));
         // a chat whose root is not on this device gets nothing
         state.chats[0].own = id(7);
         vault.transaction(|conn| {
             brought_back(conn, &mut state, &device, &gid)
         })?;
         assert_eq!(state.own.as_ref().unwrap().returned.len(), 1);
+        Ok(())
+    }
+
+    /// The primary of a direct chat with an offer to the device 2, and
+    /// the state of that device.
+    fn offered_case(conn: &Connection) -> Result<(State, State)> {
+        use crate::group::{DeviceEntry, GroupState, SelfState};
+        let (root, credential, own) = new_identity(conn)?;
+        let (other, named, peer) = new_identity(conn)?;
+        let log = LogRef {
+            log: Fixed([1; 32]),
+            read: Fixed([2; 32]),
+            write: Fixed([3; 32]),
+        };
+        let LogRef { log: at, read, write } = log.clone();
+        let group = GroupState::direct(at, read, write);
+        let gid =
+            chat_crypto::create_group(conn, &root, credential, &group)?;
+        let extensions =
+            crate::group::extension::member_extensions(None, None)?;
+        let package =
+            chat_crypto::key_package(conn, &other, named, extensions)?;
+        chat_crypto::add_member(conn, &gid, &root, &package)?;
+        chat_crypto::merge_pending(conn, &gid)?;
+        let mut chat = Chat::new(own, Stage::Ready, 0)?;
+        chat.group = Some(gid.clone());
+        chat.log = Some(log);
+        let caps = own_caps().map(str::to_owned).collect();
+        chat.caps.insert(peer.clone(), caps);
+        chat.peer = Some(peer);
+        let mut state = primary_state(&id(1));
+        let entry = |leaf: MemberId| DeviceEntry {
+            leaf,
+            name: "d".into(),
+            added_at: 0,
+        };
+        let list = SelfState {
+            devices: vec![entry(id(1)), entry(id(2))],
+            primary: id(1),
+        };
+        state.own.as_mut().unwrap().devices = Some(list.clone());
+        state.chats.push(chat);
+        start(&mut state, &[id(2)]);
+        advance(conn, &mut state, 0, Duration::ZERO)?;
+        let mut device = primary_state(&id(2));
+        device.own.as_mut().unwrap().devices = Some(list);
+        Ok((state, device))
+    }
+
+    /// Takes the waiting events of `from` to the device `to`.
+    fn tell(
+        conn: &Connection,
+        from: &mut State,
+        to: &mut State,
+    ) -> Result<()> {
+        let own = from.own.as_mut().unwrap();
+        for event in std::mem::take(&mut own.outbox) {
+            let bytes = serde_json::to_vec(&event)?;
+            receive(conn, to, &bytes, &own.leaf, 1)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_loss_after_the_offer_drops_no_package() -> Result<()> {
+        // the chat is lost before the leaf, the package, or the add
+        for lost_at in 0..3 {
+            let (_dir, mut vault) = vault();
+            vault.transaction(|conn| {
+                let (mut first, mut second) = offered_case(conn)?;
+                let step = |state: &mut State| {
+                    advance(conn, state, 0, Duration::ZERO)?;
+                    let own = state.own.as_ref().unwrap();
+                    let one = &own.transfer[0];
+                    Ok::<_, anyhow::Error>((
+                        one.step.clone(),
+                        one.package.is_some(),
+                    ))
+                };
+                assert_eq!(step(&mut first)?, (Step::Offered, false));
+                tell(conn, &mut first, &mut second)?;
+                first.chats[0].lost = lost_at == 0;
+                tell(conn, &mut second, &mut first)?;
+                first.chats[0].lost |= lost_at == 1;
+                assert_eq!(step(&mut first)?, (Step::Linked, false));
+                tell(conn, &mut first, &mut second)?;
+                tell(conn, &mut second, &mut first)?;
+                first.chats[0].lost = true;
+                let held = Step::Waiting(WaitReason::Unproved);
+                for _ in 0..2 {
+                    assert_eq!(step(&mut first)?, (held.clone(), true));
+                    assert!(!proof_came(&first));
+                }
+                first.chats[0].lost = false;
+                assert!(proof_came(&first));
+                assert_eq!(step(&mut first)?, (Step::Linked, true));
+                assert_eq!(step(&mut first)?, (Step::Committing, true));
+                let own = first.own.as_ref().unwrap();
+                assert!(own.outbox.is_empty(), "no second offer");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_left_waits_for_the_chat_that_comes_back() -> Result<()> {
+        use crate::client::comeback::{
+            tests::unproved_return, ReturnState,
+        };
+        for (state_of, stays) in
+            [(ReturnState::Waiting, true), (ReturnState::Gone, false)]
+        {
+            let (_dir, mut vault) = vault();
+            let mut state = primary_state(&id(1));
+            let mut chat = Chat::new(id(9), Stage::Ready, 0)?;
+            chat.kind = GroupKind::Group;
+            chat.group = Some(gid().data().to_vec());
+            chat.lost = true;
+            state.chats.push(chat);
+            state.returning = unproved_return(gid().data());
+            state.returning[0].joined = false;
+            state.returning[0].state = state_of;
+            vault.transaction(|conn| {
+                super::left(conn, &mut state, gid().data())
+            })?;
+            let departing = state.chats.iter().any(|one| one.departing);
+            assert_eq!(departing, stays);
+            assert_eq!(state.chats.len(), usize::from(stays));
+            assert_eq!(state.returning.len(), usize::from(stays));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_root_of_a_chat_waits_for_the_proof() -> Result<()> {
+        use crate::client::adopt::queue_roots;
+        use crate::group::{DeviceEntry, SelfState};
+        let (_dir, mut vault) = vault();
+        let (mut state, offer, _) = root_case(&mut vault, false)?;
+        let mut chat = Chat::new(offer.root.clone(), Stage::Ready, 0)?;
+        chat.group = Some(offer.gid.data().to_vec());
+        chat.peer = Some(id(6));
+        chat.log = Some(offer.log.clone());
+        state.chats = vec![chat];
+        let own = state.own.as_mut().unwrap();
+        let entry = |leaf: MemberId| DeviceEntry {
+            leaf,
+            name: "d".into(),
+            added_at: 0,
+        };
+        own.devices = Some(SelfState {
+            devices: vec![entry(own.leaf.clone()), entry(id(8))],
+            primary: id(8),
+        });
+        state.returning = crate::client::comeback::tests::unproved_return(
+            offer.gid.data(),
+        );
+        vault.transaction(|conn| queue_roots(conn, &mut state))?;
+        let own = state.own.as_ref().unwrap();
+        assert!(own.outbox.is_empty() && own.adopts.is_empty());
+        // after the proof it makes the event, for which this chat has
+        // no MLS group
+        state.returning.clear();
+        let made = vault.transaction(|conn| queue_roots(conn, &mut state));
+        assert!(made.is_err());
         Ok(())
     }
 

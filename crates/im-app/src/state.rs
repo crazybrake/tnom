@@ -1,11 +1,12 @@
 mod personal_invitation;
 
 use crate::action::Action;
-use crate::commands::{self, help_lines, Parsed, Place, SecretKind};
+use crate::commands::{self, help_lines, Parsed, Place};
 pub use crate::search::{find, Hit};
 use crate::text::{clean_text, preview_line};
 use crate::view::{CodeConfirm, JoinConfirm, ViewId, ViewState};
 use crate::worker::{Command, Event, UnlockFailure};
+use im_core::backup::RecoveryKey;
 use im_core::client::Bridges;
 use im_core::client::{
     preview_code, AccessProblem, AskView, ChatId, ChatView, CodePreview,
@@ -72,8 +73,12 @@ const BUSY_TEXT: &str =
     "The profile is open in another client; close it first";
 
 pub enum Phase {
-    Locked { first: bool },
+    Locked {
+        first: bool,
+    },
     NeedsSetup,
+    /// Chats of a backup in a profile with no server: only to read.
+    Reading,
     Open,
     Stopped,
 }
@@ -103,6 +108,41 @@ pub enum Panel {
     LinkPassword,
     /// A hidden input for the profile password of a device removal.
     RemovePassword,
+    /// The words of a new recovery key, then the three asked ones.
+    RecoveryKey,
+    /// An input for the words of the recovery key of a lost primary.
+    OldWords,
+    /// The question before a new recovery key that loses so many chats.
+    KeyLoss(crate::recovery::Loss),
+    /// The state of the backups.
+    Backup,
+    /// `recovery::RETURN_GUIDE`, or one line with no keys.
+    ReturnGuide,
+}
+
+/// One backup file on its way to the share sheet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum BackupFile {
+    #[default]
+    None,
+    Writing,
+    Ready(PathBuf),
+    Failed(&'static str),
+}
+
+impl Panel {
+    /// A form with a hidden or secret input takes the whole keyboard.
+    pub fn is_form(&self) -> bool {
+        matches!(
+            self,
+            Self::Enroll
+                | Self::LinkPassword
+                | Self::RemovePassword
+                | Self::RecoveryKey
+                | Self::OldWords
+                | Self::KeyLoss(_)
+        )
+    }
 }
 
 const NOT_ALLOWED: &str = "You do not have this right";
@@ -117,14 +157,47 @@ pub const STATUS_HINT: &str = "/status";
 /// The terminal commands that answer an ask or an offer.
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
 pub const REFUSE_HINT: &str = "/access refuse";
+const NEW_PROFILE_ONLY: &str = "Restore works in a new profile only";
+const REMOVE_HINT: &str = "/remove again removes the member anyway";
+/// The terminal command that goes from the restored chats to a server.
+const SETUP_HINT: &str = "/setup";
+const SETUP_FIRST: &str = "Set up a server first";
+/// The answer in a chat that came from a backup.
+pub const ONLY_TO_READ: &str =
+    "This chat is from a backup. You can only read it";
+const LEAVE_RESTORED: &str =
+    "/leave again deletes these old messages from this device. The \
+     backup file stays.";
+const LEAVE_RETURNING: &str =
+    "/leave again deletes these old messages from this device, and tnom \
+     does not return to this chat. The backup file stays.";
+/// The question before a restored chat goes, in a window.
+pub const RESTORED_GOES: &str =
+    "The old messages of this chat go from this device. The backup file \
+     stays. Nobody else sees it.";
+pub const RETURNING_GOES: &str =
+    "The old messages of this chat go from this device, and tnom does not \
+     return to it. The backup file stays. Nobody else sees it.";
+
+/// `RESTORED_GOES` for this chat.
+pub fn restored_goes(chat: &ChatView) -> &'static str {
+    match chat.returning {
+        Some(_) => RETURNING_GOES,
+        None => RESTORED_GOES,
+    }
+}
 const NOT_GROUP: &str = "Open a group first";
 
+#[derive(Clone)]
 pub struct Notice {
     pub text: String,
     pub error: bool,
     /// A terminal command or shortcut for the notice. Only the terminal
     /// view shows it; the GUI has a button for it.
     pub hint: Option<&'static str>,
+    /// An open sheet shows this error, so the GUI shows it at no other
+    /// place. The terminal has one place for each error.
+    pub in_sheet: bool,
 }
 
 pub struct Matches {
@@ -190,6 +263,21 @@ pub struct AppState {
     pub tor: TorStatus,
     /// The Tor bridges of the profile, as the worker last told.
     pub bridges: Bridges,
+    /// The backups of the profile, as the worker last told.
+    pub backup: im_core::client::BackupView,
+    /// The backup file that the person sends.
+    pub backup_file: BackupFile,
+    /// The person asked for a restore in this run: its answer opens the
+    /// guide.
+    restoring: bool,
+    /// Why the last restore did not work, until the client takes it.
+    pub restore_error: Option<&'static str>,
+    /// Why the old words were not taken, for their form.
+    pub roots_error: Option<String>,
+    /// The worker has the old words.
+    pub roots_pending: bool,
+    /// The new recovery key while `Panel::RecoveryKey` is open.
+    pub key_form: Option<crate::recovery::KeyForm>,
     /// The largest time of a return that a notice showed.
     returns_seen: u64,
     /// The self log notice showed while `self_log_closed` is on.
@@ -216,6 +304,15 @@ pub struct AppState {
     main_chat_visible: bool,
     /// A direct chat that a first /leave asked about.
     leave_asked: Option<ChatId>,
+    /// A removal in a group with no proof that the last action asked
+    /// about, and the name of the maker in the question.
+    remove_asked: Option<(ChatId, MemberId, String)>,
+    /// The guide of a restore opened, and no command closed it yet.
+    guide_open: bool,
+    /// The worker sent the state of the backups in this open session.
+    backup_known: bool,
+    /// The notice of `Snapshot.replaced` showed.
+    replaced_shown: bool,
     leaving: BTreeSet<ChatId>,
     left_chat_views: BTreeSet<ViewId>,
     /// A chat whose leave could not reach its server: the question of a
@@ -263,6 +360,45 @@ fn is_command_text(text: &str) -> bool {
         || (text.starts_with('/')
             && !text.starts_with("//")
             && !text.contains('\n'))
+}
+
+/// The actions that work with no server, on the restored chats.
+fn reads(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Help(_)
+            | Action::DismissNotice
+            | Action::ShowChats
+            | Action::Open(_)
+            | Action::SelectChat(_)
+            | Action::Unselect
+            | Action::Search(_)
+            | Action::SearchNext
+            | Action::SearchPrevious
+            | Action::ClosePanel
+            | Action::Status
+            | Action::Debug
+            | Action::Quit
+            | Action::EditDraft(_)
+            | Action::MarkRead
+            | Action::ShowSetup
+            | Action::ShowGuide
+            | Action::Leave { .. }
+    )
+}
+
+/// The actions between a question about a removal and its yes: the yes
+/// itself, its typing, and what a screen does by itself.
+fn keeps_question(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Remove(_)
+            | Action::RemoveMember(_)
+            | Action::EditDraft(_)
+            | Action::DismissNotice
+            | Action::MarkRead
+            | Action::LoadAppearance
+    )
 }
 
 /// A name as one word of a command: a space becomes a "-".
@@ -326,6 +462,9 @@ impl AppState {
                 removed: false,
                 self_log_closed: false,
                 removal_lost: None,
+                returning: 0,
+                replaced: false,
+                guide: None,
                 returns: Vec::new(),
                 transfers: Vec::new(),
                 history: None,
@@ -338,6 +477,17 @@ impl AppState {
             connection_pending: false,
             tor: TorStatus::Off,
             bridges: Bridges::Off,
+            backup: Default::default(),
+            key_form: None,
+            restoring: false,
+            remove_asked: None,
+            guide_open: false,
+            backup_known: false,
+            replaced_shown: false,
+            backup_file: BackupFile::None,
+            restore_error: None,
+            roots_error: None,
+            roots_pending: false,
             path,
             notice: None,
             notice_chat: None,
@@ -504,6 +654,42 @@ impl AppState {
         if self.sender == id {
             self.sender = ViewId::MAIN;
         }
+        self.drop_unseen_words();
+    }
+
+    /// Opens the form for the words of the lost primary.
+    fn ask_old_words(&mut self) {
+        self.roots_error = None;
+        self.cur_mut().panel = Panel::OldWords;
+    }
+
+    /// Asks before a new key that loses chats.
+    fn ask_loss(&mut self) {
+        self.cur_mut().panel = Panel::KeyLoss(crate::recovery::Loss {
+            chats: self.backup.without_root,
+            copy: self.backup.words_needed,
+        });
+    }
+
+    /// Shows the words of a new recovery key. `loss`: the person
+    /// accepted that the new files cannot bring back some chats.
+    fn new_key(&mut self, loss: bool) {
+        match crate::recovery::KeyForm::new() {
+            Ok(form) => {
+                self.key_form = Some(form.with_loss(loss));
+                self.cur_mut().panel = Panel::RecoveryKey;
+            }
+            Err(_) => self.fail("No recovery key could be made"),
+        }
+    }
+
+    // the words go when their form closes
+    fn drop_unseen_words(&mut self) {
+        let open =
+            |view: &ViewState| matches!(view.panel, Panel::RecoveryKey);
+        if !self.views.values().any(open) {
+            self.key_form = None;
+        }
     }
 
     /// Whether the worker owes a result for group creation.
@@ -597,12 +783,78 @@ impl AppState {
         }
         let was_pending = self.action_pending;
         self.current = id;
-        let commands = self.dispatch_current(action);
+        // a yes to a removal comes right after its question
+        if !keeps_question(&action) {
+            self.remove_asked = None;
+        }
+        let mut commands = self.dispatch_current(action);
+        commands.extend(self.end_guide());
+        self.drop_unseen_words();
         if self.action_pending && !was_pending {
             self.sender = id;
         }
         self.current = ViewId::MAIN;
         commands
+    }
+
+    /// Ends the guide of a restore when it left the screen, in whatever
+    /// way.
+    fn end_guide(&mut self) -> Option<Command> {
+        let guide =
+            |view: &ViewState| matches!(view.panel, Panel::ReturnGuide);
+        if !self.guide_open || self.views.values().any(guide) {
+            return None;
+        }
+        self.guide_open = false;
+        self.snapshot.guide = Some(false);
+        Some(Command::CloseGuide)
+    }
+
+    /// Why nobody can write in the active chat, if the person came back
+    /// into it on another device. A chat that is newer than the backup
+    /// goes on here.
+    pub fn closed_text(&self) -> Option<&'static str> {
+        crate::recovery::closed_text(self.active_chat()?)
+    }
+
+    /// The member and the text of the question before a removal, while
+    /// it waits for its yes in the active chat of `view`.
+    pub fn removal_question(
+        &self,
+        view: ViewId,
+    ) -> Option<(MemberId, String)> {
+        let (chat, member, maker) = self.remove_asked.as_ref()?;
+        let shown = self.active_chat_of(view)?;
+        let waits = shown.id == *chat
+            && shown.unproved.as_ref() == Some(maker)
+            && shown.members.iter().any(|one| one.id == *member);
+        let text = || crate::recovery::unproved_text(maker);
+        waits.then(|| (member.clone(), text()))
+    }
+
+    /// The lines of the page of the backups.
+    pub fn backup_page(&self) -> Vec<String> {
+        crate::recovery::page(&self.backup, unix_now())
+    }
+
+    /// The guide as this client shows it now.
+    pub fn guide(&self) -> crate::recovery::Guide {
+        use crate::recovery::{Guide, OLD_MESSAGES_ONLY, RETURN_GUIDE};
+        if self.has_no_server() {
+            return Guide { lines: &[OLD_MESSAGES_ONLY], ..RETURN_GUIDE };
+        }
+        RETURN_GUIDE
+    }
+
+    /// The chat list and a chat show: in an open profile, and with no
+    /// server when there are restored chats.
+    pub fn shows_chats(&self) -> bool {
+        matches!(self.phase, Phase::Open | Phase::Reading)
+    }
+
+    /// Restored chats show before the setup: nothing connects.
+    pub fn has_no_server(&self) -> bool {
+        matches!(self.phase, Phase::Reading)
     }
 
     pub fn active_chat(&self) -> Option<&ChatView> {
@@ -685,8 +937,21 @@ impl AppState {
     }
 
     fn remove_member(&mut self, who: Who) -> Vec<Command> {
+        let asked = self.remove_asked.take();
         self.group_command(Rights::REMOVE, |state, chat| {
             let member = state.resolve(&chat, who)?;
+            if let Some(maker) = &chat.unproved {
+                let this =
+                    Some((chat.id.clone(), member.clone(), maker.clone()));
+                if asked != this {
+                    state.remove_asked = this;
+                    state.fail_in_sheet(crate::recovery::unproved_text(
+                        maker,
+                    ));
+                    state.hint(REMOVE_HINT);
+                    return None;
+                }
+            }
             Some(Command::Remove(chat.id, member))
         })
     }
@@ -1096,8 +1361,12 @@ impl AppState {
 
     fn say(&mut self, text: impl Into<String>) {
         self.notice_chat = None;
-        self.notice =
-            Some(Notice { text: text.into(), error: false, hint: None });
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: false,
+            hint: None,
+            in_sheet: false,
+        });
     }
 
     fn selected_creation_server(
@@ -1265,8 +1534,27 @@ impl AppState {
 
     fn fail(&mut self, text: impl Into<String>) {
         self.notice_chat = None;
-        self.notice =
-            Some(Notice { text: text.into(), error: true, hint: None });
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: true,
+            hint: None,
+            in_sheet: false,
+        });
+    }
+
+    /// An error that the open sheet shows by itself.
+    fn fail_in_sheet(&mut self, text: impl Into<String>) {
+        self.fail(text);
+        if let Some(notice) = self.notice.as_mut() {
+            notice.in_sheet = true;
+        }
+    }
+
+    /// The terminal command that goes with the notice.
+    fn hint(&mut self, hint: &'static str) {
+        if let Some(notice) = self.notice.as_mut() {
+            notice.hint = Some(hint);
+        }
     }
 
     fn select(&mut self, id: ChatId) {
@@ -1280,6 +1568,7 @@ impl AppState {
         if self.delete_here.as_ref().is_some_and(|chat| *chat != id) {
             self.delete_here = None;
         }
+        self.remove_asked = None;
         for (other, state) in self.views.iter_mut() {
             if *other != view
                 && !state.action_context
@@ -1314,9 +1603,10 @@ impl AppState {
             .map(|chat| chat.id.clone())
     }
 
-    /// The notices of the self log and of a lost removal that did not
-    /// show yet. A snapshot of another event can turn a field on first,
-    /// so the shown marks are kept apart from the snapshot.
+    /// The notices of the self log, of a lost removal, and of a return
+    /// on another device that did not show yet. A snapshot of another
+    /// event can turn a field on first, so the shown marks are kept
+    /// apart from the snapshot.
     fn profile_notes(&mut self, snapshot: &Snapshot) -> Vec<String> {
         let mut notes = Vec::new();
         if let Some(device) = &snapshot.removal_lost {
@@ -1328,6 +1618,10 @@ impl AppState {
         if snapshot.self_log_closed && !self.self_log_shown {
             notes.push(SELF_LOG_CLOSED_TEXT.to_owned());
             self.self_log_shown = true;
+        }
+        if snapshot.replaced && !self.replaced_shown {
+            notes.push(Problem::Replaced.description().to_owned());
+            self.replaced_shown = true;
         }
         notes
     }
@@ -1504,9 +1798,18 @@ impl AppState {
                 // a lost removal that showed no notice yet
                 self.self_log_shown = false;
                 self.removal_shown = None;
+                self.replaced_shown = false;
+                self.restoring = false;
                 let notes = self.profile_notes(&snapshot);
+                let guide = snapshot.guide == Some(true);
                 self.adopt(snapshot);
                 self.notice = None;
+                if let (true, Some(view)) =
+                    (guide, self.views.get_mut(&ViewId::MAIN))
+                {
+                    view.panel = Panel::ReturnGuide;
+                    self.guide_open = true;
+                }
                 if !notes.is_empty() {
                     self.fail(notes.join(" "));
                 }
@@ -1586,11 +1889,17 @@ impl AppState {
                 });
             }
             Event::LinkFailed(view, message) => {
+                let mut in_sheet = false;
                 if let Some(state) = self.views.get_mut(&view) {
                     state.link_pending = false;
                     state.link_error = Some(message);
+                    in_sheet = matches!(state.panel, Panel::LinkPassword);
                 }
                 self.apply_current(Event::Failed(false, message));
+                // the person can close the sheet before the answer
+                if let Some(notice) = self.notice.as_mut() {
+                    notice.in_sheet = in_sheet;
+                }
             }
             Event::LinkCode(view, _, snapshot) => {
                 self.adopt(snapshot);
@@ -1913,6 +2222,91 @@ impl AppState {
             }
             Event::Tor(status) => self.tor = status,
             Event::Bridges(bridges) => self.bridges = bridges,
+            Event::Backup(view) => {
+                // the first view of a session is no news
+                let first_file = self.backup_known
+                    && view.destroy_old
+                    && !view.keep_old
+                    && !self.backup.destroy_old;
+                self.backup_known = true;
+                self.backup = view;
+                if first_file {
+                    use crate::recovery::{DESTROY_OLD, WRITTEN};
+                    self.say(format!("{WRITTEN}. {DESTROY_OLD}"));
+                }
+            }
+            Event::BackupFile(file) => {
+                // the person left before the file was there
+                if self.backup_file == BackupFile::Writing {
+                    self.backup_file = match file {
+                        Ok(path) => BackupFile::Ready(path),
+                        Err(problem) => BackupFile::Failed(
+                            crate::recovery::problem_text(problem),
+                        ),
+                    };
+                }
+            }
+            Event::Restored(chats) => {
+                let back = match chats.len() {
+                    1 => "1 chat is back. You can read it".to_owned(),
+                    count => format!(
+                        "{count} chats are back. You can read them"
+                    ),
+                };
+                let mut snapshot = self.snapshot.clone();
+                snapshot.chats = chats;
+                self.phase = Phase::Reading;
+                self.adopt(snapshot);
+                self.say(back);
+                self.hint(SETUP_HINT);
+                if std::mem::take(&mut self.restoring) {
+                    if let Some(view) = self.views.get_mut(&ViewId::MAIN) {
+                        view.panel = Panel::ReturnGuide;
+                    }
+                }
+            }
+            Event::RestoredDeleted(chats) => {
+                self.action_pending = false;
+                let empty = chats.is_empty();
+                let mut snapshot = self.snapshot.clone();
+                snapshot.chats = chats;
+                self.adopt(snapshot);
+                if empty {
+                    self.phase = Phase::NeedsSetup;
+                }
+                self.say("Chat deleted on this device");
+            }
+            Event::RootsTaken(Ok(roots)) => {
+                self.roots_pending = false;
+                self.roots_error = None;
+                for view in self.views.values_mut() {
+                    if matches!(view.panel, Panel::OldWords) {
+                        view.panel = Panel::None;
+                    }
+                }
+                self.say(crate::recovery::roots_text(roots));
+            }
+            Event::RootsTaken(Err(problem)) => {
+                self.roots_pending = false;
+                self.roots_error = Some(problem.to_owned());
+                // an open form takes input again
+                self.action_failures += 1;
+                let form = |view: &ViewState| {
+                    matches!(view.panel, Panel::OldWords)
+                };
+                if self.views.values().any(form) {
+                    self.fail_in_sheet(problem);
+                } else {
+                    self.fail(problem);
+                }
+            }
+            Event::RestoreFailed(problem) => {
+                self.restoring = false;
+                self.restore_error = Some(problem);
+                // an open form takes input again
+                self.action_failures += 1;
+                self.fail_in_sheet(problem);
+            }
         }
     }
 
@@ -2046,6 +2440,10 @@ impl AppState {
             return Vec::new();
         }
         self.drafts.insert(id.clone(), text.clone());
+        if let Some(text) = self.closed_text() {
+            self.fail(text);
+            return Vec::new();
+        }
         if verification == Verification::KeyChanged {
             self.fail("Identity changed; sending is blocked");
             return Vec::new();
@@ -2143,9 +2541,9 @@ impl AppState {
         let Some(kind) = commands::secret_kind(text) else {
             return false;
         };
-        if kind == SecretKind::LinkCode {
+        if let Some(reason) = commands::never_sent(kind) {
             self.cur_mut().code_confirm = None;
-            self.fail(commands::LINK_CODE_REFUSED);
+            self.fail(reason);
             return true;
         }
         let Some(chat) = self.active_chat() else {
@@ -2248,7 +2646,59 @@ impl AppState {
         self.dispatch_in(ViewId::MAIN, action)
     }
 
+    /// A chat of a backup is only to read: the answer to an action that
+    /// would change it, or none for each other action.
+    fn restored_answer(
+        &mut self,
+        action: &Action,
+    ) -> Option<Vec<Command>> {
+        let chat = self.active_chat().filter(|chat| chat.restored)?;
+        let returns = chat.returning.is_some();
+        let id = chat.id.clone();
+        match action {
+            Action::Leave { confirmed } => {
+                let asked = self.leave_asked.take().as_ref() == Some(&id);
+                if *confirmed || asked {
+                    self.action_pending = true;
+                    return Some(vec![Command::DeleteHere(id)]);
+                }
+                self.leave_asked = Some(id);
+                self.say(if returns {
+                    LEAVE_RETURNING
+                } else {
+                    LEAVE_RESTORED
+                });
+            }
+            Action::EditDraft(_) => {}
+            Action::Send(_)
+            | Action::PreviewSend(_)
+            | Action::Rename(_)
+            | Action::Title(_)
+            | Action::SetName(_)
+            | Action::Alias(..)
+            | Action::AliasOf(..)
+            | Action::DeleteMessage(_)
+            | Action::ShowVerify(None)
+            | Action::ShowMembers
+            | Action::ShowRequests
+            | Action::ShowInvites
+            | Action::Invite
+            | Action::AskAccess(_)
+            | Action::OfferAccess(_) => self.fail(ONLY_TO_READ),
+            _ => return None,
+        }
+        Some(Vec::new())
+    }
+
     fn dispatch_current(&mut self, action: Action) -> Vec<Command> {
+        if matches!(self.phase, Phase::Reading) && !reads(&action) {
+            self.fail(SETUP_FIRST);
+            self.hint(SETUP_HINT);
+            return Vec::new();
+        }
+        if let Some(commands) = self.restored_answer(&action) {
+            return commands;
+        }
         match action {
             Action::DismissNotice => {
                 self.notice = None;
@@ -2613,6 +3063,11 @@ impl AppState {
                 if self.no_self_group() {
                     return Vec::new();
                 }
+                // it cannot add a device to the old chats before that
+                if self.backup.words_needed {
+                    self.ask_old_words();
+                    return Vec::new();
+                }
                 self.cur_mut().link_error = None;
                 self.cur_mut().panel = Panel::LinkPassword
             }
@@ -2692,6 +3147,148 @@ impl AppState {
             Action::OpenSaved => {
                 self.action_pending = true;
                 return vec![Command::OpenSaved];
+            }
+            Action::ShowBackup => self.cur_mut().panel = Panel::Backup,
+            Action::ShowGuide => {
+                let restored = matches!(self.phase, Phase::Reading)
+                    || self.snapshot.guide.is_some();
+                if restored {
+                    self.cur_mut().panel = Panel::ReturnGuide;
+                } else {
+                    self.fail(NEW_PROFILE_ONLY);
+                }
+            }
+            Action::StartTakeRoots => {
+                if self.backup.words_needed {
+                    self.ask_old_words();
+                } else {
+                    self.fail(crate::recovery::NOT_NEEDED);
+                }
+            }
+            Action::TakeRoots(words) if !self.roots_pending => {
+                self.roots_error = None;
+                match RecoveryKey::parse(&words) {
+                    Ok(key) => {
+                        self.roots_pending = true;
+                        return vec![Command::TakeRoots { key }];
+                    }
+                    // the error has the place of a word, never the word
+                    Err(error) => {
+                        self.roots_error = Some(error.to_string());
+                        self.fail_in_sheet(error.to_string());
+                    }
+                }
+            }
+            // the worker has the words
+            Action::TakeRoots(_) => {}
+            Action::LostWords => {
+                if self.backup.words_needed {
+                    self.ask_loss();
+                }
+            }
+            // no yes with no question
+            Action::AcceptLoss => {
+                if matches!(self.cur().panel, Panel::KeyLoss(_)) {
+                    self.new_key(true);
+                }
+            }
+            Action::StartRecoveryKey => {
+                if let Some(name) = &self.backup.primary {
+                    let name = clean_text(name);
+                    self.fail(format!(
+                        "Make the recovery key on {name}, your main device"
+                    ));
+                    return Vec::new();
+                }
+                if self.backup.words_needed {
+                    self.ask_old_words();
+                } else if self.backup.without_root > 0 {
+                    self.ask_loss();
+                } else {
+                    self.new_key(false);
+                }
+            }
+            Action::RecoveryWords(text) => {
+                let Some(form) = self.key_form.take() else {
+                    return Vec::new();
+                };
+                if !form.check(&text) {
+                    self.key_form = Some(form);
+                    self.fail_in_sheet(crate::recovery::WRONG_WORDS);
+                    return Vec::new();
+                }
+                self.cur_mut().panel = Panel::None;
+                let loss = form.loses_chats();
+                self.say(crate::recovery::KEY_WORKS);
+                if self.backup.folder.is_none() {
+                    self.hint("/backup folder PATH");
+                }
+                let key = form.into_key();
+                return vec![if loss {
+                    Command::RecoveryKeyWithLoss(key)
+                } else {
+                    Command::RecoveryKey(key)
+                }];
+            }
+            Action::BackupFolder(folder) => {
+                return vec![Command::BackupFolder(folder)];
+            }
+            Action::BackupNow => {
+                if !self.backup.key {
+                    self.fail("Make a recovery key first");
+                    self.hint("/backup key");
+                    return Vec::new();
+                }
+                if self.backup.folder.is_none() {
+                    self.fail("Choose a folder for the backups first");
+                    self.hint("/backup folder PATH");
+                    return Vec::new();
+                }
+                return vec![Command::BackupNow];
+            }
+            Action::BackupLater => return vec![Command::BackupLater],
+            Action::ShareBackup(directory) => {
+                if !self.backup.key {
+                    self.fail("Make a recovery key first");
+                    return Vec::new();
+                }
+                self.backup_file = BackupFile::Writing;
+                return vec![Command::ShareBackup(directory)];
+            }
+            Action::BackupSent(sent) => {
+                self.backup_file = BackupFile::None;
+                return vec![Command::BackupSent(sent)];
+            }
+            Action::Restore { file, words } => {
+                if !matches!(self.phase, Phase::NeedsSetup) {
+                    self.fail(NEW_PROFILE_ONLY);
+                    return Vec::new();
+                }
+                return match RecoveryKey::parse(&words) {
+                    Ok(key) => {
+                        self.restoring = true;
+                        vec![Command::Restore { file, key }]
+                    }
+                    // the error has the place of a word, never the word
+                    Err(error) => {
+                        self.fail(error.to_string());
+                        Vec::new()
+                    }
+                };
+            }
+            Action::ShowSetup => match self.phase {
+                Phase::Reading => {
+                    self.phase = Phase::NeedsSetup;
+                    self.cur_mut().panel = Panel::None;
+                }
+                _ => self.fail("This profile has a server"),
+            },
+            Action::ReadRestored => {
+                if matches!(self.phase, Phase::NeedsSetup)
+                    && !self.snapshot.chats.is_empty()
+                {
+                    self.phase = Phase::Reading;
+                }
             }
             Action::EnrollCode(code) => {
                 if code.connection.endpoint != self.snapshot.server {

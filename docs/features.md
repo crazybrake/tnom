@@ -35,6 +35,40 @@ change. the state is of 2026-11-21. the file of each module is in the
   `cached_get_with`, `get_shared_with`). tests: `history.rs` (unit),
   `im-evidence/tests/history_store.rs`, `sync_cost.rs`
   `a_new_message_writes_one_chunk`.
+- backup of the history: the words and keys `im-core/src/backup/words.rs`,
+  the file `backup/file.rs`, the content `client/backup.rs`, the state
+  `client/backup_state.rs`, the sealed copy of the root keys and tokens
+  `client/key_copy.rs`, the chats that only a copy has `client/kept.rs`
+  (`State.kept`), the restore and the read-only chats `client/restore.rs`;
+  the writer `im-app/src/backup.rs`, the check of the words
+  `im-app/src/recovery.rs`; screens: `im-tui` (`/backup`, `--restore FILE`
+  or `restore` at the first start, test
+  `the_restore_option_asks_only_the_password_and_the_words`),
+  `im-gui/src/model/backup.rs` and `views/backup.rs`,
+  `apps/ios/native/Backup.m`. rules: the recovery key and its words never
+  go to the vault, a log, or an error; the archive holds no key, token, or
+  server address outside of the sealed copy; no device but the primary can
+  open the copy; a primary with no roots keeps the copy (`words_needed`,
+  `take_roots` with `Roots`, `DeviceProblem::NoCopy`,
+  `set_recovery_key_with_loss`, `BackupView.without_root`); the call with a
+  loss goes only after `Panel::KeyLoss` named the number. after a restore
+  `BackupView.renew` asks for a new file (`recovery::RENEW`) from the first
+  chat that is back (`came_back`) until a file is written after it; it goes
+  before the offer of a key, and "later" hides it in this session only
+  (`Client.renew_later`). tests: `comeback/renew.rs`,
+  `a_restore_asks_for_a_new_file_and_then_for_a_key` (`im-tui`),
+  `the_bar_asks_for_one_thing` (`im-gui`). in `im-app`:
+  `Command::TakeRoots`, `Event::RootsTaken`,
+  `Command::RecoveryKeyWithLoss`, `Panel::OldWords`; in `im-tui`:
+  `/backup words`, the forms `Wizard::old_words` and `Wizard::key_loss`,
+  and the line in `view/frame.rs` that stays. tests:
+  `im-evidence/tests/backup.rs`, `the_sample_archive_of_version_1_reads`
+  and `the_sample_archive_of_part_2_reads` (`samples.rs`),
+  `no_secret_goes_into_a_log` (`logs.rs`: a restore and a return by the
+  worker, with the log of `-vvv` in a file),
+  `a_cancelled_share_does_not_count_as_a_backup`, the unit tests of these
+  modules, and the native Settings contract tests. format:
+  [storage.md](storage.md#archive-of-a-profile).
 - the client state is one JSON record in the vault (`State` in
   `client/state.rs`). new fields use `#[serde(default)]`, so old profiles
   read; `deny_unknown_fields` is on the structs that only the vault stores.
@@ -460,7 +494,12 @@ change. the state is of 2026-11-21. the file of each module is in the
   admin with INVITE.
 - commits: `client/group.rs` `start_commit`, `append_commit`, `merged`;
   `chat_crypto/group.rs` `commit`, `open`. the first valid commit of an
-  epoch in the log wins.
+  epoch in the log wins. a commit with a lost append reply merges by its
+  bytes (`Chat::is_pending_commit`, `merge_own` in `client/group.rs` and
+  `client/sync.rs`): `a_commit_with_a_lost_reply_merges_after_a_rotation`
+  (groups), `a_device_add_with_a_lost_reply_merges_after_a_rotation`
+  (devices), `an_own_commit_with_a_lost_reply_merges_one_time`
+  (`own_device.rs`).
 - token rotation on removal or demotion: `Client::change`, `rotate`.
 - first text after a join: `Client::send` accepts a text when the MLS group
   is ready and its current rights allow SEND. before the write token
@@ -1804,7 +1843,8 @@ change. the state is of 2026-11-21. the file of each module is in the
   `UnlockFailure::Newer` in `im-app/src/worker.rs`. an unknown operation:
   `handle_frame` and `net.rs` `parse`.
 - the samples: `samples/<version>/` and `im-evidence/tests/samples.rs`
-  (`make_samples`, `samples_exist`, `each_sample_opens_and_syncs`,
+  (`make_samples`, `make_archive`, `samples_exist`,
+  `each_sample_opens_and_syncs`,
   `each_stored_frame_parses_and_gets_a_reply`); the fixture
   `Fixture::open_server`, `set_server_clock_at`, `Client::set_clock_at`.
 - tests: `im-server/tests/schema.rs`, the unit tests of `schema.rs` and
@@ -2158,9 +2198,145 @@ protocol, stored state, or live acceptance marks.
   the leave as a person. names, saved messages, the recovery key, and
   removal come later.
 - leaf binding: `group/device.rs` (`im.device.v1`, `0xF0A4`, digest,
-  `root_of`, `classify`, limits 5 leaves per root and 5000 per group).
+  `link_of`, `root_of`, `classify`, limits 5 leaves per root and 5000 per
+  group). version 2 of the link has a number and a kind (`sign_numbered`,
+  `next_number`); `next_link_number` in `client/state.rs` chooses the
+  version by `return-v1`, for `leaf_made` in `client/transfer.rs` and
+  `commit_rekey` in `client/adopt.rs`. `Chat::link_number` keeps the
+  highest own number. tests: `group/device.rs`,
+  `a_rekey_makes_a_device_link_with_no_lower_number` in
+  `chat_crypto/tests.rs`, `a_chat_with_an_old_client_gets_old_links` and
+  `a_rekey_gets_a_number`, `a_rekey_gets_no_number_with_an_old_client`, and
+  `an_old_client_that_joins_after_the_link_stops_the_add` in
+  `im-evidence/tests/caps.rs` (`Client::make_old_links` makes a client of
+  before version 2; `add_ready` in `client/transfer.rs` holds the add),
+  `the_copy_has_the_highest_number_of_the_own_links` in
+  `im-evidence/tests/backup.rs`.
 - rules: `group/rules.rs` `devices` (`RuleError::Devices`); a device change
   needs the root of the leaf.
+- return of a person, the restored client: `client/comeback.rs`
+  (`state_of`, `comeback_at`, `is_due`, `read_answers`, `join`, `settle`,
+  `judge`), `State.returning`, `restore` in `client/restore.rs` (`Restore`;
+  `empty_row` for a chat that only the copy has), `ChatView.returning` and
+  `Client::returning`, `ChatView.unproved` (`comeback::maker`, and
+  `kept::ended` after an end with no proof), `Client::replaced`,
+  `Problem::Replaced`, `GroupEvent::CameBack`. rules: one chat stops no
+  other; a request is stored before it is sent; at most 3 in 24 hours; the
+  primary keeps the root at a rekey (`adopt::rekeyed`); the return goes on
+  after each stop; the next copy of the keys has each chat that waits, with
+  the newest tokens; the only manager of a group changes the tokens after
+  `Returning::proves`, and no other own device gets the chat before that;
+  `depart` waits while `holds_leave`, and a departing chat makes no
+  request; `can_open` in `chat_crypto/mod.rs` chooses the records that
+  count against a group, with the errors `OtherKeys` and `PendingEpoch`;
+  the count goes on until the proof; a copy and an archive of a group with
+  no proof keep the manage token and the members of the opened ones
+  (`known_manage`, `hidden`); `next_step` decides on the state with no
+  write. tests: the unit tests in `comeback/tests.rs`,
+  `im-evidence/tests/comeback/` (`start.rs` the restore, `full.rs` the
+  whole way, `repeat.rs` stops, weeks, and false answers with
+  `Client::false_answer`, `lies.rs` old records and false groups,
+  `proof.rs` the count until the proof and the name of the maker,
+  `renew.rs` the request for a new file, `old_devices.rs` old devices and a
+  lost primary, `rivals.rs` two restores of one file, `access.rs` tokens,
+  servers, and own devices), a part of the test file `comeback.rs`.
+- return of a person, the screens: the texts and rules are in
+  `im-app/src/recovery.rs` (`RETURN_GUIDE`, `OTHER_DEVICES`, `RETURN_SOON`,
+  `return_status`, `return_line`, `unproved_text`, `loss_text`,
+  `roots_text`) and `state.rs` (`Panel::ReturnGuide`, `AppState::guide`,
+  `closed_text`, `backup_page`); `worker.rs` opens the client after a
+  restore (`show_opened`). the mark of the guide is `Snapshot.guide`
+  (`return_guide` in the vault), and `Command::CloseGuide` ends it. the
+  terminal draws them in `view/frame.rs` and `view/panels.rs`
+  (`draw_guide`, `draw_backup`), and the Mac in
+  `im-gui/src/views/comeback.rs` (the guide, the status line, the old
+  words, the loss), `model/banners.rs` (`Banner::Return`), `model/chats.rs`
+  (the text of a row with no messages), and `group_info.rs`
+  (`remove_sheet`). the iPhone uses these views for the list, the chat, the
+  guide, and the form of a restore; its Settings get the rest from
+  `native_settings/codec.rs` (`returning`, `replaced`, `guide`,
+  `backup.panel`, `SettingsPresentation::old_words`) into `Backup.m`, and
+  its native Info has `return_line` and `remove_question` (action 14 is
+  Cancel; `Participant.m`, `askRemovalAgain`). `AppState::removal_question`
+  keeps the question of a removal in a sheet, and `roots_error` the error
+  of the form of the words. rules: a removal in a group with no proof asks
+  one time; the yes ends with the next action. a chat with
+  `Problem::Replaced` takes no text, and a newer chat of the same profile
+  does. `Snapshot.replaced` gives one notice in each open session.
+  `Event::Backup` with `BackupView.destroy_old` gives the word to destroy
+  the old files. after a key with a loss, `BackupView.keep_old` stays for
+  each later key and gives `KEEP_OLD` in its place. tests:
+  `the_old_files_go_after_the_first_file_with_the_new_key`,
+  `a_restore_still_keeps_the_files_of_before_a_loss`
+  (`im-evidence/tests/backup.rs`),
+  `the_next_primary_keeps_the_files_of_before_a_loss`
+  (`comeback/old_devices.rs`),
+  `after_a_loss_the_page_says_to_keep_the_old_files`,
+  `a_restore_with_keys_opens_the_client`, `the_worker_takes_the_old_words`
+  (`worker.rs`), `the_guide_opens_once_after_a_restore`,
+  `each_way_out_of_the_guide_closes_it`,
+  `a_replaced_profile_has_no_composer`,
+  `the_first_file_with_a_new_key_says_what_to_destroy`,
+  `each_return_state_has_its_line`,
+  `a_removal_in_an_unproved_group_asks_first`,
+  `a_key_with_a_loss_names_the_number_first`,
+  `a_window_sees_the_question_of_a_removal`,
+  `the_form_of_the_old_words_has_its_own_error` (`im-app/tests/state.rs`),
+  `a_returning_chat_shows_its_line`,
+  `the_words_field_shows_when_roots_are_missing`,
+  `lost_words_ask_before_a_new_key` (`im-gui`, `views/comeback.rs`),
+  `the_restore_form_warns_about_the_other_devices` (`views/root.rs`),
+  `the_snapshot_carries_the_return_and_its_guide`,
+  `the_backup_page_takes_the_old_words`,
+  `lost_words_ask_before_a_key_with_a_loss` (`native_settings/codec.rs`),
+  `a_native_removal_in_an_unproved_group_asks_first`,
+  `a_native_chat_carries_its_return_line` (`views/root/participant.rs`),
+  `the_phone_reminds_after_a_new_chat` (`views/backup.rs`),
+  `testTheBackupPageTakesTheOldWords`,
+  `testLostWordsNameTheLossBeforeANewKey` (`SettingsContractTests.m`),
+  `testUnprovedRemovalAsksASecondTime` (`ParticipantUITests.m`),
+  `the_guide_fits_and_scrolls`, `the_request_for_the_words_stays`
+  (`im-tui/tests/screen.rs`),
+  `a_closed_participant_screen_ends_its_question` (`views/root.rs`),
+  `testAWrongEntryIsSpoken` (`SettingsContractTests.m`).
+- keys under a sheet of the Mac: `Shell::guard_composer`
+  (`views/shell_keys.rs`). while a `Layer::Dialog` is open, the composer
+  behind it loses the focus to `sheet_focus` and gets no key and no paste,
+  and `ComposerView::enter` sends nothing; the focus comes back after the
+  sheet. Enter closes a sheet that only informs (`only_informs`: Status,
+  the guide of a restore), and answers no question. a sheet with a field of
+  its own keeps its Enter. Cmd-1 to Cmd-9 and Ctrl-Tab change no chat
+  behind a sheet (`sheet_open`; test
+  `no_key_changes_the_chat_behind_a_sheet`). an error that a sheet shows
+  has `Notice.in_sheet`, so Info and the composer do not show it; an answer
+  that comes after the sheet closed shows there (`fail_in_sheet` and
+  `LinkFailed` in `im-app/src/state.rs`). tests: `dialog_tests` in
+  `views/shell_keys.rs`, `the_error_of_a_sheet_belongs_to_it`
+  (`im-app/tests/state.rs`).
+- return of a person, the work of a member: `client/return_record.rs`
+  (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
+  `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,
+  `PendingCommit.returned`, `Held::Answer` in `client/tree_object.rs`,
+  `start_by_itself` in `client/direct_tokens.rs` (each start of new tokens
+  that no person asked for; `comeback::holds_start` holds it),
+  `GroupEvent::Returned`, `ChatView.return_waits`, and `waits_for_time` in
+  `client/watch.rs`. rules: one request of each person; the caps of the
+  lost person do not count; the answer is stored with the merge; each
+  holder of the manage token rotates; a newer request outlives the merge of
+  an older return (`after_commit`); an answer goes only while its leaf is
+  in the chat (`is_waited`); a welcome that waits for its tree keeps its
+  leaf (`a_late_answer_is_not_for_a_newer_leaf`). tests:
+  `im-evidence/tests/comeback.rs`, the unit tests of `return_record.rs` and
+  `bring_back.rs`, `the_return_line_has_its_text` in `client/names.rs`.
+- return of a person, the commit: `return_of` in `group/device.rs`,
+  `comes_back` in `group/rules.rs` (`RuleError::Return`), `bring_back` and
+  `judge_return` in `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an
+  old leaf: `replaced` in `client/transfer.rs` stops the chat for good
+  (`Chat.replaced`, `Problem::Replaced`). tests: unit tests in
+  `group/rules.rs`, `chat_crypto/tests/returns.rs` (also the link and the
+  number at an update and a rekey, `keeps_link`), and
+  `a_return_drops_the_own_commit_in_a_group` in
+  `client/sync/own_device.rs`.
 - MLS: `chat_crypto/mod.rs` (`leaf_roots`, `roster`, `device_commit`),
   `chat_crypto/group.rs` (commit, open, welcome); the first device adds
   `0xF0A4` to `RequiredCapabilities` (`extension::context_extensions`). a
@@ -2200,8 +2376,11 @@ protocol, stored state, or live acceptance marks.
   events `offer`, `leaf`, `link`, `package`, `welcome`; `Transfer`,
   `Arrival`, the self outbox in `OwnDevices`). the primary commits one add
   at a time with a random pause of 5..=60 s, only when `devices_ready`;
-  else the chat waits (`TransferState::OldPeer`). the welcome goes after
-  the merge (`PendingCommit.device`, `receive` in `client/sync.rs`).
+  else the chat waits (`TransferState::OldPeer`). a chat that came back
+  with no proof waits as `TransferState::Unproved` (`comeback::unproved`;
+  `proof_came` starts the next pass), and a lost chat makes no offer and no
+  add (`is_held`). the welcome goes after the merge
+  (`PendingCommit.device`, `receive` in `client/sync.rs`).
   `Snapshot.transfers` shows the waiting chats. a final refusal of the add
   ends the transfer (`drop_refused_add` in `client/group.rs`); a closed
   chat ends its transfers (`advance`). tests:
@@ -2249,8 +2428,10 @@ protocol, stored state, or live acceptance marks.
   takes each leaf once. at `left` (`left` in `client/transfer.rs`) a direct
   chat goes with no record, a group chat gets `Chat::departing` (hidden, no
   texts, no commits; `depart` proposes the own leave in each epoch while
-  the leaf stays), and an arrival, adopt, transfer, and adopted root of
-  that chat go. tests: `im-evidence/tests/devices_sync.rs`, unit tests in
+  the leaf stays; `comeback::holds_leave` holds it after a return with no
+  proof, at most for the 14 days of a request), and an arrival, adopt,
+  transfer, and adopted root of that chat go. tests:
+  `im-evidence/tests/devices_sync.rs`, unit tests in
   `chat_crypto/group/tests.rs`.
 - leave text (stage 3a): `all_devices_note` in `im-app/src/onboard.rs` adds
   "This happens on all your devices." to the leave and delete confirmation

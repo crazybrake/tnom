@@ -93,8 +93,10 @@ impl Shell {
                 target.bounds = self.header_menu_bounds.get()?;
                 target.title = crate::model::chats::phone_chat_name(chat);
                 target.chat = Some(chat.id.clone());
-                target.kind =
-                    if chat.kind == GroupKind::Group { 2 } else { 1 };
+                // nobody leaves a restored group: it is only deleted here
+                let group =
+                    chat.kind == GroupKind::Group && !chat.restored;
+                target.kind = if group { 2 } else { 1 };
                 target.actions = 1 << 1;
                 for code in 2..=7 {
                     if chat_action(code)

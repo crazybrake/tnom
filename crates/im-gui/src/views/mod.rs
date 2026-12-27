@@ -2,7 +2,9 @@
 //! GPUI types.
 mod about;
 mod appearance;
+mod backup;
 mod chat_menu;
+mod comeback;
 mod composer;
 mod devices;
 mod feed;
@@ -679,6 +681,7 @@ fn action_name(action: &Action) -> String {
         Action::LinkPassword(_) => "LinkPassword".into(),
         Action::ConfirmLink(yes) => format!("ConfirmLink {yes}"),
         Action::AskHistory => "AskHistory".into(),
+        Action::BackupLater => "BackupLater".into(),
         Action::JoinDevice { code, name } => {
             format!("JoinDevice {} {name}", code.as_str())
         }

@@ -166,15 +166,10 @@ pub fn draw(frame: &mut Frame, state: &AppState, ui: &mut UiState) {
         return;
     }
     match state.phase {
-        Phase::Open => {
+        Phase::Open | Phase::Reading => {
             frame::draw_main(frame, area, state, ui);
             panels::draw(frame, area, state, ui);
-            if matches!(
-                state.view().panel,
-                im_app::state::Panel::Enroll
-                    | im_app::state::Panel::LinkPassword
-                    | im_app::state::Panel::RemovePassword
-            ) {
+            if state.view().panel.is_form() {
                 forms::draw(frame, area, state, ui);
             }
         }

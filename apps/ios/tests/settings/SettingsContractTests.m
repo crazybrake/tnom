@@ -1,6 +1,8 @@
 #import <XCTest/XCTest.h>
+#import <objc/runtime.h>
 #import "../../native/Settings.h"
 #import "../../native/LimitedField.h"
+#import "../../native/Backup.h"
 extern ImSettings *fixtureSettings;
 extern UINavigationController *fixtureNavigation;
 extern NSMutableDictionary *fixtureData;
@@ -58,6 +60,231 @@ void FixtureReset(void);
     XCTAssertEqual(fixtureNavigation.topViewController, page);
     XCTAssertEqual(fixtureNavigation.viewControllers.count, 2u);
 }
+- (NSArray *)titles {
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    return [[page rows] valueForKey:@"title"];
+}
+- (void)press:(NSString *)identifier {
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    for (NSDictionary *row in [page rows])
+        if ([row[@"id"] isEqual:identifier])
+            [row[@"button"] sendActionsForControlEvents:
+                UIControlEventTouchUpInside];
+    [self waitForNavigation];
+}
+- (void)testTheWordsShowOnceAndNeedACheck {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"backup"]; [self waitForNavigation];
+    [self press:@"settings-backup-key"];
+    XCTAssertTrue([[self titles] containsObject:@"1  word1\t13  word13"]);
+    XCTAssertTrue([[self titles] containsObject:
+        @"12  word12\t24  word24"]);
+    ImSettingsPage *words = (id)fixtureNavigation.topViewController;
+    [self press:@"settings-backup-written"];
+    XCTAssertEqual([words rows].count, 0u);
+    XCTAssertFalse([fixtureNavigation.viewControllers
+        containsObject:words]);
+    ImBackupPage *check = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(check.kind, @"backup-check");
+    UITextField *field = [check rows][1][@"field"];
+    field.text = @"one two three";
+    [check submitWords];
+    XCTAssertEqual(fixtureNavigation.topViewController, check);
+    XCTAssertEqualObjects(field.text, @"");
+    field.text = @"word3 word11 word20";
+    [check submitWords]; [self waitForNavigation];
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(page.kind, @"backup");
+}
+- (void)testLeavingTheWordsCancelsTheKey {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"backup"]; [self waitForNavigation];
+    [self press:@"settings-backup-key"];
+    [fixtureNavigation popViewControllerAnimated:NO];
+    [self waitForNavigation];
+    XCTAssertEqual(fixtureData[@"backup"][@"asked"], NSNull.null);
+}
+- (void)setBackup:(NSDictionary *)changes {
+    NSMutableDictionary *backup = [fixtureData[@"backup"] mutableCopy];
+    [backup addEntriesFromDictionary:changes];
+    fixtureData[@"backup"] = backup;
+    [fixtureSettings poll]; [self waitForNavigation];
+}
+- (NSArray *)texts {
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    NSMutableArray *texts = [NSMutableArray new];
+    for (NSDictionary *row in [page rows]) {
+        [texts addObject:row[@"title"] ?: @""];
+        [texts addObject:row[@"detail"] ?: @""];
+        NSString *title = [row[@"button"]
+            titleForState:UIControlStateNormal];
+        if (title) [texts addObject:title];
+    }
+    return texts;
+}
+- (void)answer:(NSString *)title {
+    UIAlertController *alert =
+        (id)fixtureNavigation.topViewController.presentedViewController;
+    XCTAssertTrue([alert isKindOfClass:UIAlertController.class]);
+    for (UIAlertAction *action in alert.actions) {
+        if (![action.title isEqual:title]) continue;
+        void (^run)(UIAlertAction *) = [action valueForKey:@"handler"];
+        [alert dismissViewControllerAnimated:NO completion:nil];
+        run(action); [self waitForNavigation];
+        return;
+    }
+    XCTFail(@"no button %@", title);
+}
+- (ImBackupPage *)openOldWords {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"backup"]; [self waitForNavigation];
+    [self setBackup:@{@"words_text":@"Words are needed", @"key":@YES}];
+    XCTAssertTrue([[self texts] containsObject:@"Type the words"]);
+    [self press:@"settings-backup-old"];
+    ImBackupPage *page = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(page.kind, @"backup-old");
+    XCTAssertEqualObjects(page.title, @"Keys");
+    return page;
+}
+- (UITextField *)fieldOf:(ImBackupPage *)page {
+    for (NSDictionary *row in [page rows])
+        if (row[@"field"]) return row[@"field"];
+    return nil;
+}
+- (void)testTheBackupPageTakesTheOldWords {
+    ImBackupPage *page = [self openOldWords];
+    UITextField *field = [self fieldOf:page];
+    XCTAssertEqual(field.autocorrectionType,
+        UITextAutocorrectionTypeNo);
+    XCTAssertEqual(field.spellCheckingType, UITextSpellCheckingTypeNo);
+    XCTAssertEqual(field.autocapitalizationType,
+        UITextAutocapitalizationTypeNone);
+    // one word can be wrong: the text stays for a change
+    field.text = @"other words"; [page submitWords];
+    XCTAssertEqual(fixtureNavigation.topViewController, page);
+    XCTAssertEqualObjects(field.text, @"other words");
+    XCTAssertTrue([[self texts] containsObject:@"Wrong word"]);
+    // the app goes to the background
+    [fixtureSettings suspend];
+    XCTAssertEqualObjects(field.text, @"");
+    field.text = @"old words"; [page submitWords];
+    XCTAssertEqualObjects(field.text, @"");
+    XCTAssertEqual(fixtureNavigation.topViewController, page);
+    [self setBackup:@{@"roots_pending":@NO, @"panel":NSNull.null,
+        @"words_text":NSNull.null}];
+    ImSettingsPage *back = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(back.kind, @"backup");
+    XCTAssertFalse([[self texts] containsObject:@"Type the words"]);
+}
+- (void)testTheWordsFieldStartsWhereTheTextStarts {
+    ImBackupPage *page = [self openOldWords];
+    UITextField *field = [self fieldOf:page];
+    field.text = @"one";
+    [page.view layoutIfNeeded];
+    CGRect text = [field convertRect:[field textRectForBounds:field.bounds]
+        toView:page.view];
+    UITableViewCell *first = [page.tableView cellForRowAtIndexPath:
+        [NSIndexPath indexPathForRow:0 inSection:0]];
+    CGRect label = [first.textLabel convertRect:first.textLabel.bounds
+        toView:page.view];
+    XCTAssertGreaterThan(CGRectGetWidth(text), 200);
+    XCTAssertEqualWithAccuracy(CGRectGetMinX(text),
+        CGRectGetMinX(label), 1);
+}
+- (void)testAWrongEntryIsSpoken {
+    ImBackupPage *page = [self openOldWords];
+    NSMutableArray *spoken = [NSMutableArray new];
+    Method method = class_getInstanceMethod(ImBackupPage.class,
+        @selector(announce:));
+    IMP old = method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(
+        ^(id me, NSString *text) { [spoken addObject:text]; }));
+    [self fieldOf:page].text = @"other words"; [page submitWords];
+    [fixtureSettings poll];
+    XCTAssertEqualObjects(spoken, @[@"Wrong word"]);
+    // the same error of the next entry is news too
+    [page submitWords]; [fixtureSettings poll];
+    method_setImplementation(method, old);
+    NSArray *twice = @[@"Wrong word", @"Wrong word"];
+    XCTAssertEqualObjects(spoken, twice);
+}
+- (void)testLeavingTheOldWordsClearsThem {
+    ImBackupPage *page = [self openOldWords];
+    UITextField *field = [self fieldOf:page];
+    field.text = @"private words";
+    [fixtureNavigation popViewControllerAnimated:NO];
+    [self waitForNavigation];
+    XCTAssertEqualObjects(field.text, @"");
+    XCTAssertEqual(fixtureData[@"backup"][@"panel"], NSNull.null);
+}
+- (void)testLostWordsNameTheLossBeforeANewKey {
+    [self openOldWords];
+    [self press:@"settings-backup-lost"];
+    UIAlertController *alert =
+        (id)fixtureNavigation.topViewController.presentedViewController;
+    XCTAssertEqualObjects(alert.message, @"Three chats are lost");
+    XCTAssertEqual(fixtureData[@"backup"][@"asked"], NSNull.null);
+    [self answer:@"Cancel"];
+    XCTAssertEqual(fixtureData[@"backup"][@"panel"], NSNull.null);
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(page.kind, @"backup");
+    // a new key asks for the old words first
+    [self press:@"settings-backup-key"];
+    page = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(page.kind, @"backup-old");
+    [self press:@"settings-backup-lost"];
+    [self answer:@"Lose them"];
+    page = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(page.kind, @"backup-words");
+    XCTAssertTrue([[self texts] containsObject:@"Write the words down"]);
+    [self press:@"settings-backup-written"];
+    ImBackupPage *check = (id)fixtureNavigation.topViewController;
+    [self fieldOf:check].text = @"word3 word11 word20";
+    [check submitWords]; [self waitForNavigation];
+    XCTAssertEqualObjects(fixtureData[@"loss_accepted"], @YES);
+}
+- (void)testTheBackupPageShowsTheReturnAndItsGuide {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"backup"]; [self waitForNavigation];
+    XCTAssertTrue([[self texts] containsObject:@"Limits of a backup"]);
+    fixtureData[@"return_text"] = @"Coming back";
+    fixtureData[@"replaced_text"] = @"Restored elsewhere";
+    fixtureData[@"guide"] = @{@"title":@"What now",
+        @"lines":@[@"First", @"Second"]};
+    [fixtureSettings poll];
+    NSArray *texts = [self texts];
+    for (NSString *text in @[@"Coming back", @"Restored elsewhere",
+        @"What now"]) XCTAssertTrue([texts containsObject:text]);
+    [fixtureSettings show:@"backup-guide"]; [self waitForNavigation];
+    XCTAssertEqualObjects(fixtureNavigation.topViewController.title,
+        @"What now");
+    NSArray *lines = @[@"First", @"Second"];
+    XCTAssertEqualObjects([self titles], lines);
+}
+- (void)testTheDevicesPageAsksForTheOldWords {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"devices"]; [self waitForNavigation];
+    XCTAssertFalse([[self texts] containsObject:@"Type the words"]);
+    fixtureData[@"link_problem"] = @"Words are needed";
+    [self setBackup:@{@"words_text":@"Words are needed"}];
+    [self press:@"settings-backup-old"];
+    ImSettingsPage *page = (id)fixtureNavigation.topViewController;
+    XCTAssertEqualObjects(page.kind, @"backup-old");
+}
+- (void)testOnlyASentFileCountsAsABackup {
+    [fixtureSettings openSource:42]; [self waitForNavigation];
+    [fixtureSettings show:@"backup"]; [self waitForNavigation];
+    NSMutableDictionary *backup = [fixtureData[@"backup"] mutableCopy];
+    backup[@"key"] = @YES; fixtureData[@"backup"] = backup;
+    [fixtureSettings poll];
+    ImBackupPage *page = (id)fixtureNavigation.topViewController;
+    for (NSNumber *sent in @[@NO, @YES]) {
+        [self press:@"settings-backup-now"];
+        XCTAssertTrue([fixtureData[@"backup"][@"writing"] boolValue]);
+        [page finishShare:sent.boolValue];
+        XCTAssertEqualObjects(fixtureData[@"backup"][@"sent"], sent);
+    }
+}
 - (void)testInvalidatedSnapshotClosesTheFlow {
     [fixtureSettings openSource:42];
     FixtureInvalidate();
@@ -91,7 +318,7 @@ void FixtureReset(void);
     [fixtureSettings openSource:42]; [self waitForNavigation];
     ImSettingsPage *page = (id)fixtureNavigation.topViewController;
     UITableViewCell *cell = [page.tableView cellForRowAtIndexPath:
-        [NSIndexPath indexPathForRow:4 inSection:0]];
+        [NSIndexPath indexPathForRow:5 inSection:0]];
     XCTAssertTrue([cell.accessoryView isKindOfClass:UISwitch.class]);
     UISwitch *toggle = (id)cell.accessoryView;
     toggle.on = NO;

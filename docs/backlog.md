@@ -64,9 +64,9 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
   the keyboard, the search interface, or both, and which gesture does it.
 - item 16: search in chats. clarify the missing capability and whether this
   means one chat, all chats, or finding a chat in the list.
-- item 17: backup and restore. extend the existing
-  [profile backup and restore task](#a-backup-of-a-profile-and-its-restore)
-  with native iOS entry points and flows; retain its security constraints.
+- item 17: backup and restore: the iPhone has the page Backup in Settings,
+  the restore at the first start, and the return into the chats; the live
+  check is open ([task](#a-backup-of-a-profile-and-its-restore)).
 - item 19: text formatting. define supported formatting and editing,
   display, and cross-client behavior before choosing a stored format.
 - item 22: remove manual shortcut handling in favor of standard platform
@@ -2022,16 +2022,67 @@ clearing"):
   is not wanted (it needs the right to delete each message of the peers).
 - the terminal client: a command to clear a chat, if it costs little.
 
+## a profile that came to another phone as a copy
+
+the iOS client keeps the profile out of the iCloud and Finder backups
+(`NSURLIsExcludedFromBackupKey`, `apps/ios/native/Background.m`), so a
+phone restored from such a backup starts with no profile. not known:
+whether the direct move from iPhone to iPhone copies the directory. if it
+does, two phones have the same leaf key and disturb each other in each
+group.
+
+- check the direct move with a disposable profile.
+- if the profile comes with it: keep a random mark in the Keychain (this
+  device only) and in the vault. when the mark of the Keychain is missing
+  or differs, do not connect; tell the person to link this phone as a new
+  device or to restore the history from a backup.
+
 ## a backup of a profile and its restore
 
-request of 2026-12-03, again on 2026-12-10 (a full backup of the data of a
-person, and a restore on another device): a backup of all chats of a
-profile, and a restore from it later, for example when a person lost the
-phone and keeps the archive. in the scope of release 0.1 since 2026-12-25
-([release](release.md)). the
-[draft design](superpowers/specs/2026-12-25-profile-backup-design.md) is
-the current text: the person comes back as the same person, with a new
-device, and it replaces the points below where they differ.
+both parts are implemented on `feat/backup-1`, not merged, live checks
+open: a recovery key and an archive file with the history, and the return
+of the person into the chats ([usage](usage.md#backup-and-restore)). the
+[design](superpowers/specs/2026-12-25-profile-backup-design.md) and its two
+parts are the current text and replace the points below where they differ.
+
+open design points, found while building part 2 (2026-12-27):
+
+- a new own device waits with no end for a chat in which an old member
+  never updates, though a device link of version 1 would work there. its
+  key package ends after about 3 months, and then the transfer of this chat
+  is over for good. decide: offer a link of version 1 after some time, or
+  say in the chat for whom it waits.
+- an open transfer of a chat that the primary lost for good, with no return
+  possible, waits with no end, and it holds the automatic send of the
+  history to the new device. decide how the transfer and the arrival on the
+  other side end.
+- a return box on the server for each person and chat: it would bring back
+  a reader, and a person whose tokens changed after the last file. it
+  changes the wire, the server, and its limits. do it only if this happens
+  often.
+- a member that can only read, or a second device of a member, with an old
+  client loses the chat at a return with no warning, and needs a new
+  invitation. a check of each leaf before the commit cannot replace it: a
+  reader cannot commit the update of its leaf, so such a check would hold
+  the group with no end. decide: a line in the chat for these members, or a
+  notice in the old client.
+- a group in which all others can only read gives no return. decide: a hint
+  to the only writer to make a second one, or the return box above.
+- the copy of a group that is live and has no proof yet has the write token
+  of the member that made the welcome. in a false group this token can be
+  false too. decide whether the copy keeps the token of before until the
+  proof.
+- a chat that only the copy has (`State.kept`): the members that the
+  archive knew (`Kept.known`) are not in the next copy, so a later restore
+  has a weaker proof for this group.
+- the limit of a copy is 128 chats, with no limit on its servers. say in
+  the backup page when a chat has no place, and set a limit for servers.
+- when another own device writes the first file with a new recovery key, no
+  device says "Destroy the old files and the old words". decide: tell it by
+  the self event `backup_made`.
+- no limit on the returns of one person: a thief with the root key and the
+  write token can make one about each 10 seconds
+  ([threat model](threat-model.md#a-thief-and-the-return-of-a-person)).
 
 what the archive holds and what a restore gives:
 
@@ -2153,20 +2204,87 @@ proposal:
 
 - no device events (new or removed, own or of a peer) in the chats.
 - one notice on each own device of the person: "Linked a new device: NAME,
-  TIME", with a way to Devices, where it can be removed.
+  TIME", with a way to Devices, where it can be removed. the place of the
+  notice: see "a service chat for the notices of the profile" below.
 - the number of devices of a member in the chat Info, if wanted, not in the
   feed.
 - the list line of a chat: the last message, not an event, unless the chat
   has no message (GUI, iOS, terminal).
 - the events already in the history: hide them in the view, or keep them.
 
+## a service chat for the notices of the profile
+
+wish (2026-12-26): a link of a device and a restore from a backup must
+leave a record that the person finds later, as the login messages of
+Telegram do. the first idea was to write it into Saved messages.
+
+proposal: a separate chat with the name "tnom", only to read, one for each
+profile.
+
+- the client of each own device writes the records, from the signed events
+  of the self group. the server writes nothing: it does not know the
+  devices of a person, and a text of a server in this chat would be a way
+  to deceive the person (a false "your account is blocked"). a notice about
+  a server names the server, and it is a text of the client too.
+- not Saved messages: there the person writes, so a record among the notes
+  is easy to miss, and a note can look like a record.
+- records: a device was linked, a device was removed, a device became the
+  primary, a new recovery key was made. each has the name of the device and
+  the time, and a way to Devices.
+- a restore goes with no server first, so the other devices learn of it
+  only when the restored profile comes back into a chat
+  (`State.replaced_at`), and a restore of a file with no keys is never
+  seen. the chat must not promise more than this.
+- it replaces the device events in each chat (the section above).
+- the chat shows in the list only when it has a record; an important record
+  counts as unread.
+
+open points: which records make a notification; whether the record is a new
+self event or each device writes it from the events that it reads; a device
+that was offline for longer than the self log keeps its records; clear of
+the chat.
+
+related: Saved messages is one chat for the profile, not one for each
+server. its notes go through the server of the self group, and no screen
+says which one. show it in the Info of Saved messages (item 10 of the iOS
+review of 2026-12-16).
+
+## a reminder for each chat that comes back later
+
+found by the review of 2026-12-27. after a restore the client asks for a
+new backup until the first file is written. a chat that comes back after
+this file, or a group that changes its tokens later, has the old tokens in
+it. with no folder (always on the iPhone) only the weekly reminder follows,
+so a second loss in that time needs a new invitation to such a chat.
+
+- idea: show the reminder again when a chat came back, or changed its
+  tokens, after the last file.
+- a file that was started before the first return and confirmed after it
+  also ends the reminder. store the time of the first return and compare it
+  with the time of the file.
+
 ## device removal residuals
 
 found while building the removal of a device (2026-12-04):
 
-- the recovery key (scenario B of the multi-device design): a device that
-  removed the primary becomes the primary with no roots, and cannot link a
-  new device.
+- a device that removed the primary gets the roots with the words of the
+  recovery key (`take_roots`). a chat that only the lost primary had stays
+  in the copies (`State.kept`), but only a restore of a later file comes
+  back into it. this device could make a return (`State.returning`) for
+  such a chat itself, but it must not come back into a chat that the person
+  left.
+- until the words are typed there, the copy in the files of the new primary
+  has the tokens of before the removal. the removal changes the tokens of
+  most chats, so a restore of such a file needs a new invitation for these
+  chats.
+- a replaced old device (`State.replaced_at`) goes on with its backups. its
+  newer files do not have the keys of the chats into which the person came
+  back on the new device, and nothing says so on the old one. open: stop
+  the backups there, or show it at the file; and whether `keep last two`
+  may then delete the last good file. such a device can also offer a new
+  recovery key, and after the first file with it say "Destroy the old files
+  and the old words", though the older files are the better ones. so it
+  must make no such offer.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
 - a removed device of a member with write but no manage keeps the write

@@ -79,9 +79,11 @@ pub struct ComposerView {
     /// A code of the message, after "Join this code"; the chat screen
     /// takes it into the "Enter a code" sheet.
     pub(crate) invitation: Option<Zeroizing<String>>,
-    read_only: bool,
+    pub(super) read_only: bool,
     pub(crate) native: crate::model::native_input::NativeDocument,
     native_sent: Option<u64>,
+    /// A sheet covers the field: `Shell::guard_composer` keeps it.
+    pub(super) behind_sheet: bool,
     /// The last error notice of the state, until the next edit.
     notice: Option<String>,
     seen_notice: Option<String>,
@@ -141,6 +143,7 @@ impl ComposerView {
             read_only: false,
             native: Default::default(),
             native_sent: None,
+            behind_sheet: false,
             notice: None,
             seen_notice: None,
             _subscriptions: subscriptions,
@@ -221,11 +224,10 @@ impl ComposerView {
             return false;
         }
         if command == 3 {
-            if im_app::commands::secret_kind(text)
-                == Some(im_app::commands::SecretKind::LinkCode)
-            {
-                self.model.refused =
-                    Some(im_app::commands::LINK_CODE_REFUSED);
+            let reason = im_app::commands::secret_kind(text)
+                .and_then(im_app::commands::never_sent);
+            if reason.is_some() {
+                self.model.refused = reason;
                 cx.notify();
                 return false;
             }
@@ -388,7 +390,8 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only
+        if self.behind_sheet
+            || self.read_only
             || self.leave_pending(cx)
             || self.code_warning(cx).is_some()
         {
@@ -568,7 +571,7 @@ pub(crate) fn error_notice(
 ) -> Option<String> {
     state
         .notice_of(view)
-        .filter(|notice| notice.error)
+        .filter(|notice| notice.error && !notice.in_sheet)
         .map(|notice| notice.text.clone())
 }
 

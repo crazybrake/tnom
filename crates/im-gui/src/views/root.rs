@@ -33,7 +33,7 @@ fn seen(phase: &Phase) -> Seen {
     match phase {
         Phase::Locked { .. } => Seen::Locked,
         Phase::NeedsSetup => Seen::NeedsSetup,
-        Phase::Open => Seen::Open,
+        Phase::Open | Phase::Reading => Seen::Open,
         Phase::Stopped => Seen::Stopped,
     }
 }
@@ -85,6 +85,16 @@ impl Root {
             biometrics: settings.touch_id,
             ..Default::default()
         }
+    }
+
+    /// The bar about the backups opened Settings; one time.
+    pub fn phone_take_backup_request(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.bridge.update(cx, |bridge, _| {
+            std::mem::take(&mut bridge.backup_requested)
+        })
     }
 
     pub fn phone_settings_connection_requested(&self, cx: &App) -> bool {
@@ -306,7 +316,9 @@ impl Root {
                 }
             },
         ));
-        for field in [&fields.main, &fields.name, &fields.enrollment] {
+        for field in
+            [&fields.main, &fields.name, &fields.words, &fields.enrollment]
+        {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
@@ -787,6 +799,12 @@ impl Root {
                 (state.startup_failures, failure, seen(&state.phase))
             });
         self.failures = count;
+        let error = self.bridge.update(cx, |bridge, _| {
+            bridge.session.state.restore_error.take()
+        });
+        if let Some(error) = error {
+            self.flow.restore_failed(error);
+        }
         if let Some(failure) = failure {
             let failure = failure.unwrap_or(UnlockFailure::Other);
             let step = self.flow.failed(failure);
@@ -948,6 +966,10 @@ impl Root {
         } else if self.flow.screen == Screen::LinkName {
             let input = Fields::take(&fields.name, window, cx);
             self.flow.submit(input)
+        } else if self.flow.screen == Screen::Restore {
+            // the words stay: one of them can be wrong
+            let input = Fields::peek(&fields.words, cx);
+            self.flow.submit(input)
         } else {
             let input = Fields::take(&fields.main, window, cx);
             self.flow.submit(input)
@@ -976,6 +998,30 @@ impl Root {
     pub(crate) fn begin_link(&mut self, cx: &mut Context<Self>) {
         self.flow.begin_link();
         cx.notify();
+    }
+
+    pub(crate) fn begin_restore(&mut self, cx: &mut Context<Self>) {
+        let step = self.flow.begin_restore();
+        self.run(step, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn choose_backup(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let file = super::backup::choose_path(false, cx).await;
+            let _ = this.update(cx, |root, cx| {
+                if let Some(file) = file {
+                    root.flow.choose_file(file);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn read_restored(&mut self, cx: &mut Context<Self>) {
+        let action = im_app::action::Action::ReadRestored;
+        super::perform_in(&self.bridge, ViewId::MAIN, action, cx);
     }
 
     pub(crate) fn link_seen(&mut self, cx: &mut Context<Self>) {
@@ -1008,6 +1054,11 @@ impl Render for Root {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.deliver_url(window, cx);
+        if !matches!(self.flow.screen, Screen::Restore | Screen::Working)
+            && !self.fields.words.read(cx).value().is_empty()
+        {
+            Fields::take(&self.fields.words, window, cx);
+        }
         let open = matches!(self.phase, Seen::Open);
         crate::mobile::password_input(
             (open
@@ -1035,6 +1086,7 @@ impl Render for Root {
                 Screen::ServerCode
                     | Screen::LinkCode
                     | Screen::LinkName
+                    | Screen::Restore
                     | Screen::NewPassword
                     | Screen::Confirm
                     | Screen::Password
@@ -1043,6 +1095,8 @@ impl Render for Root {
                 self.focused = Some(screen);
                 let main = if screen == Screen::LinkName {
                     self.fields.name.clone()
+                } else if screen == Screen::Restore {
+                    self.fields.words.clone()
                 } else {
                     self.fields.main.clone()
                 };
@@ -1103,6 +1157,32 @@ mod tests {
             assert_eq!(r.flow.screen, Screen::Password);
             assert!(r.fields.tor_line.read(cx).value().is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn the_restore_form_warns_about_the_other_devices(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let dir = tempfile::tempdir().unwrap();
+        let bridge =
+            cx.new(|_| Bridge::new(dir.path().join("p"), false).unwrap());
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(bridge, Arc::new(FakePlatform::new()), window, cx)
+        });
+        root.update_in(cx, |r, _, cx| {
+            r.flow.screen = Screen::Restore;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let bounds = |cx: &mut gpui::VisualTestContext, name| {
+            cx.debug_bounds(name).expect(name)
+        };
+        let soon = bounds(cx, "restore-soon");
+        let others = bounds(cx, "restore-others");
+        let words = bounds(cx, "restore-words");
+        assert!(soon.bottom() <= others.top());
+        assert!(others.bottom() <= words.top(), "before the words");
     }
 
     #[gpui::test]
@@ -1585,6 +1665,61 @@ mod tests {
         cx.run_until_parked();
         root.update_in(cx, |r, window, cx| {
             assert_eq!(r.phone_participant_open(stale, window, cx), 0)
+        });
+    }
+
+    /// A forced close leaves no yes for the next plain alert.
+    #[gpui::test]
+    fn a_closed_participant_screen_ends_its_question(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{group, member, state};
+        use im_app::action::Action;
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            let mut chat = group("g", "Team", im_core::group::Rights::ALL);
+            chat.members.push(member(2, "Amy"));
+            chat.unproved = Some("Dave".into());
+            b.session.state = state(vec![chat]);
+            b.session.state.dispatch(Action::SelectChat("g".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(900.)));
+        root.update_in(cx, |r, window, cx| {
+            r.chats
+                .as_ref()
+                .unwrap()
+                .update(cx, |s, cx| s.show_info(window, cx))
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("member-0").unwrap().center();
+        let asked = |cx: &gpui::App| {
+            let state = &bridge.read(cx).session.state;
+            assert!(!state.action_pending());
+            state.removal_question(im_app::view::ViewId::MAIN).is_some()
+        };
+        root.update_in(cx, |r, window, cx| {
+            for _ in 0..2 {
+                let source = r.phone_message_menu(at, window, cx).unwrap();
+                let token =
+                    r.phone_participant_open(source.token, window, cx);
+                assert!(r.phone_participant_action(token, 8, "", cx));
+                assert!(asked(cx), "the first press asks each time");
+                r.phone_participant_close(token, window, cx);
+                assert!(!asked(cx));
+            }
         });
     }
 

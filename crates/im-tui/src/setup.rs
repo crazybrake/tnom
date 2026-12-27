@@ -1,15 +1,27 @@
+use crate::composer::Composer;
+use crate::keys::ComposerEdit;
 use im_app::action::Action;
+use im_app::commands::typed_path;
 use im_app::onboard;
+use im_app::recovery::{self, KeyForm};
 use im_app::worker::{
     CodeInput, LinkInput, SetupInput, Start, VoucherInput,
 };
+use im_core::backup::RecoveryKey;
 use im_core::client::ConnectionInfo;
 use im_core::group::link_code::is_link_code;
 use im_core::server_code::{is_server_code, ServerCode};
 use im_wire::Token;
+use std::borrow::Cow;
+use std::path::PathBuf;
 use zeroize::Zeroizing;
 
-#[derive(Clone, Copy)]
+const RESTORE_NOTE: &str =
+    "Type restore to read your old chats from a backup file.";
+const READ_NOTE: &str = "Type read to go back to the restored chats.";
+const KEY_COLUMNS: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Password,
     Confirmation,
@@ -18,6 +30,15 @@ enum Stage {
     Enrollment,
     LinkPassword,
     LinkName,
+    /// The words of a new recovery key show, then three are asked.
+    KeyWords,
+    KeyCheck,
+    RestoreFile,
+    RestoreWords,
+    /// The words of the recovery key on a device that lives.
+    OldWords,
+    /// A typed yes to a new key that loses so many chats.
+    KeyLoss(recovery::Loss),
 }
 
 /// Service values from the environment in debug mode, so that a test
@@ -43,8 +64,20 @@ pub struct Wizard {
     pin: Option<Token>,
     /// A link code that waits for the name of this device.
     link_code: Option<Zeroizing<String>>,
+    /// The words of a new recovery key, in lines, while they show.
+    grid: Vec<Zeroizing<String>>,
+    /// The places of the asked words.
+    asked: [usize; 3],
+    recovery: bool,
+    /// The person wants to restore: the profile opens first.
+    restore: bool,
+    /// Restored chats are there to read.
+    chats: bool,
+    file: PathBuf,
     /// The form sent its action and waits: it takes no input.
     working: bool,
+    /// The bytes of the input after the cursor.
+    after: usize,
 }
 
 impl Wizard {
@@ -61,7 +94,14 @@ impl Wizard {
             endpoint: String::new(),
             pin: None,
             link_code: None,
+            grid: Vec::new(),
+            asked: [0; 3],
+            recovery: false,
+            restore: false,
+            chats: false,
+            file: PathBuf::new(),
             working: false,
+            after: 0,
         }
     }
 
@@ -95,6 +135,70 @@ impl Wizard {
         wizard
     }
 
+    /// The words of `/backup key`, then the check of three of them.
+    pub fn recovery(form: &KeyForm) -> Self {
+        let mut wizard = Self::new(false);
+        wizard.recovery = true;
+        wizard.stage = Stage::KeyWords;
+        wizard.asked = form.asked();
+        let words = form.words();
+        let words: Vec<&str> = words.split(' ').collect();
+        // the numbers go down, as a person writes a list
+        let rows = words.len().div_ceil(KEY_COLUMNS);
+        wizard.grid = (0..rows)
+            .map(|row| {
+                let mut line = Zeroizing::new(String::new());
+                for (at, word) in
+                    words.iter().enumerate().skip(row).step_by(rows)
+                {
+                    line.push_str(&format!("{:>2} {word:<10}", at + 1));
+                }
+                line
+            })
+            .collect();
+        wizard
+    }
+
+    pub fn is_recovery(&self) -> bool {
+        self.recovery
+    }
+
+    /// The setup form of a profile that opened for a restore.
+    pub fn restore() -> Self {
+        let mut wizard = Self::incomplete();
+        wizard.stage = Stage::RestoreFile;
+        wizard
+    }
+
+    /// The words are the first question: the file is known.
+    pub fn restore_from(file: PathBuf) -> Self {
+        let mut wizard = Self::restore();
+        wizard.file = file;
+        wizard.stage = Stage::RestoreWords;
+        wizard
+    }
+
+    /// A new profile opens after its password, with no server question.
+    pub fn for_restore(mut self, restore: bool) -> Self {
+        self.restore = restore;
+        self
+    }
+
+    pub fn wants_restore(&self) -> bool {
+        self.restore
+    }
+
+    /// The setup form offers the way back to the restored chats.
+    pub fn with_chats(mut self, chats: bool) -> Self {
+        self.chats = chats;
+        self
+    }
+
+    /// The words of a new recovery key, in lines.
+    pub fn grid(&self) -> &[Zeroizing<String>] {
+        &self.grid
+    }
+
     pub fn is_remove(&self) -> bool {
         self.remove
     }
@@ -119,7 +223,13 @@ impl Wizard {
                 Stage::Password
                 | Stage::Confirmation
                 | Stage::LinkPassword
-                | Stage::LinkName => None,
+                | Stage::LinkName
+                | Stage::KeyWords
+                | Stage::KeyCheck
+                | Stage::RestoreFile
+                | Stage::RestoreWords
+                | Stage::OldWords
+                | Stage::KeyLoss(_) => None,
             };
             let Some(value) = value else {
                 return Ok(None);
@@ -146,8 +256,14 @@ impl Wizard {
     }
 
     pub fn hint(&self) -> &'static str {
-        if self.link {
+        if matches!(self.stage, Stage::KeyWords) {
+            " Enter I wrote them down · Esc cancel"
+        } else if self.is_old_words() {
+            " Enter continue · empty: words are lost · Esc cancel"
+        } else if self.link || self.recovery || self.is_key_loss() {
             " Enter continue · Esc cancel"
+        } else if self.restores() {
+            " Enter continue · empty line goes back"
         } else if self.enroll {
             " Enter save · Esc cancel"
         } else {
@@ -155,13 +271,56 @@ impl Wizard {
         }
     }
 
-    /// A line above the password of a new profile: it has no backup.
-    pub fn note(&self) -> Option<&'static str> {
+    fn restores(&self) -> bool {
+        matches!(self.stage, Stage::RestoreFile | Stage::RestoreWords)
+    }
+
+    /// The words of the recovery key on a device that lives.
+    pub fn old_words() -> Self {
+        let mut wizard = Self::new(false);
+        wizard.stage = Stage::OldWords;
+        wizard
+    }
+
+    /// The question before a new key that loses so many chats.
+    pub fn key_loss(loss: recovery::Loss) -> Self {
+        let mut wizard = Self::new(false);
+        wizard.stage = Stage::KeyLoss(loss);
+        wizard
+    }
+
+    pub fn is_old_words(&self) -> bool {
+        matches!(self.stage, Stage::OldWords)
+    }
+
+    pub fn is_key_loss(&self) -> bool {
+        matches!(self.stage, Stage::KeyLoss(_))
+    }
+
+    /// A text above the input.
+    pub fn note(&self) -> Option<Cow<'static, str>> {
+        match self.stage {
+            Stage::KeyWords => return Some(recovery::WRITE_DOWN.into()),
+            Stage::Endpoint if self.chats => {
+                return Some(READ_NOTE.into())
+            }
+            Stage::Endpoint => return Some(RESTORE_NOTE.into()),
+            Stage::RestoreWords => {
+                let devices = recovery::OTHER_DEVICES;
+                let soon = recovery::RETURN_SOON;
+                return Some(format!("{devices}\n{soon}").into());
+            }
+            Stage::OldWords => return Some(recovery::WORDS_NEEDED.into()),
+            Stage::KeyLoss(loss) => {
+                return Some(recovery::loss_text(loss).into());
+            }
+            _ => {}
+        }
         let creates = self.first && !self.link && !self.enroll;
         (creates
             && !self.incomplete
             && matches!(self.stage, Stage::Password))
-        .then_some(im_app::onboard::NO_BACKUP)
+        .then_some(im_app::onboard::NO_BACKUP.into())
     }
 
     pub fn is_incomplete(&self) -> bool {
@@ -179,6 +338,12 @@ impl Wizard {
             "Link a device"
         } else if self.enroll {
             "New enrollment secret"
+        } else if self.recovery || self.is_key_loss() {
+            "Recovery key"
+        } else if self.is_old_words() {
+            recovery::OLD_WORDS_TITLE
+        } else if self.restores() {
+            "Restore from a backup"
         } else if self.incomplete {
             "Complete encrypted profile"
         } else if self.first {
@@ -188,11 +353,22 @@ impl Wizard {
         }
     }
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> Cow<'static, str> {
         if self.working {
-            return "Working...";
+            return "Working...".into();
         }
-        match self.stage {
+        let text = match self.stage {
+            Stage::KeyWords => "",
+            Stage::KeyCheck => {
+                let [a, b, c] = self.asked;
+                return format!("Type the words {a}, {b}, and {c}:")
+                    .into();
+            }
+            Stage::RestoreFile => "Path of the backup file:",
+            Stage::RestoreWords | Stage::OldWords => {
+                "The 24 recovery words:"
+            }
+            Stage::KeyLoss(_) => "Type yes to make a new key:",
             Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
             Stage::Endpoint => {
@@ -201,7 +377,8 @@ impl Wizard {
             Stage::LinkName => "Name of this device:",
             Stage::Pin => "TLS pin:",
             Stage::Enrollment => "Enrollment:",
-        }
+        };
+        text.into()
     }
 
     // A server code holds the enrollment secret, a link code holds a
@@ -227,6 +404,7 @@ impl Wizard {
             return Ok(None);
         }
         let result = self.submit_stage();
+        self.after = 0;
         if matches!(result, Ok(Some(_))) {
             self.working = true;
         }
@@ -240,25 +418,68 @@ impl Wizard {
     /// The action failed: the form takes input again.
     pub fn resume(&mut self) {
         self.working = false;
+        if matches!(self.stage, Stage::RestoreWords | Stage::OldWords) {
+            // the person mends a wrong word; good words mean that the
+            // file or the key is at fault
+            if RecoveryKey::parse(&self.input).is_err() {
+                return;
+            }
+            if self.stage == Stage::RestoreWords {
+                self.stage = Stage::RestoreFile;
+            }
+        }
         self.input.clear();
     }
 
-    pub fn insert(&mut self, character: char) {
-        if !self.working {
-            self.input.push(character);
-        }
+    /// The byte of the input where the cursor stands.
+    pub fn cursor(&self) -> usize {
+        self.input.len().saturating_sub(self.after)
     }
 
-    pub fn erase(&mut self) {
-        if !self.working {
-            self.input.pop();
-        }
+    pub fn edit(&mut self, edit: ComposerEdit) {
+        self.change(|line| match edit {
+            ComposerEdit::Insert(character) => line.insert_char(character),
+            ComposerEdit::Backspace => line.backspace(),
+            ComposerEdit::Delete => line.delete(),
+            ComposerEdit::DeleteWord => line.delete_word(),
+            ComposerEdit::DeleteToStart => line.delete_to_start(),
+            ComposerEdit::DeleteToEnd => line.delete_to_end(),
+            ComposerEdit::Home => line.home(),
+            ComposerEdit::End => line.end(),
+            ComposerEdit::Left => line.left(),
+            ComposerEdit::Right => line.right(),
+            // a form has one line
+            ComposerEdit::Newline
+            | ComposerEdit::Up
+            | ComposerEdit::Down
+            | ComposerEdit::Clear => {}
+        });
     }
 
     pub fn paste(&mut self, text: &str) {
-        if !self.working {
-            self.input.push_str(text);
+        self.change(|line| line.insert(text));
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Composer)) {
+        if self.working {
+            return;
         }
+        let cursor = self.cursor();
+        let text = std::mem::take(&mut self.input);
+        let mut line = Composer::of(text, cursor);
+        change(&mut line);
+        (self.input, self.after) = line.into_line();
+    }
+
+    /// A text that needs more than one line shows in full.
+    pub fn wraps(&self) -> bool {
+        self.restores() || self.is_old_words()
+    }
+
+    // A profile with no server: the restore needs none.
+    fn open_only(&mut self) -> Action {
+        let password = std::mem::take(&mut self.password);
+        Action::Unlock { password, setup: None }
     }
 
     fn submit_stage(&mut self) -> Result<Option<Action>, &'static str> {
@@ -300,9 +521,76 @@ impl Wizard {
                     return Err("Passwords do not match");
                 }
                 self.input.clear();
+                if self.restore {
+                    return Ok(Some(self.open_only()));
+                }
                 self.stage = Stage::Endpoint;
             }
+            Stage::KeyWords => {
+                self.input.clear();
+                self.grid.clear();
+                self.stage = Stage::KeyCheck;
+            }
+            Stage::KeyCheck => {
+                let words =
+                    Zeroizing::new(std::mem::take(&mut *self.input));
+                return Ok(Some(Action::RecoveryWords(words)));
+            }
+            Stage::RestoreFile => {
+                let path = std::mem::take(&mut *self.input);
+                if path.trim().is_empty() {
+                    self.stage = Stage::Endpoint;
+                    return Ok(None);
+                }
+                self.file = typed_path(&path);
+                if !self.file.is_file() {
+                    // the person mends the path
+                    self.input = Zeroizing::new(path);
+                    return Err("This file is not there");
+                }
+                self.stage = Stage::RestoreWords;
+            }
+            Stage::RestoreWords => {
+                let words = self.input.clone();
+                if words.trim().is_empty() {
+                    self.stage = Stage::RestoreFile;
+                    return Ok(None);
+                }
+                let file = self.file.clone();
+                return Ok(Some(Action::Restore { file, words }));
+            }
+            Stage::OldWords => {
+                let words = self.input.clone();
+                return Ok(Some(if words.trim().is_empty() {
+                    Action::LostWords
+                } else {
+                    Action::TakeRoots(words)
+                }));
+            }
+            Stage::KeyLoss(_) => {
+                if !self.input.trim().eq_ignore_ascii_case("yes") {
+                    return Err("Type yes, or Esc to keep the old key");
+                }
+                return Ok(Some(Action::AcceptLoss));
+            }
             Stage::Endpoint => {
+                match self.input.trim() {
+                    "read" if self.chats => {
+                        self.input.clear();
+                        return Ok(Some(Action::ReadRestored));
+                    }
+                    "restore" if self.incomplete => {
+                        self.input.clear();
+                        self.stage = Stage::RestoreFile;
+                        return Ok(None);
+                    }
+                    "restore" => {
+                        self.input.clear();
+                        self.restore = true;
+                        return Ok(Some(self.open_only()));
+                    }
+                    _ => {}
+                }
                 if is_link_code(self.input.trim()) {
                     if let Err(message) =
                         onboard::check_link_code(self.input.trim())
@@ -439,11 +727,59 @@ mod tests {
     }
 
     #[test]
-    fn the_first_start_says_there_is_no_backup() {
+    fn the_first_start_says_what_a_backup_is_for() {
         let wizard = Wizard::new(true);
-        assert_eq!(wizard.note(), Some(im_app::onboard::NO_BACKUP));
+        let note = wizard.note();
+        assert_eq!(note.as_deref(), Some(im_app::onboard::NO_BACKUP));
         // an unlock of an existing profile says nothing of it
         assert_eq!(Wizard::new(false).note(), None);
+    }
+
+    #[test]
+    fn the_restore_form_warns_about_the_other_devices() {
+        let note = Wizard::restore_from("/b".into()).note().unwrap();
+        let (devices, soon) = note.split_once('\n').unwrap();
+        assert_eq!(devices, recovery::OTHER_DEVICES);
+        assert_eq!(soon, recovery::RETURN_SOON);
+    }
+
+    #[test]
+    fn the_devices_form_takes_the_old_words() {
+        let mut wizard = Wizard::old_words();
+        assert_eq!(wizard.note().as_deref(), Some(recovery::WORDS_NEEDED));
+        wizard.paste("one two");
+        assert!(matches!(
+            wizard.submit(),
+            Ok(Some(Action::TakeRoots(words)))
+                if words.as_str() == "one two"
+        ));
+        assert!(wizard.is_working());
+        // the person mends a wrong word
+        wizard.resume();
+        assert_eq!(wizard.input.as_str(), "one two");
+        // good words of another key go
+        let key = RecoveryKey::generate().unwrap();
+        wizard.input = key.words();
+        assert!(wizard.submit().is_ok());
+        wizard.resume();
+        assert!(wizard.input.is_empty());
+        assert!(matches!(wizard.submit(), Ok(Some(Action::LostWords))));
+    }
+
+    #[test]
+    fn a_loss_needs_a_typed_yes() {
+        let loss = recovery::Loss { chats: 3, copy: false };
+        let mut wizard = Wizard::key_loss(loss);
+        let note = wizard.note();
+        assert_eq!(note, Some(recovery::loss_text(loss).into()));
+        for text in ["", "no"] {
+            wizard.input.clear();
+            wizard.paste(text);
+            assert!(wizard.submit().is_err(), "{text}");
+        }
+        wizard.input.clear();
+        wizard.paste(" Yes ");
+        assert!(matches!(wizard.submit(), Ok(Some(Action::AcceptLoss))));
     }
 
     #[test]
@@ -460,6 +796,27 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_a_form_can_be_edited_in_the_middle() {
+        let mut wizard = Wizard::restore();
+        wizard.paste("one tree two");
+        for _ in 0..4 {
+            wizard.edit(ComposerEdit::Left);
+        }
+        wizard.edit(ComposerEdit::Backspace);
+        assert_eq!(wizard.input.as_str(), "one tre two");
+        wizard.edit(ComposerEdit::DeleteWord);
+        wizard.paste("пять");
+        assert_eq!(wizard.input.as_str(), "one пять two");
+        wizard.edit(ComposerEdit::Delete);
+        wizard.edit(ComposerEdit::Home);
+        wizard.edit(ComposerEdit::Delete);
+        assert_eq!(wizard.input.as_str(), "ne пятьtwo");
+        assert_eq!(wizard.cursor(), 0);
+        wizard.edit(ComposerEdit::DeleteToEnd);
+        assert!(wizard.input.is_empty());
+    }
+
+    #[test]
     fn a_sent_form_takes_no_more_input() {
         let mut wizard = Wizard::new(false);
         wizard.paste("a long password");
@@ -468,13 +825,13 @@ mod tests {
             Ok(Some(Action::Unlock { .. }))
         ));
         assert!(wizard.is_working());
-        wizard.insert('x');
+        wizard.edit(ComposerEdit::Insert('x'));
         wizard.paste("more");
         assert!(wizard.input.is_empty());
         assert!(matches!(wizard.submit(), Ok(None)));
         assert_eq!(wizard.label(), "Working...");
         wizard.resume();
-        wizard.insert('x');
+        wizard.edit(ComposerEdit::Insert('x'));
         assert_eq!(wizard.input.as_str(), "x");
     }
 

@@ -418,6 +418,14 @@ impl Vault {
         Ok(result)
     }
 
+    /// Several reads of records that no cache holds.
+    pub(crate) fn read<T>(
+        &self,
+        operation: impl FnOnce(&Connection) -> Result<T>,
+    ) -> Result<T> {
+        operation(&self.connection)
+    }
+
     /// A record through the cache of decoded records, shared and not
     /// copied; see [`cached_get`].
     pub fn get_shared<T>(

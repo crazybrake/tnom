@@ -136,8 +136,9 @@ not treat an incomplete staged profile as an initialized identity. never
 overwrite an existing profile during creation or failed unlock.
 
 the first version has no password-reset or key-recovery service. a lost
-password can mean loss of the profile. encrypted backup design is later
-work and must not be implied by the presence of server ciphertext.
+password can mean loss of the profile. an [archive](#archive-of-a-profile)
+gives back the history, and with its copy of the keys the way back into the
+chats; server ciphertext is no backup.
 
 the non-secret device-local `gui.json` also stores `theme`: `system`
 (default), `light`, or `dark`. for example, `"theme":"dark"` selects the
@@ -161,6 +162,248 @@ the stored version and the new version in one transaction: a failed step
 keeps the old version, and the next open tries again. a read-only open runs
 no step. the server tables of `tnomd` have a version of their own (see
 "schema version of the server database").
+
+## archive of a profile
+
+status: all clients make a recovery key, write archives, and restore the
+history. a file with a copy of the keys also makes a profile that comes
+back into its chats by itself, and each client shows that state. on iOS the
+share sheet takes the file: the client writes it to a temporary directory
+and removes it after the sheet closes or the profile closes.
+
+the vault record `backup` (`client/backup_state.rs`) holds the archive key,
+the key ID, on the primary also the key of the roots, the folder, the times
+of the last archives, the answer "later", and the names of the files that
+this device wrote. it also holds the last sealed
+[copy of the keys](#the-copy-of-the-keys), the time when it came to this
+device, on the primary a hash of its content, the group IDs of the chats,
+and the time when the last new chat came. `replaces` says that the key took
+the place of an old one and no file has the new one yet; the first file
+turns it into `destroy_old`. `keep_old` says that a key was made with a
+loss of chats: the older files can be the only way back to them, so no
+later key gives `replaces`, and the page of the backups says to keep the
+old files. the mark is also in the copy of the keys, so a restore and the
+next primary know it. `old_file` (default: false) says that the profile
+came from a file and no file of an own device was written since a chat came
+back: the client then asks for a new file, as the old one has old tokens.
+the answer "later" to this is in memory only. the record never holds the
+recovery key or its words.
+
+a device writes an archive when its last one in the folder is 7 days old,
+or when a new copy of the keys came after it and it is at least one hour
+old. with no folder, the client reminds the person after 7 days, or when a
+new chat came after the last archive of all own devices. the name is
+`tnom-YYYY-MM-DD-KEYID.tnombackup`, with `-2` before the extension for a
+second file of a day. the file is written under a temporary name
+(`.NAME-PID.part`, mode 0600), synced, read back in full, and then renamed.
+the device then keeps its last two files of this key and removes its older
+ones; it never removes a file that it did not write. it does not make a
+folder that is not there. a process that ends by force can leave a `.part`
+file.
+
+the recovery key is 32 random bytes `R`, shown as 24 words of the BIP 39
+English list (256 bits and 8 bits of their SHA-256, 11 bits for each word).
+the keys are SHA-256 over a label and `R`: `tnom-backup-archive-v1` (the
+archive key), `tnom-backup-roots-v1` (the copy of the roots), and
+`tnom-backup-id-v1` (the first 8 bytes are the key ID, not secret).
+
+an archive has a header in clear, with integers in big endian:
+
+| bytes | value |
+| --- | --- |
+| 8 | `TNOMBKUP` |
+| 2 | the version, 1 |
+| 8 | the key ID |
+| 32 | a random salt |
+
+the file key is SHA-256 over `tnom-backup-file-v1`, the archive key, and
+the salt. then records follow: a length of 4 bytes (at most 1 MiB), a
+random nonce of 24 bytes, and the part sealed with XChaCha20-Poly1305. the
+associated data is `tnom-backup-part-v1`, the SHA-256 of the header, and
+the number of the part from 0 (8 bytes). the first plain byte is 0, or 1
+for the last part, which is empty.
+
+each other part is JSON with one key, its kind (`client/backup.rs`,
+`ArchivePart`):
+
+- `manifest`, always first: the time, the name of the device, and the
+  number of chats.
+- `keys`: the sealed copy of the keys, if the device has one of the same
+  recovery key.
+- `chat`: the group ID, the kind, the shown name, the title, the own member
+  and the peer, the local names, own names, and aliases, the `members` of a
+  group (default: none; while a group has no proof after a return, also the
+  ones that the opened archive had), and the verified marks. each chat has
+  a part of its own, so that many large groups fit.
+- `history`: a group ID and entries of its chat, the oldest first, about
+  120 KiB in one part. an entry too large for a part has a short note in
+  place of its text, as in the history move.
+
+outside of the sealed copy, an archive holds no root, no token (the delete
+token of an entry goes out), and no server address (also not the line "You
+have access to ..."). it holds no leaf key, no MLS state, no draft, and no
+deleted message. it also holds the chats of an earlier backup. a reader
+skips a field or a kind that it does not know.
+
+### the copy of the keys
+
+the copy (`KeyCopy`, `client/key_copy.rs`) is what a return into the chats
+needs. a restore opens it with the words and makes a new profile from it.
+its plain form is JSON:
+
+- `servers`: the address, the TLS pin, the name, and the secret of the
+  registration, if there is one. the server of the self group is the first.
+- `chats`: the group ID, the kind, the place of the server in `servers`,
+  the private root key, the log with its read and write tokens, the manage
+  token if the person has it (while a group has no proof after a return,
+  the one of the opened copy when the chat has none), the peer and the
+  creator, and the highest link number of the person (0 when all links have
+  version 1; the chat record keeps it as `link_number`, so a look at the
+  copy reads no MLS group). saved messages and closed, replaced, and
+  departing chats stay out, and so does a chat whose root is not on the
+  primary. a lost chat stays in, as a return can bring the person back into
+  it. a chat into which a restored client did not come back yet is also in
+  it, in each state, so a second loss before the return loses no chat. the
+  kept chats (below) follow, with their servers. a chat is in the copy one
+  time, and the copy has at most 128 chats, as many as a profile: live ones
+  first, then the ones that wait, the kept, and the lost ones.
+
+the sealed form has `id` (the key ID), `at` (the time in seconds), and
+`sealed`: a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext.
+the key is the key of the roots, which comes from the words. the associated
+data is `tnom-key-copy-v1`, the key ID, and `at` (8 bytes, big endian).
+
+the primary makes a new copy in a sync pass when the content changed: a new
+or an ended chat, new tokens, a new server, a new link number, or a new
+recovery key. it sends the copy to the other own devices
+([`key_copy`](protocol.md)). a device keeps the one with the highest `at`
+and cannot open it. with a new recovery key the old copy goes and the
+primary makes a new one at once, so its first file has it. another own
+device gets the archive key first; its files have no `keys` part until the
+new copy comes.
+
+a device that removed a lost primary is the primary, but it has no key of
+the roots and no root of the old chats. it makes no copy and keeps the last
+one, which stays in its files. with the words it opens this copy, stores
+the roots of the chats that it has, keeps the other chats of the copy, and
+makes the next copy itself. a new recovery key is refused while a live chat
+has no root here or the device cannot open the copy that it holds (the copy
+can have chats that do not live here), or, with the consent of the person,
+it replaces the copy with one that has fewer chats.
+
+### the restored chats
+
+the chats of an earlier backup are in the vault under `restored/`
+(`client/restore.rs`): `restored/list` has the chats, each with an `id` and
+the time `at` of the archive, and `restored/ID/NUMBER` has the entries, 256
+in one record. they are not a part of the client state, and the setup of a
+new profile accepts them. a restore first reads and checks the whole file
+in memory, also the seal of the copy of the keys, and then writes in one
+transaction, so a bad file changes nothing. a vault that has a profile is
+refused; only a setup that did not finish is replaced. a text that waited
+in the outbox shows as failed.
+
+a file with no copy of the keys gives the history only: the setup then asks
+for a server, and a second restore replaces the first one. the same is true
+for a copy with no server access and no chat. any other copy makes a
+profile (`Restore.profile`), also with no chat to come back into, and each
+`Client::initialize...` call then refuses the vault. a file with a copy
+also writes in the same transaction:
+
+- the client state with the servers of the copy, no chat, and one entry in
+  `State.returning` for each chat of the copy;
+- each root key in the store of the MLS keys, where the root of a live chat
+  is too;
+- the `backup` record with the keys of the typed words, the copy, and
+  `stale`, because the lost device knew the archive key, and `old_file`;
+- for each chat of the copy with no entry in the archive, a row in
+  `restored/list` with `empty` (default: false), the label `Chat`, and no
+  history. it shows the return, and its removal ends the return. it tells
+  nothing about the chat, so the join does not read it, and no archive
+  takes it;
+- the record `return_guide` with `true`: the guide of the restore opens at
+  each start until the person closes it (`Client::close_guide`), and then
+  the record is `false`.
+
+### the returns
+
+`State.returning` (default: empty; `Returning` in `client/comeback.rs`) has
+one entry for each chat into which the client comes back:
+
+- the chat from the copy: `gid`, `kind`, `root` (the public key),
+  `gateway`, `log`, `manage`, `peer`, `creator`, and `number`, the highest
+  link number of the person, with the own requests.
+- `asks`: each request with its `leaf`, the time `at`, `seq` in the log,
+  the bytes `request` until `seq` is known, `over` after a bad answer, and
+  `package`, the reference of its key package. the private keys of the
+  package stay after a join, for a second answer.
+- `state`: `waiting`, `needs_invitation`, or `gone`.
+- `cursor`: the last record of the log that was read for an answer.
+- `joined`, `own_name`, `rotate`, and `unopened`: the work after the join
+  (default: none). `unopened` counts the records that do not open until the
+  proof.
+- `epoch` and `answer`: the epoch of the join, and the log record of the
+  answer (default: 0).
+- `maker` and `known`: the person that made the welcome of a group, until
+  another member proves the group, and the members in the archive (default:
+  none). `rotate` waits while `maker` is there, and so does the end of the
+  entry when the person holds the manage token, in the chat or in `manage`.
+  a rotation that the server did not take yet keeps the entry too, with its
+  `spare`.
+- `spare`: other `write` and `manage` tokens, of a false group or of before
+  it (default: none), until the log took the ones in `log` or the entry
+  ends. `older` says that the ones in `log` are newer; if not, a new copy
+  of the keys takes the spare ones.
+
+the entry goes when this work ended. with more than one request it stays
+until 14 days after the last one, with the leaf keys of all requests; a
+request of more than 14 days goes when a new one is made. while `rotate`
+waits, the entry stays with no request. it also goes when the chat closed
+(a group with no proof goes to the kept chats first), or when the person
+removes the restored chat or joins the group again by an invitation, and
+the root key goes with it when no live chat has it. the leaf key of a live
+chat stays.
+
+`Chat.replaced` (default: false) marks a chat into which the person came
+back on another device. such a chat is also `lost`, its entry in
+`State.returning` is gone, and only a new join of this device clears the
+mark. `State.replaced_at` (default: none) is the time when this device
+first saw such a return in a chat; it stays.
+
+### the kept chats
+
+`State.kept` (default: empty; `Kept` in `client/kept.rs`) has the chats
+that no live chat brings into the next copy of the keys:
+
+- a chat that only the opened copy had, or that is lost on this device
+  (`take_roots`);
+- a group that ended (closed or lost) before it had a proof after a return,
+  as the maker of a false group can take the person out of it.
+
+an entry has the fields of a chat in the copy, with `root` as the public
+key and `server` as the whole server entry, because the profile may not
+have this server; and `maker` and `known` of a return with no proof
+(default: none), which `ChatView.unproved` and the archive show. its tokens
+are the ones that the log took from the last request, not the ones of the
+maker. the private root key is in the store of the MLS keys. an entry goes,
+with its root key if nothing else has it, when a chat with the same group
+ID lives here with its root, when the person deletes the chat, or when the
+person came back into it on another device. a newer entry takes the place
+of an older one.
+
+### how the old entries move
+
+a part with a good seal that this version cannot decode is from a later
+version: the client asks for an update and restores nothing.
+
+a sync moves the entries of a restored chat into the live chat with the
+same group ID when that chat is ready, and restored notes into the saved
+chat of the new self group. an entry with a known ID or log seq is skipped,
+and the restored records go. this waits while a history move from an own
+device runs.
+
+a reader refuses a file with no last part, with data after it, or with a
+part that does not open. a file of a version above 1 is not read.
 
 ## database requirements
 

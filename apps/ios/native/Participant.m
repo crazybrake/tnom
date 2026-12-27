@@ -668,8 +668,34 @@ typedef NS_ENUM(NSInteger, ImParticipantPageKind) {
         ? @"Transfer" : (direct ? @"Delete" : @"Remove")
         style:UIAlertActionStyleDestructive
         handler:^(__unused UIAlertAction *action) {
-            if ([weakSelf.owner run:(uint32_t)code text:@""]
-                && transfer) [weakSelf goBack];
+            if (![weakSelf.owner run:(uint32_t)code text:@""]) return;
+            if (transfer) [weakSelf goBack];
+            else [weakSelf askRemovalAgain];
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+// In a group with no proof the first press removes nobody: Rust gives
+// the reason, and only this second button removes.
+- (void)askRemovalAgain {
+    NSString *question = self.owner.data[@"remove_question"];
+    if (![question isKindOfClass:NSString.class]) return;
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Remove participant?" message:question
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak ImParticipantPage *weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+        style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            // the question can end by itself: no error then
+            if ([weakSelf.owner.data[@"remove_question"]
+                isKindOfClass:NSString.class])
+                [weakSelf.owner run:14 text:@""];
+        }]];
+    [alert addAction:[UIAlertAction
+        actionWithTitle:self.owner.data[@"remove_anyway"]
+        style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *action) {
+            if ([weakSelf.owner run:8 text:@""])
+                [weakSelf askRemovalAgain];
         }]];
     [self presentViewController:alert animated:YES completion:nil];
 }

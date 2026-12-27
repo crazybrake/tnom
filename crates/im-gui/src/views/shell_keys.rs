@@ -114,9 +114,45 @@ impl Shell {
         }
     }
 
-    fn status_open(&self, cx: &App) -> bool {
+    /// The sheet only informs, and its one button is Close.
+    fn only_informs(&self, cx: &App) -> bool {
         let state = &self.bridge().read(cx).session.state;
-        matches!(state.view_in(self.view).panel, Panel::Status)
+        let panel = &state.view_in(self.view).panel;
+        matches!(panel, Panel::Status | Panel::ReturnGuide)
+    }
+
+    /// While a sheet is open, the composer behind it must get no key, no
+    /// paste, and no text of an input method: an Enter would send the
+    /// draft. So the focus leaves it, and comes back after the sheet. A
+    /// sheet with a field of its own takes the focus by itself. True
+    /// when the composer has the focus behind a sheet.
+    pub(super) fn guard_composer(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let sheet = self.sheet_open(window, cx);
+        let input = self.composer.update(cx, |composer, _| {
+            composer.behind_sheet = sheet;
+            composer.input.clone()
+        });
+        let typing = input.focus_handle(cx).is_focused(window);
+        let phone = crate::mobile::is_phone(cx);
+        // the phone removes the composer from the screen
+        let leave = sheet && typing && !phone;
+        let back = !sheet && self.sheet_focus.is_focused(window);
+        if leave || back {
+            cx.defer_in(window, |this, window, cx| {
+                let sheet = this.sheet_open(window, cx);
+                let input = this.composer.read(cx).input.clone();
+                if sheet && input.focus_handle(cx).is_focused(window) {
+                    this.sheet_focus.focus(window, cx);
+                } else if !sheet && this.sheet_focus.is_focused(window) {
+                    this.focus_default(window, cx);
+                }
+            });
+        }
+        sheet && typing
     }
 
     pub(super) fn layers(&self, window: &Window, cx: &App) -> Vec<Layer> {
@@ -222,7 +258,24 @@ impl Shell {
                 return;
             }
         }
-        let Some(key) = key_of(&stroke.key, mods) else {
+        let key = key_of(&stroke.key, mods);
+        // Enter presses the one button of a sheet that only informs
+        if key == Some(Key::Enter) && self.only_informs(cx) {
+            cx.stop_propagation();
+            let view = self.view;
+            super::perform_in(self.bridge(), view, Action::ClosePanel, cx);
+            return;
+        }
+        // a sheet came after the last frame: its focus comes with the
+        // next one. The keys with Cmd belong to the window.
+        if self.guard_composer(window, cx)
+            && key != Some(Key::Esc)
+            && !mods.command
+        {
+            cx.stop_propagation();
+            return;
+        }
+        let Some(key) = key else {
             return;
         };
         if crate::mobile::is_phone(cx)
@@ -239,14 +292,6 @@ impl Shell {
                 window.is_action_available_in(&MoveLeft, &focus)
             })
         {
-            return;
-        }
-        // the Status sheet has one button, Close: Enter presses it, and
-        // the field under the sheet gets no Enter.
-        if key == Key::Enter && self.status_open(cx) {
-            cx.stop_propagation();
-            let view = self.view;
-            super::perform_in(self.bridge(), view, Action::ClosePanel, cx);
             return;
         }
         let (zone, field) = self.zone(window, cx);
@@ -781,6 +826,12 @@ impl Shell {
         }
     }
 
+    // A sheet belongs to the chat behind it, so no key changes the chat
+    // while one is open.
+    fn sheet_open(&self, window: &Window, cx: &App) -> bool {
+        self.layers(window, cx).contains(&Layer::Dialog)
+    }
+
     // The chats in list order, and the place of the open one.
     fn step_chat(
         &mut self,
@@ -788,6 +839,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.sheet_open(window, cx) {
+            return;
+        }
         let state = &self.bridge().read(cx).session.state;
         let ids: Vec<_> = ordered_chats(state)
             .into_iter()
@@ -813,6 +867,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.sheet_open(window, cx) {
+            return;
+        }
         let state = &self.bridge().read(cx).session.state;
         let chat = ordered_chats(state)
             .get(number - 1)
@@ -901,5 +958,206 @@ mod emoji_tests {
                 );
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod dialog_tests {
+    use crate::bridge::Bridge;
+    use crate::model::fixtures::{chat, group, member, state};
+    use crate::model::members::MemberAction;
+    use crate::views::backup::tests::{change, click, setup};
+    use crate::views::shell::Shell;
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use im_app::action::Action;
+    use im_app::worker::Event;
+    use im_core::client::ReturnState;
+    use im_core::group::Rights;
+
+    type Screen<'a> =
+        (Entity<Shell>, Entity<Bridge>, &'a mut VisualTestContext);
+
+    // A live chat with a draft; the team has no proof yet.
+    fn screen<'a>(id: &str, cx: &'a mut TestAppContext) -> Screen<'a> {
+        let (shell, bridge, cx) = setup(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(760.)));
+        let mut back = chat("r", "Bob");
+        back.restored = true;
+        back.returning = Some(ReturnState::Waiting);
+        let mut team = group("g", "Team", Rights::ALL);
+        team.members.push(member(2, "Amy"));
+        team.unproved = Some("Dave".into());
+        let chats = vec![chat("a", "Ann"), back, team];
+        let mut shot = state(chats).snapshot;
+        shot.returning = 1;
+        shot.guide = Some(false);
+        change(&bridge, cx, |state| {
+            state.apply(Event::Update(shot, true));
+            state.dispatch(Action::SelectChat(id.into()));
+        });
+        shell.update_in(cx, |s, window, cx| s.focus_composer(window, cx));
+        cx.simulate_input("draft");
+        cx.run_until_parked();
+        (shell, bridge, cx)
+    }
+
+    // Each key goes to the sheet: nothing is sent, and the draft stays.
+    fn press(
+        id: &str,
+        bridge: &Entity<Bridge>,
+        cx: &mut VisualTestContext,
+    ) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "pasted".into(),
+        ));
+        cx.simulate_input("typed");
+        cx.simulate_keystrokes("cmd-v backspace cmd-enter enter");
+        cx.run_until_parked();
+        bridge.read_with(cx, |b, _| {
+            let sent = |name: &String| name.contains("Send");
+            assert!(!b.performed.iter().any(sent), "{:?}", b.performed);
+            assert_eq!(b.session.state.draft(id), "draft");
+        });
+    }
+
+    // The field of the chat has the keys again.
+    fn writes(
+        id: &str,
+        bridge: &Entity<Bridge>,
+        cx: &mut VisualTestContext,
+    ) {
+        cx.run_until_parked();
+        cx.simulate_input("!");
+        cx.run_until_parked();
+        let draft = bridge
+            .read_with(cx, |b, _| b.session.state.draft(id).to_owned());
+        assert_eq!(draft, "draft!");
+    }
+
+    #[gpui::test]
+    fn enter_closes_the_guide_and_sends_nothing(cx: &mut TestAppContext) {
+        let (_, bridge, cx) = screen("a", cx);
+        click(cx, "return-status");
+        assert!(cx.debug_bounds("return-guide").is_some());
+        press("a", &bridge, cx);
+        assert!(cx.debug_bounds("return-guide").is_none());
+        writes("a", &bridge, cx);
+    }
+
+    #[gpui::test]
+    fn no_key_changes_the_chat_behind_a_sheet(cx: &mut TestAppContext) {
+        let (_, bridge, cx) = screen("a", cx);
+        cx.update(|_, cx| super::bind_keys(cx));
+        let active = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            bridge.read_with(cx, |b, _| {
+                b.session.state.view().active.clone().unwrap()
+            })
+        };
+        click(cx, "return-status");
+        for keys in ["cmd-1", "cmd-2", "cmd-3", "ctrl-tab"] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(active(cx), "a", "{keys}");
+            assert!(cx.debug_bounds("return-guide").is_some(), "{keys}");
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        // the read only chat is the last: it has no field for the keys
+        for (keys, id) in [("cmd-3", "g"), ("cmd-1", "a")] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(active(cx), id, "{keys}");
+        }
+        cx.simulate_keystrokes("ctrl-tab");
+        assert_eq!(active(cx), "r");
+    }
+
+    #[gpui::test]
+    fn enter_accepts_no_loss(cx: &mut TestAppContext) {
+        let (_, bridge, cx) = screen("a", cx);
+        change(&bridge, cx, |state| {
+            state.backup.key = true;
+            state.backup.without_root = 2;
+            state.dispatch(Action::StartRecoveryKey);
+        });
+        assert!(cx.debug_bounds("key-loss-sheet").is_some());
+        press("a", &bridge, cx);
+        assert!(cx.debug_bounds("key-loss-sheet").is_some());
+        assert!(bridge.read_with(cx, |b, _| b
+            .session
+            .state
+            .key_form
+            .is_none()));
+        cx.simulate_keystrokes("escape");
+        writes("a", &bridge, cx);
+    }
+
+    #[gpui::test]
+    fn enter_removes_nobody(cx: &mut TestAppContext) {
+        let (shell, bridge, cx) = screen("g", cx);
+        let info = shell.read_with(cx, |s, _| s.info.clone());
+        let id = member(2, "Amy").id;
+        info.update_in(cx, |info, window, cx| {
+            info.toggle(window, cx);
+            info.choose_member(id, MemberAction::Remove, window, cx);
+        });
+        cx.run_until_parked();
+        press("g", &bridge, cx);
+        click(cx, "remove-yes");
+        press("g", &bridge, cx);
+        assert!(cx.debug_bounds("remove-question").is_some());
+        // the question shows in its sheet, and at no other place
+        assert!(cx.debug_bounds("info-notice").is_none());
+        assert!(cx.debug_bounds("composer-error").is_none());
+        bridge.read_with(cx, |b, _| {
+            assert!(!b.session.state.action_pending());
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("remove-question").is_none());
+        assert!(cx.debug_bounds("info-notice").is_none());
+        assert!(cx.debug_bounds("composer-error").is_none());
+    }
+
+    #[gpui::test]
+    fn enter_leaves_no_group(cx: &mut TestAppContext) {
+        let (shell, bridge, cx) = screen("g", cx);
+        let info = shell.read_with(cx, |s, _| s.info.clone());
+        info.update_in(cx, |info, window, cx| {
+            info.toggle(window, cx);
+            info.leave_open = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+        press("g", &bridge, cx);
+        assert!(cx.debug_bounds("leave-sheet").is_some());
+    }
+
+    #[gpui::test]
+    fn the_field_of_a_sheet_keeps_its_enter(cx: &mut TestAppContext) {
+        let (shell, bridge, cx) = screen("a", cx);
+        let info = shell.read_with(cx, |s, _| s.info.clone());
+        info.update_in(cx, |info, window, cx| info.toggle(window, cx));
+        change(&bridge, cx, |state| {
+            state.backup.words_needed = true;
+            state.dispatch(Action::StartTakeRoots);
+        });
+        cx.simulate_input("private zoo");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        // the error of the words shows in their sheet only
+        assert!(cx.debug_bounds("old-words-error").is_some());
+        assert!(cx.debug_bounds("info-notice").is_none());
+        assert!(cx.debug_bounds("composer-error").is_none());
+        click(cx, "old-words-lost");
+        assert!(cx.debug_bounds("key-loss-sheet").is_some());
+        assert!(cx.debug_bounds("old-words-error").is_none());
+        assert!(cx.debug_bounds("info-notice").is_none());
+        click(cx, "key-loss-no");
+        assert!(cx.debug_bounds("info-notice").is_none());
+        assert!(cx.debug_bounds("composer-error").is_none());
+        let draft = bridge
+            .read_with(cx, |b, _| b.session.state.draft("a").to_owned());
+        assert_eq!(draft, "draft");
     }
 }

@@ -178,6 +178,153 @@ authenticity in that case.
 
 ## disclosure threats
 
+### backup file and recovery key
+
+- attack: a person finds or steals a backup file, from a disk, a cloud, or
+  a computer that got it from the share sheet.
+- control: the file is sealed with a key from 32 random bytes, so there is
+  no password to guess. a part cannot move in the file or to another file,
+  and a cut file is refused.
+- control: the client shows the 24 words one time and keeps neither the
+  words nor the recovery key; no log or error has them, and no log has a
+  root key, a token, or a voucher (`no_secret_goes_into_a_log`).
+- control: the file holds no MLS state. the root keys, tokens, and server
+  addresses are in it only as a copy that is sealed one more time, with a
+  key from the words. a device that only writes files, and who knows the
+  archive key, cannot open this copy.
+- limit: who has the file and the words reads the whole history and has the
+  root key and the log tokens of each chat. the words can be seen on the
+  screen, in a picture of it, or in the text field of a restore.
+- control: a member can replace the leaves of another person only by the
+  leaf of a [return](protocol.md#return-of-a-person): the root of that
+  person signed it for this group, with a number that is higher than each
+  number in the present leaves. each member checks it, so a member cannot
+  use a request two times, keep an old device in, or change something else
+  in the same commit.
+- control: a member keeps one request of each person and checks its
+  signatures before it stores something, so nobody can fill the state. the
+  tokens in the answer are sealed to the new leaf, and they change after
+  the return, so the lost devices cannot write.
+- limit: the request is a plain record. the server sees that a person of
+  this chat comes back, and its root key in this chat.
+- limit: a return needs no approval of a person: the line in the chat is
+  the only sign. an old client or an old leaf in the chat holds the return
+  for as long as it does not update.
+- limit: a bad member can answer first with a group of its own that has the
+  right ID and persons. the client asks again when 3 records that it must
+  be able to open do not, also when the bad member writes between them. a
+  member that writes such records on purpose makes an honest client ask
+  again too, at most 3 times in 24 hours. a false group that claims a
+  higher epoch than the real one is never found out: the person sees a
+  quiet chat with the bad member.
+- control: one bad member that makes a false group, also with a device
+  change or a return in it, does not make this client change the tokens of
+  the group, so the real members can still write. a new own device would
+  not know that the group has no proof, so it gets the chat after the
+  proof. a group that was found false goes to no device until the real
+  answer and its proof. a direct chat has no such wait: its only other
+  member made the welcome. the only manager of a group changes the tokens
+  after the return only when a second member wrote that the archive knows.
+- limit: the maker of a false group can take the person out of it. the chat
+  then closes, and the client makes no new request, as an honest manager
+  can have removed the person. the client still names the maker
+  (`ChatView.unproved`), and the later copies of the keys keep the chat
+  with the tokens of the last request, so another restore can ask again.
+- limit: for a person with no manage token, in the chat and in the copy of
+  the keys, this wait ends with no proof after 14 days. then the chat, also
+  one of a false group, goes to the other own devices, and a leave goes
+  into it. such a person can change no token.
+- limit: so in a quiet group the lost devices keep the tokens until
+  somebody writes. they show only ciphertext, and let the lost device write
+  records that no member opens. a group in which only the maker of the
+  welcome is left of the members in the archive keeps them until the person
+  removes a member or a device.
+- limit: the leaf of a person whose welcome was refused stays in the group
+  until the proof too, as its removal changes the tokens.
+- limit: a removal that the person asks for changes the tokens at once,
+  also in a group with no such proof. in a false group it shuts the real
+  members out.
+- control: an old device that a return put out sends nothing in the chat
+  and does not ask for a new return, so two devices do not fight for the
+  place. a commit that it sends before it reads the return is of an epoch
+  that is over, and each member skips it.
+- limit: an old device that holds the manage token and started new tokens
+  before the return can still send them before it reads the return. the
+  others then need new tokens or an invitation.
+- limit: there is no limit on the returns of one person. who has the root
+  key and the write token can make a return about each 10 seconds; each one
+  costs the members a commit, a line in the chat, and a token change, and
+  takes the place of the leaf before it, also of the true person.
+- limit: when the lost person was the only holder of the manage token, the
+  lost devices keep the write token until that person changes it.
+- control: of two restores of one file, only the last one that came back
+  acts in a chat. the first one stops there and changes no token.
+- limit: who has the root key of a chat (the file and the words, or an
+  unlocked primary) can make a valid return. it can also sign the highest
+  number, and then no later return of that person works in the chat.
+- limit: an old device that a return put out goes on with its backups, and
+  its newer files do not have the keys of these chats.
+- limit: a removed own device knows the archive key and can open each file
+  made before a new recovery key. the client offers a new key after the
+  removal.
+- limit: a deleted message stays in the files made before. the name, date,
+  and size of a file tell that the person uses tnom and about how much they
+  write.
+- limit: an unlocked, compromised device holds the archive key.
+
+### a thief and the return of a person
+
+the [return](protocol.md#return-of-a-person) has no waiting time and no
+approval by an old device: who has the file and the words is almost always
+the owner. the price:
+
+- attack: a thief has the file and the words. they become the person in
+  each chat of the file at once, with the role of the person, and put the
+  own devices of the person out. nothing in the system stops it.
+- control: the members see the line that the person came back with a
+  recovery key, and the own devices show that the profile was restored on
+  another device. the verified mark stays, as the identity key is the same,
+  so the mark does not warn. the person must tell the members in another
+  way. a stolen root key needs a new identity: a second restore of the old
+  file does not take the place back after the first change of the tokens,
+  as the server refuses the old token. each return makes a manager change
+  them. before that change a second restore only takes the place back until
+  the thief does the same, and when the thief signed the highest number, no
+  later return works in that chat.
+- limit: for the same reason the file of a restore is used up after the
+  return. until the person saves a new one, a second loss needs a new
+  invitation. the client asks for the new file at each start, and it cannot
+  force it.
+- attack: a thief has the lost phone, unlocked. they can read and write as
+  the person until the return. with the manage token of a chat they can
+  also change its tokens, and then the server refuses the request of the
+  file: the return does not happen, and the person needs a new invitation.
+  after a return the phone is in no chat that came back; it stays in a chat
+  that is newer than the file, and in a chat that waits.
+- limit: such a phone was perhaps the primary, and then it has each root
+  key. see the limits above for what a root key can do.
+- limit: a new recovery key does not change the root keys. each old file
+  stays a key to the identity for who has its words. the client says to
+  destroy the old files and words after the first file with a new key, or
+  to keep them when they can hold more chats. it cannot check either.
+- control: the file alone gives its name, date, and size, and the words
+  alone give nothing. the sealed copy of the keys also goes to the other
+  own devices, inside the encrypted self group: the server holds this
+  record as ciphertext that only the own devices open, so the words do not
+  open it there. an own device that was removed can keep its copy, and with
+  the words it opens it. the archive key, which each own device has, opens
+  the history of a file and not the keys in it.
+- limit: a bad member can answer with a false welcome of its own group. the
+  records of the other members then do not open, and the client asks again.
+  the bad member cannot act as the person in the real group. the limits of
+  this check are above.
+- limit: only a member with the write token brings a person back. a group
+  in which all others only read gives no return, and the request waits with
+  no end. a second writer before the loss helps.
+- limit: a member that reads only, and an own device beside a newer one,
+  name no old client. after a return they cannot read the chat and need a
+  new invitation.
+
 ### i1: database, journal, temporary file, or log disclosure
 
 - attack: an offline reader finds message text, identities, credentials, or
@@ -203,7 +350,9 @@ authenticity in that case.
 - accepted exposure: a log file is not encrypted, so that it stays readable
   when a profile does not open. it exists only after `--log-file`, has mode
   0600, and contains no user data. its hashes use a new key in each
-  process. evidence: `log_has_no_user_data` and `disk_has_no_user_data`.
+  process. evidence: `log_has_no_user_data`, `disk_has_no_user_data`, and
+  `no_secret_goes_into_a_log` (the log at `trace` through a restore and a
+  return).
 - text that starts as a slash command can hold an invitation code, so it is
   never stored as a draft. evidence: `slash_text_is_not_stored`.
 
@@ -522,10 +671,20 @@ defines the selected architecture. no push implementation is present yet.
   of a chat are kept per person and the last caps record of a person wins,
   so with own devices on mixed builds an updated device can name
   `direct-access-v1` for the person, and then an older device of that
-  person (on either side) loses write when it rotates; a message sent in a
-  chat between the loss and the return of a device is not readable by it; a
-  removed primary leaves the new primary with no roots until the recovery
-  key (backlog).
+  person (on either side) loses write when it rotates; in the same way a
+  group reader or an older device of a person with no `return-v1` stops
+  reading a chat at a device link of version 2; a message sent in a chat
+  between the loss and the return of a device is not readable by it; a
+  removed primary leaves the new primary with no roots until the person
+  types the words of the recovery key there (`take_roots`). then this
+  device holds the roots and the key that opens the copy, as each primary.
+  the chats that only the copy has stay in its later copies. a chat that
+  the person left before the loss can be among them: a return into it is
+  refused, as the person is no member. a chat that the person deleted only
+  on this device (`delete_here`) can be among them too. a return into it is
+  not refused, as the person is still a member there, so a later restore
+  can bring such a chat back. with no words, a new recovery key needs a
+  consent to the loss, as it drops the only copy of the old roots.
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,
   `a_peer_manager_rotates_after_a_device_removal`,
@@ -882,12 +1041,11 @@ verification, identity replacement handling, SQLCipher, and visible
 standard MLS header metadata. group rights depend on honest clients, and an
 access record uses the member signature key for X25519 as well.
 
-password loss, device loss, safe backup restore, and full profile rollback
-need a recovery policy before backup features ship. authenticated database
-pages do not by themselves detect restoration of an older valid profile.
-there is no trusted monotonic storage or complete backup-restore guarantee
-in the current version. do not describe ordinary crash recovery as
-protection against hostile rollback of a valid whole-profile snapshot.
+password loss and full profile rollback have no complete policy yet.
+authenticated database pages do not by themselves detect restoration of an
+older valid profile. there is no trusted monotonic storage in the current
+version. do not describe ordinary crash recovery as protection against
+hostile rollback of a valid whole-profile snapshot.
 
 a development build of `tnom-gui` that `cargo run` starts runs from an app
 bundle (`target/debug/Trust No One.app`, bundle id `org.tnom.gui`) that is

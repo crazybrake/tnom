@@ -2,11 +2,13 @@
 //! This crate has no terminal types.
 
 pub mod action;
+pub(crate) mod backup;
 pub mod commands;
 pub mod completion;
 mod connections;
 pub mod history;
 pub mod onboard;
+pub mod recovery;
 pub mod search;
 pub mod session;
 pub mod state;

@@ -132,6 +132,7 @@ mod tests {
                     text: text.into(),
                     error: false,
                     hint: None,
+                    in_sheet: false,
                 });
                 cx.notify();
             });
@@ -154,6 +155,7 @@ mod tests {
                 text: "New chat".into(),
                 error: false,
                 hint: None,
+                in_sheet: false,
             });
             cx.notify();
         });

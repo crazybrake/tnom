@@ -240,7 +240,9 @@ fn lost_delete(
             && !m.deleted
     });
     let Some(position) = failed else {
-        return Err(ClientProblem(transfer::lost_problem(state)).into());
+        return Err(
+            ClientProblem(transfer::lost_problem(state, chat)).into()
+        );
     };
     let mut removed = state.chats[index].messages.remove(position);
     std::sync::Arc::make_mut(&mut removed).text.zeroize();

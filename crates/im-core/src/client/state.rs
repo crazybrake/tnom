@@ -1,5 +1,7 @@
+use super::kept::Kept;
 use super::{
     chain::ChainPoint,
+    comeback::Returning,
     gateway::{Gateway, GatewayId},
     transfer::{ChatOffer, SelfApp},
     ClientProblem, ConnectionInfo, Delivery, Problem,
@@ -7,8 +9,9 @@ use super::{
 use crate::{
     chat_crypto,
     group::{
-        device::DeviceChange, load_signer, AnswerRef, GroupKind,
-        GroupState, InviteKind, LogRef, MemberId, Role,
+        device::{self, DeviceChange},
+        load_signer, AnswerRef, GroupKind, GroupState, InviteKind, LogRef,
+        MemberId, Role,
     },
     identity::{verification_code, SYMBOLS},
     vault::{
@@ -48,6 +51,17 @@ pub(super) struct State {
     /// profile read it; a profile of before this field has it on.
     #[serde(default = "warning_on")]
     pub code_warning: bool,
+    /// The chats of a restored backup into which this client comes
+    /// back.
+    #[serde(default)]
+    pub returning: Vec<Returning>,
+    /// When this device first saw that the person came back on another
+    /// one.
+    #[serde(default)]
+    pub replaced_at: Option<u64>,
+    /// The chats of the copies of the keys that do not live here.
+    #[serde(default)]
+    pub kept: Vec<Kept>,
 }
 
 fn warning_on() -> bool {
@@ -73,6 +87,12 @@ struct StoredState {
     own: Option<OwnDevices>,
     #[serde(default = "warning_on")]
     code_warning: bool,
+    #[serde(default)]
+    returning: Vec<Returning>,
+    #[serde(default)]
+    replaced_at: Option<u64>,
+    #[serde(default)]
+    kept: Vec<Kept>,
 }
 
 impl From<StoredState> for State {
@@ -90,6 +110,9 @@ impl From<StoredState> for State {
             last_chat: old.last_chat,
             own: old.own,
             code_warning: old.code_warning,
+            returning: old.returning,
+            replaced_at: old.replaced_at,
+            kept: old.kept,
         };
         state.close_old_joins();
         for chat in &mut state.chats {
@@ -369,6 +392,9 @@ pub(super) enum WaitReason {
     OldPeer,
     /// This person only reads the group.
     Reader,
+    /// This client came back into the group, and no other member proved
+    /// it: the new device would not know that.
+    Unproved,
 }
 
 /// A new device joins one chat: the offer of the primary and the leaf
@@ -469,6 +495,10 @@ pub(super) struct PendingCommit {
     /// this device signs with it.
     #[serde(default)]
     pub rekey: Option<MemberId>,
+    /// The person that this commit brings back. The answer goes to its
+    /// new leaf after the merge.
+    #[serde(default)]
+    pub returned: Option<MemberId>,
     /// The local title preview while the commit waits for the log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -606,6 +636,14 @@ pub(super) enum GroupEvent {
         root: MemberId,
         added: bool,
     },
+    /// A person that lost all devices came back with one new leaf, and
+    /// its old leaves went.
+    Returned {
+        root: MemberId,
+    },
+    /// This client came back into the chat with a restored backup. The
+    /// messages between the archive and this line are lost.
+    CameBack,
     /// A member sent a record that this version cannot read: a kind
     /// or a version from a newer client.
     Newer {
@@ -752,6 +790,10 @@ pub(super) struct Chat {
     /// device: the chat keeps its history and sends nothing.
     #[serde(default)]
     pub lost: bool,
+    /// The person came back on another device, which took this one from
+    /// the chat. The chat is also `lost`, and no send clears the mark.
+    #[serde(default)]
+    pub replaced: bool,
     #[serde(default)]
     pub rotation: Option<Rotation>,
     /// Local names of group members. They never leave this device.
@@ -808,6 +850,10 @@ pub(super) struct Chat {
     /// device changes of the commits that this device merged.
     #[serde(default)]
     pub device_counts: Vec<(MemberId, usize)>,
+    /// The highest link number of the leaves of the own person. It
+    /// comes from the MLS tree together with `device_counts`.
+    #[serde(default)]
+    pub link_number: u64,
     /// The self leaf of the own device that made this chat. It is set
     /// on the primary only.
     #[serde(default)]
@@ -816,6 +862,10 @@ pub(super) struct Chat {
     /// offers to this person.
     #[serde(default)]
     pub asks: Vec<super::asks::Ask>,
+    /// The requests of persons that lost all devices, at most one of
+    /// each person.
+    #[serde(default)]
+    pub returns: Vec<super::bring_back::ReturnAsk>,
 }
 
 fn direct_kind() -> GroupKind {
@@ -834,6 +884,8 @@ pub(super) enum Purpose {
     },
     Receipt,
     Welcome,
+    /// The answer to a person that comes back, sealed to its new leaf.
+    Answer,
     /// A sealed refusal for the answer slot of a rejected request.
     Refusal,
     /// An access record for one member, sealed when it is sent.
@@ -994,9 +1046,18 @@ pub(super) const ACCESS_V1: &str = "access-v1";
 /// The name that says that a client takes the new tokens of a direct
 /// chat in a `DirectAccess` record.
 pub(super) const DIRECT_ACCESS_V1: &str = "direct-access-v1";
+/// The name that says that a client reads a device link of version 2.
+pub(super) const RETURN_V1: &str = "return-v1";
 /// The names of the caps record of this build.
-pub(super) const OWN_CAPS: [&str; 3] =
-    [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1];
+const OWN_CAPS: [&str; 4] =
+    [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1, RETURN_V1];
+
+/// The names that this client gives in its caps record: `OWN_CAPS`,
+/// but a test can have a client of before `return-v1`.
+pub(super) fn own_caps() -> impl Iterator<Item = &'static str> {
+    let all = device::reads_numbered();
+    OWN_CAPS.into_iter().filter(move |name| all || *name != RETURN_V1)
+}
 
 /// The stored form of `Chat.caps`: a list of pairs, because a JSON map
 /// needs text keys. The old form, a list of persons, loads as
@@ -1052,7 +1113,7 @@ pub(super) fn caps_support(
 /// feature: a writer whose caps do not name it. For `devices-v1` also
 /// a leaf with no devices. A reader sends no caps, so only its leaf
 /// counts.
-fn unready_for(
+pub(super) fn unready_for(
     conn: &Connection,
     chat: &Chat,
     feature: &str,
@@ -1082,6 +1143,19 @@ fn unready_for(
         late.extend(chat_crypto::old_leaf_roots(conn, gid)?);
     }
     Ok(late.into_iter().collect())
+}
+
+/// Like `unready_for`, with no look at the person `except`: its clients
+/// are gone.
+pub(super) fn unready_but(
+    conn: &Connection,
+    chat: &Chat,
+    feature: &str,
+    except: &MemberId,
+) -> Result<Vec<MemberId>> {
+    let mut late = unready_for(conn, chat, feature)?;
+    late.retain(|member| member != except);
+    Ok(late)
 }
 
 /// The other persons of the chat whose client is not ready for
@@ -1118,16 +1192,33 @@ pub(crate) fn devices_ready(
     chat_has(conn, chat, DEVICES_V1)
 }
 
+/// The number of a new device link of the own person in a chat, or
+/// `None` for a link of version 1: a writer did not name `return-v1`,
+/// and an old client refuses version 2. When a leaf of the person has a
+/// number, each member read it, and a new link must not go below it.
+pub(super) fn next_link_number(
+    conn: &Connection,
+    chat: &Chat,
+    now: u64,
+) -> Result<Option<u64>> {
+    if chat.link_number == 0 && !chat_has(conn, chat, RETURN_V1)? {
+        return Ok(None);
+    }
+    device::next_number(chat.link_number, now).map(Some)
+}
+
 /// True when the vault holds data but no client state of this format.
 /// Such a vault must never become an empty new profile.
 pub(super) fn has_foreign_records(conn: &Connection) -> Result<bool> {
     if record_get::<serde_json::Value>(conn, STATE)?.is_some() {
         return Ok(false);
     }
-    // the format version is in each new vault; it is no profile data
+    // the format version is in each new vault; it is no profile data.
+    // the chats of a backup come before the setup of a server.
     let count: i64 = conn.query_row(
-        "SELECT count(*) FROM im_records WHERE k != ?1",
-        [crate::vault::SCHEMA_KEY],
+        "SELECT count(*) FROM im_records
+         WHERE k != ?1 AND substr(k, 1, length(?2)) != ?2",
+        [crate::vault::SCHEMA_KEY, super::restore::RESTORED],
         |row| row.get(0),
     )?;
     Ok(count > 0)
@@ -1146,7 +1237,8 @@ impl State {
             .all(|g| g.enrollment.is_none() && g.registration.is_none())
             && self.own.is_none()
             && self.chats.is_empty()
-            && self.outbox.is_empty())
+            && self.outbox.is_empty()
+            && self.returning.is_empty())
     }
 
     pub fn load(conn: &Connection) -> Result<Self> {
@@ -1254,13 +1346,24 @@ impl Chat {
         self.add_events(events, commit, first);
     }
 
-    /// Takes the leaf count of each person from the MLS tree. Call it
-    /// after each merge and each join.
+    /// Adds the one line for a commit that brought a person back. Its
+    /// device changes show no lines.
+    pub fn note_return(&mut self, root: &MemberId, commit: (u64, u64)) {
+        let event = GroupEvent::Returned { root: root.clone() };
+        self.add_events(vec![event], commit, 0);
+    }
+
+    /// Takes the leaf count of each person and the highest own link
+    /// number from the MLS tree. Call it after each merge and each join.
     pub fn refresh_devices(&mut self, conn: &Connection) -> Result<()> {
         let gid = self.group.as_ref().ok_or_else(invalid)?;
         let mut counts = std::collections::BTreeMap::new();
-        for root in chat_crypto::leaf_map(conn, gid)?.into_values() {
-            *counts.entry(root).or_insert(0usize) += 1;
+        self.link_number = 0;
+        for link in chat_crypto::leaf_links(conn, gid)?.into_values() {
+            if link.root == self.own {
+                self.link_number = self.link_number.max(link.number);
+            }
+            *counts.entry(link.root).or_insert(0usize) += 1;
         }
         self.device_counts =
             counts.into_iter().filter(|(_, n)| *n > 1).collect();
@@ -1376,6 +1479,7 @@ impl Chat {
             departing: false,
             departure_out: None,
             lost: false,
+            replaced: false,
             rotation: None,
             names: Vec::new(),
             checked: Vec::new(),
@@ -1393,8 +1497,10 @@ impl Chat {
             keys_sent: 0,
             caps: BTreeMap::new(),
             device_counts: Vec::new(),
+            link_number: 0,
             maker: None,
             asks: Vec::new(),
+            returns: Vec::new(),
         })
     }
 
@@ -1457,6 +1563,16 @@ impl Chat {
             let cursor = self.cursor;
             self.own_records.retain(|record| *record > cursor);
         }
+    }
+
+    /// Whether a record of the log is the own pending commit. When the
+    /// reply of its append was lost, its number is not known. MLS cannot
+    /// read an own private message, so the bytes decide.
+    pub fn is_pending_commit(&self, record: &im_wire::Record) -> bool {
+        self.pending_commit.as_ref().is_some_and(|pending| {
+            pending.seq == Some(record.seq)
+                || record.payload.as_ref() == Some(&pending.commit)
+        })
     }
 
     // An undeleted incoming text, not an event, after the read marker.
@@ -1880,6 +1996,27 @@ mod tests {
     }
 
     #[test]
+    fn a_link_gets_a_number_when_each_writer_reads_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        let peer = MemberId(Fixed([7; 32]));
+        let mut chat = bare_chat();
+        let number =
+            |chat: &Chat| next_link_number(&conn, chat, 100).unwrap();
+        chat.group = Some(vec![9; 32]);
+        chat.peer = Some(peer.clone());
+        assert_eq!(number(&chat), None, "no caps yet");
+        let names = [DEVICES_V1, ACCESS_V1, DIRECT_ACCESS_V1];
+        let names = names.map(str::to_owned);
+        chat.note_caps(&peer, caps_support(1, &names));
+        assert_eq!(number(&chat), None, "an old client");
+        chat.link_number = 100;
+        assert_eq!(number(&chat), Some(101), "a number never goes away");
+        chat.link_number = 0;
+        chat.note_caps(&peer, caps_support(1, &[RETURN_V1.to_owned()]));
+        assert_eq!(number(&chat), Some(100));
+    }
+
+    #[test]
     fn an_old_chat_loads_with_no_leaf() {
         let mut value = serde_json::to_value(bare_chat()).unwrap();
         value.as_object_mut().unwrap().remove("leaf");
@@ -1939,6 +2076,9 @@ mod tests {
             last_chat: None,
             own: None,
             code_warning: true,
+            returning: Vec::new(),
+            replaced_at: None,
+            kept: Vec::new(),
         };
         let mut json = serde_json::to_value(&state).unwrap();
         json["chats"] = serde_json::json!([value]);

@@ -64,9 +64,7 @@ pub(super) fn alias<'a>(
 pub(super) fn shown(chat: &Chat, member: &MemberId) -> String {
     if chat.kind == GroupKind::Direct && chat.peer.as_ref() == Some(member)
     {
-        return chat.label.clone().unwrap_or_else(|| {
-            format!("peer {}", hex::encode(&member.0 .0[..4]))
-        });
+        return chat.label.clone().unwrap_or_else(|| unnamed(member));
     }
     alias(chat, member).map_or_else(|| chat.name_of(member), str::to_owned)
 }
@@ -134,6 +132,14 @@ fn line(
                 (false, false) => format!("{name} removed a device"),
             }
         }
+        GroupEvent::Returned { root } => format!(
+            "{} came back with a recovery key. \
+             The old devices are removed",
+            who(root).0
+        ),
+        GroupEvent::CameBack => "Messages between the last backup and \
+             your return are not here"
+            .to_owned(),
         GroupEvent::MovedHere => {
             "Earlier messages are on your other devices".to_owned()
         }
@@ -162,6 +168,58 @@ pub(super) fn clash(chat: &Chat, member: &MemberId) -> bool {
         chat.own_names
             .iter()
             .any(|(other, value)| other != member && value == name)
+    })
+}
+
+/// The title of a group, also one that waits in an own commit.
+pub(super) fn title(chat: &Chat) -> Option<String> {
+    let group = chat.group_state.as_ref()?;
+    (group.kind == GroupKind::Group).then(|| {
+        chat.pending_commit
+            .as_ref()
+            .and_then(|pending| pending.title.as_ref())
+            .unwrap_or(&group.title)
+            .clone()
+    })
+}
+
+/// Starts the commit of an own name; `user` when the person asked for
+/// it now.
+pub(super) fn start_rename(
+    conn: &rusqlite::Connection,
+    chat: &mut Chat,
+    name: Option<&str>,
+    user: bool,
+) -> Result<()> {
+    let plan = Plan {
+        adds: Vec::new(),
+        removes: Vec::new(),
+        remove_leaves: Vec::new(),
+        state: None,
+        own_name: Some(name.map(str::to_owned)),
+    };
+    start_commit(conn, chat, plan, Vec::new(), Vec::new(), user)
+}
+
+/// The name of a direct chat with no label.
+pub(super) fn unnamed(peer: &MemberId) -> String {
+    format!("peer {}", hex::encode(&peer.0 .0[..4]))
+}
+
+/// The name of a chat in the list and in its header.
+pub(super) fn shown_label(chat: &Chat) -> String {
+    if chat.saved {
+        return super::saved::SAVED_LABEL.to_owned();
+    }
+    chat.label.clone().or_else(|| title(chat)).unwrap_or_else(|| {
+        chat.peer.as_ref().map_or_else(|| "new chat".to_owned(), unnamed)
+    })
+}
+
+/// The person compared the code of the present peer.
+pub(super) fn compared(chat: &Chat) -> bool {
+    chat.verified.as_ref().is_some_and(|record| {
+        Some(&record.peer) == chat.peer.as_ref() && record.own == chat.own
     })
 }
 
@@ -234,14 +292,7 @@ impl Client {
             {
                 return Ok(links);
             }
-            let plan = Plan {
-                adds: Vec::new(),
-                removes: Vec::new(),
-                remove_leaves: Vec::new(),
-                state: None,
-                own_name: Some(name.map(str::to_owned)),
-            };
-            start_commit(conn, chat, plan, Vec::new(), Vec::new(), true)?;
+            start_rename(conn, chat, name, true)?;
             state.save(conn)?;
             Ok(links)
         })
@@ -347,6 +398,16 @@ mod tests {
             named(&event),
             format!("You have access to gw.test now. You can invite from {day}.")
         );
+    }
+
+    #[test]
+    fn the_return_line_has_its_text() {
+        let back =
+            |who| named(&GroupEvent::Returned { root: member(who) });
+        let rest =
+            "came back with a recovery key. The old devices are removed";
+        assert_eq!(back(1), format!("ann {rest}"));
+        assert_eq!(back(0), format!("You {rest}"));
     }
 
     #[test]

@@ -19,6 +19,10 @@ use im_core::group::extension::MAX_DEVICE_NAME;
 use std::sync::{Arc, LazyLock};
 use zeroize::Zeroizing;
 
+const RESTORE_HINT: &str =
+    "You need the backup file and the 24 words of its recovery key. A \
+     copy of a phone in iCloud holds no tnom profile.";
+
 static APP_ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
     Arc::new(gpui::Image::from_bytes(
         gpui::ImageFormat::Png,
@@ -33,6 +37,8 @@ pub struct Fields {
     pub main: Entity<InputState>,
     /// The name of this device: not a secret.
     pub name: Entity<InputState>,
+    /// The words of a recovery key: a person checks them by eye.
+    pub words: Entity<InputState>,
     pub endpoint: Entity<InputState>,
     pub pin: Entity<InputState>,
     pub enrollment: Entity<InputState>,
@@ -55,6 +61,7 @@ impl Fields {
             name: cx.new(|cx| {
                 limited(MAX_DEVICE_NAME, window, cx).placeholder("Phone")
             }),
+            words: plain(window, cx, "24 words"),
             endpoint: plain(window, cx, "host:port"),
             pin: plain(window, cx, "TLS pin"),
             enrollment: masked(window, cx),
@@ -108,6 +115,7 @@ fn title(screen: Screen) -> &'static str {
         Screen::LinkCode => "Paste the link code",
         Screen::LinkName => onboard::LINK_NAME,
         Screen::LinkSas => "Compare the code",
+        Screen::Restore => "Restore from a backup",
         Screen::NewPassword => "Make a password",
         Screen::Confirm => "Type the password again",
         Screen::TouchIdOffer => {
@@ -141,11 +149,12 @@ fn hint(flow: &UnlockFlow) -> &'static str {
             "On your other device open Settings and make a link code."
         }
         Screen::LinkSas => onboard::COMPARE,
-        // the first start says that there is no backup (NO_BACKUP)
+        Screen::Restore => RESTORE_HINT,
+        // the first start says what a backup is for (NO_BACKUP)
         Screen::NewPassword => {
             "The password encrypts the profile. Use 12 bytes or more. \
-             There is no backup. If you lose all your devices, this \
-             profile and its chats are gone."
+             Without a backup, a lost device is a lost profile. After \
+             your first chat you can make a recovery key."
         }
         Screen::TouchIdOffer => {
             if cfg!(target_os = "ios") {
@@ -199,7 +208,53 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .child(button("begin", "Start", cx, |root, cx| {
                     root.begin(cx)
                 }))
-                .child(link_button(cx));
+                .child(link_button(cx))
+                .child(restore_button(cx));
+        }
+        Screen::Restore => {
+            let file = flow.file.as_ref().and_then(|f| f.file_name());
+            let label = file.map_or_else(
+                || "Choose the file…".to_owned(),
+                |name| im_app::text::clean_text(&name.to_string_lossy()),
+            );
+            column = column
+                .child(
+                    super::form_button("restore-file", cx)
+                        .w_full()
+                        .label(label)
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.choose_backup(cx)
+                        })),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "restore-soon".into())
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(im_app::recovery::RETURN_SOON),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "restore-others".into())
+                        .text_sm()
+                        .child(im_app::recovery::OTHER_DEVICES),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "restore-words".into())
+                        .child(super::form_input(&root.fields.words, cx)),
+                )
+                .child(submit_button(cx))
+                .child(
+                    super::form_button("restore-back", cx)
+                        .ghost()
+                        .w_full()
+                        .label("Back")
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.flow.cancel_restore();
+                            cx.notify();
+                        })),
+                );
         }
         Screen::LinkCode => {
             column = column
@@ -241,6 +296,20 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         }
         Screen::ServerCode => {
             column = column.child(code_form(root, cx));
+            let state = &root.bridge().read(cx).session.state;
+            column =
+                column.child(if state.snapshot.chats.is_empty() {
+                    restore_button(cx)
+                } else {
+                    super::form_button("read", cx)
+                        .debug_selector(|| "read-restored".into())
+                        .ghost()
+                        .w_full()
+                        .label("Back to the restored chats")
+                        .on_click(cx.listener(|root, _, _, cx| {
+                            root.read_restored(cx)
+                        }))
+                });
         }
         Screen::NewPassword | Screen::Confirm | Screen::Password => {
             column =
@@ -422,6 +491,15 @@ fn link_button(cx: &mut Context<Root>) -> Button {
         .on_click(cx.listener(|root, _, _, cx| root.begin_link(cx)))
 }
 
+fn restore_button(cx: &mut Context<Root>) -> Button {
+    super::form_button("restore", cx)
+        .debug_selector(|| "restore".into())
+        .ghost()
+        .w_full()
+        .label("Restore from a backup")
+        .on_click(cx.listener(|root, _, _, cx| root.begin_restore(cx)))
+}
+
 fn submit_button(cx: &mut Context<Root>) -> Button {
     super::form_button("submit", cx)
         .primary()
@@ -462,7 +540,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_start_says_there_is_no_backup() {
+    fn the_first_start_says_what_a_backup_is_for() {
         let settings = crate::model::settings::GuiSettings::default();
         let (mut flow, _) = UnlockFlow::new(true, &settings);
         flow.screen = Screen::NewPassword;

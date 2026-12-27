@@ -1,7 +1,11 @@
 mod adopt;
 mod appearance;
 mod asks;
+mod backup;
+mod backup_state;
+mod bring_back;
 mod chain;
+mod comeback;
 mod delete;
 mod devices;
 mod direct_tokens;
@@ -12,9 +16,13 @@ mod group;
 mod history;
 mod history_move;
 mod join;
+mod kept;
+mod key_copy;
 mod keycheck;
 mod names;
 mod own_data;
+mod restore;
+mod return_record;
 mod saved;
 mod state;
 mod sync;
@@ -28,6 +36,11 @@ pub use appearance::{
     Appearance, AppearanceField, Colors, CHAT_CIRCLE_COUNT,
 };
 pub use asks::{AccessFailure, AskEnd, AskView, ASK_LIFE};
+pub use backup::ArchiveJob;
+pub use backup_state::{BackupProblem, BackupView};
+#[cfg(feature = "test-hooks")]
+pub use bring_back::{FalseAnswer, LostLeaf};
+pub use comeback::ReturnState;
 pub use devices::{DeviceProblem, DeviceView, LinkView};
 pub use gateway::{
     AccessProblem, GatewayId, GatewayProblem, ServerKey,
@@ -36,6 +49,10 @@ pub use gateway::{
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::{HistoryPhase, HistoryView};
+pub use kept::Roots;
+#[cfg(feature = "test-hooks")]
+pub use key_copy::open_key_copy;
+pub use restore::{delete_restored, restore, restored_views, Restore};
 pub use tokens::{GRANT_LIFE, PERSONAL_LIFE};
 pub use tor::{
     bridges as vault_bridges, check_bridges,
@@ -162,6 +179,9 @@ pub enum Problem {
     /// A commit took the primary from the chat by mistake; no device
     /// adds it again.
     LostPrimary,
+    /// The person came back with a recovery key on another device, and
+    /// this one is out of the chat.
+    Replaced,
     /// The server has an onion address and Tor is not ready.
     WaitingForTor,
     /// This server's transport is being established independently.
@@ -214,6 +234,9 @@ impl Problem {
             }
             Self::Lost => LOST_TEXT,
             Self::LostPrimary => LOST_PRIMARY_TEXT,
+            Self::Replaced => {
+                "This profile was restored on another device"
+            }
             Self::WaitingForTor => "Waiting for Tor",
             Self::Connecting => "Connecting",
             Self::EnrollmentRejected => {
@@ -439,6 +462,8 @@ pub struct InviteView {
 #[derive(Clone)]
 pub struct ChatView {
     pub id: ChatId,
+    /// From a backup: only to read, on this device only.
+    pub restored: bool,
     /// Saved messages: the notes of the person to self.
     pub saved: bool,
     pub label: String,
@@ -480,6 +505,15 @@ pub struct ChatView {
     pub asks: Vec<AskView>,
     /// The other person of a direct chat, to ask or offer access.
     pub peer_access: Option<PeerAccess>,
+    /// The persons that lost all devices and wait for an old client of
+    /// another member.
+    pub return_waits: Vec<ReturnWait>,
+    /// This client comes back into the chat with a restored backup.
+    pub returning: Option<ReturnState>,
+    /// This client came back into a group, and no known person but the
+    /// maker of the welcome wrote since: the name of the maker, who can
+    /// have made a false group.
+    pub unproved: Option<String>,
 }
 
 /// One server of the profile, as the screens show it.
@@ -576,6 +610,24 @@ pub struct Snapshot {
     pub history: Option<HistoryView>,
     /// A warning shows before a code goes into a chat (the default).
     pub code_warning: bool,
+    /// The chats of a restore that wait for a member to come online.
+    pub returning: usize,
+    /// The person came back on another device: this one is an old one.
+    pub replaced: bool,
+    /// The guide of a restore: none with no restore that brought keys;
+    /// true until the person closes it.
+    pub guide: Option<bool>,
+}
+
+/// A person that cannot come back into a chat yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnWait {
+    pub name: String,
+    /// The other members that must update their client first.
+    pub late: Vec<String>,
+    /// The lost device itself is too old, and it never updates: only a
+    /// new invitation helps.
+    pub never: bool,
 }
 
 pub const MAX_LABEL: usize = 64;
@@ -732,10 +784,15 @@ pub struct Client {
     /// The last join found the right of its code already used: the
     /// chat opened, the access did not.
     right_used: bool,
+    /// The chats of an earlier backup, read once.
+    restored: std::cell::OnceCell<restore::Restored>,
     /// The longest pause after the add of a device to a chat.
     link_pause: std::time::Duration,
     /// The shortest pause, in seconds.
     link_pause_min: u64,
+    /// The person wants no new file after a restore now. It lives in
+    /// memory only, so the next start asks again.
+    renew_later: bool,
     /// A test code that the next device add append fails with.
     #[cfg(feature = "test-hooks")]
     refuse_append: Option<im_wire::Code>,
@@ -770,6 +827,9 @@ pub struct Client {
     /// A test switch: stop after the rotation of the group tokens.
     #[cfg(feature = "test-hooks")]
     stop_after_group_rotation: bool,
+    /// A test switch: stop after the join of a return.
+    #[cfg(feature = "test-hooks")]
+    stop_after_return: bool,
     /// A test switch: stop before each part of a tree upload.
     #[cfg(feature = "test-hooks")]
     stop_before_tree_part: bool,
@@ -815,6 +875,38 @@ fn enrollment_error(error: anyhow::Error) -> anyhow::Error {
             ClientProblem(Problem::EnrollmentRejected).into()
         }
         _ => error,
+    }
+}
+
+/// A message as the screens show it. `coming` is the device that the
+/// older messages come from.
+fn message_view(
+    chat: &Chat,
+    message: &state::History,
+    coming: Option<&str>,
+) -> MessageView {
+    let sender = message.sender.as_ref();
+    MessageView {
+        id: message.id.clone(),
+        outgoing: message.outgoing,
+        text: message.text.clone(),
+        timestamp: message.timestamp,
+        delivery: message.delivery,
+        sender: sender.map(|member| names::shown(chat, member)),
+        sender_id: message.sender.clone(),
+        sender_own_name: sender
+            .and_then(|member| names::own_name(chat, member))
+            .map(str::to_owned),
+        sender_clash: sender
+            .is_some_and(|member| names::clash(chat, member)),
+        deleted: message.deleted,
+        can_delete: delete::allowed(chat, message, delete::Actor::Own),
+        event: message.event.as_ref().map(|event| match (event, coming) {
+            (GroupEvent::MovedHere, Some(device)) => {
+                names::coming_line(device)
+            }
+            _ => names::event_line(chat, event),
+        }),
     }
 }
 
@@ -865,10 +957,7 @@ impl Client {
         connection: ConnectionInfo,
         enrollment: Token,
     ) -> Result<Self> {
-        ensure!(
-            !vault.transaction(state::has_foreign_records)?,
-            "profile could not open"
-        );
+        Self::ensure_no_profile(&mut vault)?;
         let mut gateway = Gateway::new(0, connection);
         gateway.enrollment = Some(enrollment.clone());
         let state = State {
@@ -877,6 +966,9 @@ impl Client {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
+            replaced_at: None,
+            kept: Vec::new(),
             own: None,
         };
         let mut mailboxes = Mailboxes::new(connector);
@@ -891,6 +983,17 @@ impl Client {
         Ok(Self::from_parts(vault, mailboxes))
     }
 
+    /// A setup overwrites the state, so it needs a vault with no profile.
+    /// The state of a setup that did not finish is none.
+    fn ensure_no_profile(vault: &mut Vault) -> Result<()> {
+        ensure!(
+            Self::connection(vault)?.is_none()
+                && !vault.transaction(state::has_foreign_records)?,
+            "profile could not open"
+        );
+        Ok(())
+    }
+
     fn from_parts(vault: Vault, mailboxes: Mailboxes) -> Self {
         Self {
             vault,
@@ -902,8 +1005,10 @@ impl Client {
             keyed: BTreeSet::new(),
             balances: BTreeMap::new(),
             right_used: false,
+            restored: std::cell::OnceCell::new(),
             link_pause: transfer::MAX_PAUSE,
             link_pause_min: transfer::MIN_PAUSE,
+            renew_later: false,
             #[cfg(feature = "test-hooks")]
             refuse_append: None,
             #[cfg(feature = "test-hooks")]
@@ -925,6 +1030,8 @@ impl Client {
             stop_after_self_rotation: false,
             #[cfg(feature = "test-hooks")]
             stop_after_group_rotation: false,
+            #[cfg(feature = "test-hooks")]
+            stop_after_return: false,
             #[cfg(feature = "test-hooks")]
             stop_before_tree_part: false,
             #[cfg(feature = "test-hooks")]
@@ -995,6 +1102,9 @@ impl Client {
             outbox: Vec::new(),
             last_chat: None,
             code_warning: true,
+            returning: Vec::new(),
+            replaced_at: None,
+            kept: Vec::new(),
             own: None,
         }
     }
@@ -1708,6 +1818,13 @@ impl Client {
         self.stop_after_group_rotation = stop;
     }
 
+    /// Makes sync fail right after this client joins a chat with the
+    /// answer to its return request. The switch lives in memory only.
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_after_return(&mut self, stop: bool) {
+        self.stop_after_return = stop;
+    }
+
     /// Makes sync fail before each part of a tree upload. The switch
     /// lives in memory only.
     #[cfg(feature = "test-hooks")]
@@ -1819,6 +1936,22 @@ impl Client {
         })
     }
 
+    /// The link numbers of the leaves of the own person in a chat, the
+    /// lowest first. A link of version 1 has the number 0.
+    #[cfg(feature = "test-hooks")]
+    pub fn link_numbers(&mut self, id: &str) -> Result<Vec<u64>> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let gid = chat.group.clone().ok_or_else(|| anyhow!("no group"))?;
+        let links = self.vault.transaction(|conn| {
+            crate::chat_crypto::leaf_links(conn, &gid)
+        })?;
+        let own = links.into_values().filter(|link| link.root == chat.own);
+        let mut numbers: Vec<_> = own.map(|link| link.number).collect();
+        numbers.sort_unstable();
+        Ok(numbers)
+    }
+
     /// Whether each leaf of a chat lists `im.device.v1`.
     #[cfg(feature = "test-hooks")]
     pub fn leaves_ready(&mut self, id: &str) -> Result<bool> {
@@ -1835,6 +1968,13 @@ impl Client {
     #[cfg(feature = "test-hooks")]
     pub fn make_old_leaves(on: bool) {
         crate::chat_crypto::make_old_leaves(on);
+    }
+
+    /// Makes the clients of this thread refuse a device link of version
+    /// 2 and name no `return-v1`, as an older client does.
+    #[cfg(feature = "test-hooks")]
+    pub fn make_old_links(on: bool) {
+        crate::group::device::make_old_links(on);
     }
 
     /// Moves the client clock of this thread forward.
@@ -2023,7 +2163,7 @@ impl Client {
             let chat = &state.chats[index];
             ensure!(
                 !chat.lost,
-                ClientProblem(transfer::lost_problem(&state))
+                ClientProblem(transfer::lost_problem(&state, chat))
             );
             ensure!(
                 chat.ready()
@@ -2304,10 +2444,7 @@ impl Client {
                 Verification::Verified
             } else if chat.candidate.is_some() {
                 Verification::KeyChanged
-            } else if chat.verified.as_ref().is_some_and(|record| {
-                Some(&record.peer) == chat.peer.as_ref()
-                    && record.own == chat.own
-            }) {
+            } else if names::compared(chat) {
                 Verification::Verified
             } else {
                 Verification::Unverified
@@ -2323,7 +2460,6 @@ impl Client {
                 Some(peer) => code(&chat.own, peer)?,
                 None => String::new(),
             };
-            let short = |member: &MemberId| hex::encode(&member.0 .0[..4]);
             let group = chat.group_state.as_ref();
             let members = group
                 .map(|group| {
@@ -2361,19 +2497,16 @@ impl Client {
                 })
                 .transpose()?
                 .unwrap_or_default();
-            let title = group
-                .filter(|group| group.kind == GroupKind::Group)
-                .map(|group| {
-                    chat.pending_commit
-                        .as_ref()
-                        .and_then(|pending| pending.title.as_ref())
-                        .unwrap_or(&group.title)
-                        .clone()
-                });
+            let waits = chat
+                .group
+                .as_ref()
+                .and_then(|gid| comeback::waiting(&state, gid))
+                .map(|one| one.state);
             chats.push(ChatView {
+                restored: false,
                 saved: chat.saved,
                 id: chat.id.clone(),
-                title: title.clone().unwrap_or_default(),
+                title: names::title(chat).unwrap_or_default(),
                 role: group
                     .and_then(|group| group.roles.get(&chat.own).copied()),
                 rights: group
@@ -2397,64 +2530,30 @@ impl Client {
                             names.contains(ACCESS_V1)
                         }),
                     }),
-                label: if chat.saved {
-                    saved::SAVED_LABEL.to_owned()
-                } else {
-                    chat.label.clone().or(title).unwrap_or_else(|| {
-                        chat.peer.as_ref().map_or_else(
-                            || "new chat".to_owned(),
-                            |peer| format!("peer {}", short(peer)),
-                        )
-                    })
-                },
+                return_waits: bring_back::waits(chat),
+                returning: waits,
+                unproved: comeback::maker(&state, chat)
+                    .map(|maker| names::shown(chat, maker)),
+                label: names::shown_label(chat),
                 setup,
                 verification,
                 verification_code,
                 messages: chat
                     .messages
                     .iter()
-                    .map(|message| MessageView {
-                        id: message.id.clone(),
-                        outgoing: message.outgoing,
-                        text: message.text.clone(),
-                        timestamp: message.timestamp,
-                        delivery: message.delivery,
-                        sender: message
-                            .sender
-                            .as_ref()
-                            .map(|member| names::shown(chat, member)),
-                        sender_id: message.sender.clone(),
-                        sender_own_name: message
-                            .sender
-                            .as_ref()
-                            .and_then(|member| {
-                                names::own_name(chat, member)
-                            })
-                            .map(str::to_owned),
-                        sender_clash: message.sender.as_ref().is_some_and(
-                            |member| names::clash(chat, member),
-                        ),
-                        deleted: message.deleted,
-                        can_delete: delete::allowed(
-                            chat,
-                            message,
-                            delete::Actor::Own,
-                        ),
-                        event: message.event.as_ref().map(|event| match (
-                            event, &coming,
-                        ) {
-                            (GroupEvent::MovedHere, Some(device)) => {
-                                names::coming_line(device)
-                            }
-                            _ => names::event_line(chat, event),
-                        }),
+                    .map(|message| {
+                        message_view(chat, message, coming.as_deref())
                     })
                     .collect(),
                 draft: chat.draft.clone(),
                 // A removed device shows no lost chat: it does not
                 // come back.
-                problem: if chat.lost && !state.removed() {
-                    Some(transfer::lost_problem(&state))
+                problem: if waits.is_some() {
+                    // it comes back by itself
+                    None
+                } else if chat.replaced || (chat.lost && !state.removed())
+                {
+                    Some(transfer::lost_problem(&state, chat))
                 } else if chat.chain_broken {
                     Some(Problem::MissedHistory)
                 } else {
@@ -2494,6 +2593,7 @@ impl Client {
                     .unwrap_or_default(),
             });
         }
+        chats.extend(self.restored()?.views(&state.returning));
         // Saved messages are first in each list.
         chats.sort_by_key(|chat| !chat.saved);
         let (devices, link, link_sas) = devices::views(&state)?;
@@ -2527,6 +2627,9 @@ impl Client {
                 .clone()
                 .filter(|id| state.chats.iter().any(|c| &c.id == id)),
             code_warning: state.code_warning,
+            returning: self.returning()?,
+            replaced: state.replaced_at.is_some(),
+            guide: self.guide()?,
         })
     }
 }

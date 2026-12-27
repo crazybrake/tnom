@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 fn chat(id: &str, label: &str) -> ChatView {
     ChatView {
+        restored: false,
         saved: false,
         id: id.into(),
         label: label.into(),
@@ -33,6 +34,9 @@ fn chat(id: &str, label: &str) -> ChatView {
         can_create: true,
         asks: Vec::new(),
         peer_access: None,
+        return_waits: Vec::new(),
+        returning: None,
+        unproved: None,
         rights: Rights(0),
         admin_rights: Rights(0),
         history_differs: false,
@@ -82,6 +86,9 @@ fn snapshot(chats: Vec<ChatView>) -> Snapshot {
         removed: false,
         self_log_closed: false,
         removal_lost: None,
+        returning: 0,
+        replaced: false,
+        guide: None,
         returns: Vec::new(),
         transfers: Vec::new(),
         history: None,

@@ -510,7 +510,15 @@ means no successful balance response is cached; it is not a zero balance.
 **No invitation access** means this profile has no registration on that
 server. desktop server rows retain their compact presentation.
 
-**Settings** in the Chats menu opens grouped native navigation. Appearance
+**Settings** in the Chats menu opens grouped native navigation. its page
+Backup makes the recovery key and sends a backup file with the share sheet;
+the words leave the core by a call of their own, never in the JSON of the
+page. the 24 words of a lost primary go into the core by
+`im_ios_settings_old_words`; their field has no autocorrection, spelling
+check, or prediction, and it is empty after a leave or a move of the app to
+the background. the page also has the state of a return, the row "What
+happens now" with the guide, and the notes of the core. a new key that
+loses chats comes only after an alert with the text of the core. Appearance
 contains separate Theme and Chat background groups. System/Light/Dark
 changes the interface theme; background colors tint chats only. saving or
 waiting is shown once per group, never below every choice. Connection lists

@@ -3,7 +3,7 @@
 //! its own for the wait. A server with no `watch-v1` is polled.
 
 use super::gateway::GatewayId;
-use super::state::{Stage, State, Step};
+use super::state::{now, Stage, State, Step};
 use super::Client;
 use crate::mailbox::Mailbox;
 use anyhow::Result;
@@ -25,8 +25,9 @@ pub struct WatchTarget {
 pub struct WatchPlan {
     /// The servers with `watch-v1`, each with its logs.
     pub targets: Vec<WatchTarget>,
-    /// A server that answers with no `watch-v1`, or a join that waits
-    /// for its answer: a pass each second, as before.
+    /// A server that answers with no `watch-v1`, a join that waits for
+    /// its answer, or a person that this client brings back soon: a pass
+    /// each second, as before.
     pub polled: bool,
     /// A server that does not answer now: a pass after a pause.
     pub down: bool,
@@ -34,7 +35,7 @@ pub struct WatchPlan {
 
 // The logs that the watch of each gateway covers: each ready chat, each
 // chat whose code waits for a join (the post comes to a box of its
-// log), and the self group.
+// log), each chat into which this client comes back, and the self group.
 fn logs_by_gateway(state: &State) -> BTreeMap<GatewayId, Vec<WatchLog>> {
     let mut by: BTreeMap<GatewayId, Vec<WatchLog>> = BTreeMap::new();
     for chat in &state.chats {
@@ -51,6 +52,9 @@ fn logs_by_gateway(state: &State) -> BTreeMap<GatewayId, Vec<WatchLog>> {
             read: log.read.clone(),
             after: chat.cursor,
         });
+    }
+    for (gateway, log) in super::comeback::logs(state) {
+        by.entry(gateway).or_default().push(log);
     }
     if let Some(own) = &state.own {
         if let Some(log) = &own.log {
@@ -95,6 +99,7 @@ impl Client {
     /// server (its features are kept with its connection).
     pub fn watch_plan(&mut self) -> Result<WatchPlan> {
         let state = self.state()?;
+        let now = now()?;
         let mut plan = WatchPlan::default();
         let joining: Vec<GatewayId> = state
             .chats
@@ -112,8 +117,21 @@ impl Client {
                 state
                     .own
                     .as_ref()
-                    .filter(|own| busy(own))
+                    .filter(|own| {
+                        busy(own) || super::transfer::proof_came(&state)
+                    })
                     .map(|own| own.gateway),
+            )
+            // a request of a lost person: this client commits after a
+            // wait of seconds, with no news
+            .chain(
+                state
+                    .chats
+                    .iter()
+                    .filter(|chat| {
+                        super::bring_back::waits_for_time(chat, now)
+                    })
+                    .map(|chat| chat.gateway),
             )
             .collect();
         let mut gateways = logs_by_gateway(&state);

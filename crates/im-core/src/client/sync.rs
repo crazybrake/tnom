@@ -2,7 +2,7 @@ use super::state::*;
 use super::{gateway::GatewayId, gateways::is_down};
 use super::{Client, Delivery, Problem};
 use crate::{
-    chat_crypto::{self, KeyChange},
+    chat_crypto::{self, KeyChange, OpenedDirect},
     group::{
         contact::{open_refusal, open_request, RefusalReason},
         load_signer, LogRef, MemberId,
@@ -100,6 +100,17 @@ impl Client {
                     continue;
                 };
                 next.payload = payload;
+            }
+            // The person can be gone before its answer goes out.
+            if matches!(next.purpose, Purpose::Answer) {
+                let waited = self.vault.transaction(|conn| {
+                    let chat = &state.chats[index];
+                    super::bring_back::is_waited(conn, chat, &next.payload)
+                })?;
+                if !waited {
+                    self.drop_item(position)?;
+                    continue;
+                }
             }
             // A grant goes out only after the server holds its right,
             // and its record is sealed once.
@@ -481,10 +492,7 @@ impl Client {
             }
             let caps = App::Caps {
                 version: 1,
-                caps: OWN_CAPS
-                    .iter()
-                    .map(|name| (*name).to_owned())
-                    .collect(),
+                caps: own_caps().map(str::to_owned).collect(),
             };
             // A stored proposal stops a seal until its commit; a later
             // sync tries again.
@@ -506,8 +514,7 @@ impl Client {
             });
             let chat = &mut state.chats[index];
             chat.caps_sent = true;
-            chat.caps_names =
-                OWN_CAPS.iter().map(|name| (*name).to_owned()).collect();
+            chat.caps_names = own_caps().map(str::to_owned).collect();
             state.save(conn)
         })
     }
@@ -619,39 +626,13 @@ impl Client {
         let ids: Vec<String> =
             self.state()?.chats.iter().map(|c| c.id.clone()).collect();
         for id in ids {
-            let state = self.state()?;
-            let index = state.chat_index(&id)?;
-            let result = match state.chats[index].stage.clone() {
-                Stage::Creating { .. } => self.accept_join(&id),
-                Stage::PreparingGroupJoin { .. } => self.resume_join(&id),
-                // A group attempt posts its saved request first, if the
-                // server may not have it yet.
-                Stage::Joining { expires_at, .. } => self
-                    .resume_join(&id)
-                    .and_then(|()| self.await_welcome(&id, expires_at)),
-                // Saved messages have no log: notes go by the self group.
-                Stage::Ready if state.chats[index].saved => Ok(()),
-                Stage::Ready
-                    if state.chats[index].kind
-                        == crate::group::GroupKind::Group =>
-                {
-                    self.sync_group(&id)
-                }
-                Stage::Ready => self.sync_direct(&id),
-                Stage::Closed => Ok(()),
-            };
-            if let Err(error) = result {
+            if let Err(error) = self.sync_chat(&id) {
                 first.get_or_insert(error);
             }
-            if let Err(error) = self.queue_caps(&id) {
-                first.get_or_insert(error);
-            }
-            if let Err(error) = self.queue_keys(&id) {
-                first.get_or_insert(error);
-            }
-            if let Err(error) = self.depart(&id) {
-                first.get_or_insert(error);
-            }
+        }
+        // The chats of a restored backup: the requests and the answers.
+        if let Err(error) = self.comeback_at(now()?) {
+            first.get_or_insert(error);
         }
         // The trees of large groups: the uploads of own adds, and the
         // trees that the welcomes of own devices wait for.
@@ -673,8 +654,15 @@ impl Client {
         if let Err(error) = self.download_history() {
             first.get_or_insert(error);
         }
+        if let Err(error) = self.join_restored() {
+            first.get_or_insert(error);
+        }
         // The own data goes once after the update to stage 3b.
         if let Err(error) = self.first_data_sync() {
+            first.get_or_insert(error);
+        }
+        // The copy of the roots follows the chats of this pass.
+        if let Err(error) = self.refresh_key_copy() {
             first.get_or_insert(error);
         }
         // A read marker goes after a quiet time, with the welcomes.
@@ -697,6 +685,38 @@ impl Client {
         first.map_or(Ok(()), Err)
     }
 
+    /// One chat in a pass. The first error is the result; each step gets
+    /// its turn.
+    pub(super) fn sync_chat(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let result = match chat.stage.clone() {
+            Stage::Creating { .. } => self.accept_join(id),
+            Stage::PreparingGroupJoin { .. } => self.resume_join(id),
+            // A group attempt posts its saved request first, if the
+            // server may not have it yet.
+            Stage::Joining { expires_at, .. } => self
+                .resume_join(id)
+                .and_then(|()| self.await_welcome(id, expires_at)),
+            // Saved messages have no log: notes go by the self group.
+            Stage::Ready if chat.saved => Ok(()),
+            Stage::Ready
+                if chat.kind == crate::group::GroupKind::Group =>
+            {
+                self.sync_group(id)
+            }
+            Stage::Ready => self.sync_direct(id),
+            Stage::Closed => Ok(()),
+        };
+        let mut first = result.err();
+        for step in [Self::queue_caps, Self::queue_keys, Self::depart] {
+            if let Err(error) = step(self, id) {
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
     /// The direct chat part of sync: a saved rotation, the waiting
     /// commit, and the log. A commit refused with an old write token
     /// waits for the new one, which comes in the log.
@@ -707,6 +727,7 @@ impl Client {
         if rotated.as_ref().is_err_and(|error| !busy(error)) {
             return rotated;
         }
+        self.look_for_commit(id)?;
         match self.append_commit(id) {
             Err(error) if !super::devices::unauthorized(&error) => {
                 return Err(error);
@@ -714,6 +735,21 @@ impl Client {
             _ => {}
         }
         self.read_log(id)?;
+        self.bring_back_due(id, now()?)?;
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let made = chat.pending_commit.as_ref().is_some_and(|pending| {
+            pending.returned.is_some() && pending.seq.is_none()
+        });
+        if made {
+            match self.append_commit(id) {
+                Err(error) if !super::devices::unauthorized(&error) => {
+                    return Err(error);
+                }
+                _ => {}
+            }
+            self.read_log(id)?;
+        }
         // A commit that merged in this read can start a rotation.
         self.rotate(id).and(rotated)
     }
@@ -1039,7 +1075,9 @@ impl Client {
                         expected.as_ref(),
                         &active,
                         (&own, &own),
-                    )? {
+                    )?
+                    .is_some()
+                    {
                         return state.save(conn);
                     }
                     continue;
@@ -1092,6 +1130,10 @@ impl Client {
                 log.read.clone(),
                 chat.cursor,
             ));
+        }
+        for (gateway, one) in super::comeback::logs(&state) {
+            let log = (one.log, one.read, one.after);
+            logs.entry(gateway).or_default().push(log);
         }
         for (gateway, logs) in logs {
             self.mailboxes.fetch_together(&state, gateway, &logs);
@@ -1190,11 +1232,12 @@ fn busy(error: &anyhow::Error) -> bool {
 }
 
 // Whether a writer can send to a chat now.
-fn may_send(chat: &Chat) -> bool {
+pub(super) fn may_send(chat: &Chat) -> bool {
     let group = chat.kind == crate::group::GroupKind::Group;
     chat.ready()
         && !chat.departing
         && !chat.lost
+        && !chat.replaced
         && chat.candidate.is_none()
         && chat.log.is_some()
         && (!group || (chat.writable && chat.group_state.is_some()))
@@ -1205,7 +1248,7 @@ fn may_send(chat: &Chat) -> bool {
 fn wants_caps(state: &State, index: usize) -> bool {
     let chat = &state.chats[index];
     let sent = chat.caps_sent
-        && OWN_CAPS.iter().all(|name| chat.caps_names.contains(*name));
+        && own_caps().all(|name| chat.caps_names.contains(name));
     may_send(chat) && !sent && state.outbox.len() < MAX_OUTBOX
 }
 
@@ -1249,9 +1292,49 @@ fn start_update(
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        returned: None,
         title: None,
     });
     Ok(true)
+}
+
+// Merges the own pending commit of a direct chat, which is this record
+// of the log. With no pending commit it does nothing, so a second copy
+// of the commit in the log changes nothing.
+fn merge_own(
+    conn: &rusqlite::Connection,
+    state: &mut State,
+    index: usize,
+    record: &im_wire::Record,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    if chat.pending_commit.is_none()
+        || !chat_crypto::pending_commit(conn, &gid)?
+    {
+        return Ok(());
+    }
+    let before = super::direct_tokens::leaves(conn, chat)?;
+    chat_crypto::merge_pending(conn, &gid)?;
+    let pending = chat.pending_commit.take().ok_or_else(invalid)?;
+    let returned = pending.returned.as_ref();
+    super::bring_back::after_commit(conn, chat, returned)?;
+    chat.refresh_devices(conn)?;
+    let after = super::direct_tokens::leaves(conn, chat)?;
+    if returned.is_some() {
+        super::direct_tokens::start_by_itself(state, index)?;
+    } else if pending.rekey.is_none() && !before.is_subset(&after) {
+        // A rekey changes the own leaf, but removes no device.
+        super::direct_tokens::start(state, index)?;
+    }
+    // The log accepted the add, so the welcome can go.
+    let at = (record.seq, record.stored_at);
+    super::transfer::added(conn, state, index, &pending, at)?;
+    super::bring_back::merged_return(conn, state, index, &pending, at)?;
+    if let Some(leaf) = pending.rekey {
+        super::adopt::rekeyed(conn, state, index, leaf)?;
+    }
+    Ok(())
 }
 
 // Handles one log record. A record that cannot be read is skipped, so
@@ -1277,43 +1360,19 @@ fn receive(
         return Ok(());
     }
     // An own commit merges only as the first valid commit of its epoch.
+    if chat.is_pending_commit(record) {
+        return merge_own(conn, state, index, record);
+    }
     if chat.own_records.contains(&record.seq) {
         super::asks::own_record(chat, record.seq, record.stored_at);
-        let own = chat
-            .pending_commit
-            .as_ref()
-            .is_some_and(|pending| pending.seq == Some(record.seq));
-        if own && chat_crypto::pending_commit(conn, &gid)? {
-            let before = super::direct_tokens::leaves(conn, chat)?;
-            chat_crypto::merge_pending(conn, &gid)?;
-            let pending = chat.pending_commit.take();
-            chat.refresh_devices(conn)?;
-            let after = super::direct_tokens::leaves(conn, chat)?;
-            // A rekey changes the own leaf, but removes no device.
-            let rekey =
-                pending.as_ref().is_some_and(|p| p.rekey.is_some());
-            if !rekey && !before.is_subset(&after) {
-                super::direct_tokens::start(chat)?;
-            }
-            // The log accepted the add, so the welcome can go.
-            if let Some(pending) = pending {
-                super::transfer::added(
-                    conn,
-                    state,
-                    index,
-                    &pending,
-                    (record.seq, record.stored_at),
-                )?;
-                if let Some(leaf) = pending.rekey {
-                    super::adopt::rekeyed(conn, state, index, leaf)?;
-                }
-            }
-        }
         return Ok(());
     }
     let Some(payload) = &record.payload else {
         return Ok(());
     };
+    if super::bring_back::note_record(conn, chat, record)? {
+        return Ok(());
+    }
     let opened = chat_crypto::open_devices(
         conn,
         &gid,
@@ -1322,17 +1381,36 @@ fn receive(
         &creator.0,
         payload.data(),
     );
+    let sender = opened
+        .as_ref()
+        .map(|opened| opened.text.as_ref().map(|(_, from, _)| from));
+    if super::comeback::judge(conn, state, index, record, sender)? {
+        return Ok(());
+    }
+    let chat = &mut state.chats[index];
     let (plaintext, sender, leaf) = match opened {
-        Ok((Some((plaintext, from, leaf)), _)) => (plaintext, from, leaf),
+        Ok(OpenedDirect { text: Some(text), .. }) => text,
         // MLS drops an own pending commit when another commit merges.
-        Ok((None, devices)) => {
+        Ok(OpenedDirect { text: None, devices, returned }) => {
             chat.pending_commit = None;
-            chat.note_devices(&devices, (record.seq, record.stored_at), 0);
+            super::bring_back::after_commit(
+                conn,
+                chat,
+                returned.as_ref(),
+            )?;
             chat.refresh_devices(conn)?;
+            let commit = (record.seq, record.stored_at);
+            if let Some(root) = &returned {
+                chat.note_return(root, commit);
+                return super::direct_tokens::start_by_itself(
+                    state, index,
+                );
+            }
+            chat.note_devices(&devices, commit, 0);
             // A removed device kept the tokens: the holder of the
             // manage token rotates them.
             if super::direct_tokens::lost_leaf(&devices) {
-                super::direct_tokens::start(chat)?;
+                super::direct_tokens::start(state, index)?;
             }
             return Ok(());
         }
@@ -1342,6 +1420,9 @@ fn receive(
                 super::transfer::lost(state, index)?;
             }
             return Ok(());
+        }
+        Err(error) if error.is::<chat_crypto::ReplacedByReturn>() => {
+            return super::transfer::replaced(conn, state, index);
         }
         Err(error) => {
             if let Some(change) = error.downcast_ref::<KeyChange>() {

@@ -12,9 +12,11 @@ use crossterm::event::{self, Event as TermEvent, KeyCode};
 use im_app::action::Action;
 use im_app::commands::{is_secret_text, parse, usage, Parsed};
 use im_app::completion::completion;
+use im_app::recovery;
 use im_app::session::Session;
 use im_app::state::{Notice, Panel, Phase};
 use im_app::worker::Start;
+use im_core::client::BackupView;
 use ratatui::{backend::CrosstermBackend, Terminal};
 use std::io::{stdout, Write};
 use std::path::PathBuf;
@@ -38,6 +40,8 @@ pub struct RunOptions {
     /// The Tor bridges of `--snowflake` or `--bridges`, set before the
     /// profile opens.
     pub bridges: Option<im_core::client::Bridges>,
+    /// The backup file of `--restore`.
+    pub restore: Option<PathBuf>,
 }
 
 /// Prints only the source location. A panic message can hold user data.
@@ -76,6 +80,11 @@ struct App {
     show_link_sas: bool,
     quit_at: Option<Instant>,
     presets: SetupPresets,
+    /// The backup view of the last notice, and the last asked request.
+    backup: BackupView,
+    asked: Option<&'static str>,
+    /// The file of `--restore`, until its form gives an action.
+    restore: Option<PathBuf>,
 }
 
 impl App {
@@ -83,19 +92,8 @@ impl App {
         let state = &self.session.state;
         KeyContext {
             composer_empty: self.ui.composer.text().is_empty(),
-            form: !matches!(state.phase, Phase::Open)
-                || matches!(
-                    state.view().panel,
-                    Panel::Enroll
-                        | Panel::LinkPassword
-                        | Panel::RemovePassword
-                ),
-            enroll: matches!(
-                state.view().panel,
-                Panel::Enroll
-                    | Panel::LinkPassword
-                    | Panel::RemovePassword
-            ),
+            form: !state.shows_chats() || state.view().panel.is_form(),
+            enroll: state.view().panel.is_form(),
             panel: !matches!(state.view().panel, Panel::None),
             picker: matches!(state.view().panel, Panel::Chats { .. }),
             invitation: crate::view::copyable_code(state).is_some(),
@@ -195,7 +193,7 @@ impl App {
 
     fn notice(&mut self, text: String, error: bool) {
         self.session.state.notice =
-            Some(Notice { text, error, hint: None });
+            Some(Notice { text, error, hint: None, in_sheet: false });
     }
 
     fn perform(&mut self, action: Action) {
@@ -360,6 +358,9 @@ impl App {
             Action::Unlock { setup: Some(Start::Link(_)), .. }
                 | Action::Setup(Start::Link(_))
         );
+        if !matches!(action, Action::Unlock { .. }) {
+            self.restore = None;
+        }
         self.perform(action);
         // A refusal at once leaves the form open: it takes input again.
         let refused =
@@ -399,6 +400,10 @@ impl App {
             }
             ComposerEdit::Backspace => {
                 composer.backspace();
+                true
+            }
+            ComposerEdit::Delete => {
+                composer.delete();
                 true
             }
             ComposerEdit::DeleteWord => {
@@ -521,14 +526,9 @@ impl App {
             LocalEdit::CycleVerifyView => {
                 self.ui.verify_view = self.ui.verify_view.next();
             }
-            LocalEdit::FormInsert(character) => {
+            LocalEdit::Form(edit) => {
                 if let Some(form) = self.ui.form.as_mut() {
-                    form.insert(character);
-                }
-            }
-            LocalEdit::FormErase => {
-                if let Some(form) = self.ui.form.as_mut() {
-                    form.erase();
+                    form.edit(edit);
                 }
             }
             LocalEdit::SubmitForm => self.submit_form(),
@@ -581,7 +581,7 @@ impl App {
             return;
         }
         let state = &self.session.state;
-        if !matches!(state.phase, Phase::Open) {
+        if !state.shows_chats() {
             return;
         }
         match state.view().panel {
@@ -647,9 +647,52 @@ impl App {
         Ok(())
     }
 
+    // Tells of a new backup or its problem, and once in a run what the
+    // backups need. A notice that shows now stays.
+    fn note_backup(&mut self) {
+        let state = &mut self.session.state;
+        if state.notice.is_some() || !matches!(state.phase, Phase::Open) {
+            return;
+        }
+        let notice = |text: &str, error, hint| {
+            Some(Notice {
+                text: text.to_owned(),
+                error,
+                hint,
+                in_sheet: false,
+            })
+        };
+        let (old, new) = (&self.backup, &state.backup);
+        if let Some(problem) = new.problem.filter(|_| old != new) {
+            if old.problem != new.problem {
+                let text = recovery::problem_text(problem);
+                state.notice = notice(text, true, Some("/backup"));
+            }
+        } else if new.written > old.written
+            && old.key
+            // the shared state said it
+            && (old.destroy_old || !new.destroy_old)
+        {
+            state.notice = notice(recovery::WRITTEN, false, None);
+        } else if let Some(text) = recovery::request(new).filter(|text| {
+            // the words have a line that stays
+            !new.words_needed && self.asked != Some(*text)
+        }) {
+            self.asked = Some(text);
+            let hint = match text {
+                recovery::REMIND => "/backup folder PATH",
+                recovery::RENEW => "/backup folder PATH or /backup later",
+                _ => "/backup key or /backup later",
+            };
+            state.notice = notice(text, false, Some(hint));
+        }
+        self.backup = state.backup.clone();
+    }
+
     // Keeps view-local state in step with the application state.
     fn sync(&mut self) -> bool {
         let changed = self.session.tick();
+        self.note_backup();
         self.apply_composer_update();
         let state = &self.session.state;
         let failed = state.startup_failures != self.failures;
@@ -668,11 +711,15 @@ impl App {
                 form.resume();
             }
         }
+        self.place_restore();
         let state = &self.session.state;
         match state.phase {
             Phase::Locked { first } => {
                 if failed || self.ui.form.is_none() {
-                    self.ui.form = Some(Wizard::new(first));
+                    self.ui.form = Some(
+                        Wizard::new(first)
+                            .for_restore(self.restore.is_some()),
+                    );
                 }
             }
             Phase::NeedsSetup => {
@@ -682,7 +729,20 @@ impl App {
                     .as_ref()
                     .is_some_and(Wizard::is_incomplete);
                 if !complete {
-                    self.ui.form = Some(Wizard::incomplete());
+                    let restore = self
+                        .ui
+                        .form
+                        .as_ref()
+                        .is_some_and(Wizard::wants_restore);
+                    let chats = !state.snapshot.chats.is_empty();
+                    self.ui.form =
+                        Some(if let Some(file) = &self.restore {
+                            Wizard::restore_from(file.clone())
+                        } else if restore {
+                            Wizard::restore()
+                        } else {
+                            Wizard::incomplete().with_chats(chats)
+                        });
                 }
             }
             Phase::Open if matches!(state.view().panel, Panel::Enroll) => {
@@ -711,7 +771,33 @@ impl App {
                     self.ui.form = Some(Wizard::link_password());
                 }
             }
-            Phase::Open | Phase::Stopped => self.ui.form = None,
+            Phase::Open
+                if matches!(state.view().panel, Panel::RecoveryKey) =>
+            {
+                let open =
+                    self.ui.form.as_ref().is_some_and(Wizard::is_recovery);
+                if let (false, Some(key)) = (open, &state.key_form) {
+                    self.ui.form = Some(Wizard::recovery(key));
+                }
+            }
+            Phase::Open
+                if matches!(state.view().panel, Panel::OldWords) =>
+            {
+                let form = self.ui.form.as_ref();
+                if !form.is_some_and(Wizard::is_old_words) {
+                    self.ui.form = Some(Wizard::old_words());
+                }
+            }
+            Phase::Open | Phase::Reading | Phase::Stopped => {
+                if let Panel::KeyLoss(loss) = state.view().panel {
+                    let form = self.ui.form.as_ref();
+                    if !form.is_some_and(Wizard::is_key_loss) {
+                        self.ui.form = Some(Wizard::key_loss(loss));
+                    }
+                } else {
+                    self.ui.form = None;
+                }
+            }
         }
         if matches!(state.view().panel, Panel::None) {
             self.ui.panel_scroll = 0;
@@ -724,6 +810,28 @@ impl App {
         // A new form for the service steps takes the presets at once.
         self.apply_presets();
         changed
+    }
+
+    // `--restore` in a profile that opened: old chats of another file
+    // give way to the form, and a profile with a server takes no file.
+    fn place_restore(&mut self) {
+        if self.restore.is_none() {
+            return;
+        }
+        match self.session.state.phase {
+            Phase::Reading => {
+                self.session.perform(Action::ShowSetup);
+                self.session.state.notice = None;
+            }
+            Phase::Open => {
+                self.restore = None;
+                self.notice(
+                    "Restore works in a new profile only".to_owned(),
+                    true,
+                );
+            }
+            _ => {}
+        }
     }
 
     // A password from a descriptor fills the password steps of the form.
@@ -774,6 +882,9 @@ pub fn run(profile: PathBuf, options: RunOptions) -> Result<()> {
         show_link_sas: false,
         quit_at: None,
         presets: options.presets,
+        backup: BackupView::default(),
+        asked: None,
+        restore: options.restore,
     };
     app.sync();
     if let Some(bridges) = options.bridges {
@@ -842,6 +953,7 @@ mod tests {
 
     fn chat(id: &str, draft: &str) -> ChatView {
         ChatView {
+            restored: false,
             saved: false,
             id: id.into(),
             label: id.into(),
@@ -863,6 +975,9 @@ mod tests {
             can_create: true,
             asks: Vec::new(),
             peer_access: None,
+            return_waits: Vec::new(),
+            returning: None,
+            unproved: None,
             rights: im_core::group::Rights(0),
             admin_rights: im_core::group::Rights(0),
             history_differs: false,
@@ -889,6 +1004,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
@@ -903,6 +1021,9 @@ mod tests {
             show_link_sas: false,
             quit_at: None,
             presets: SetupPresets::default(),
+            backup: BackupView::default(),
+            asked: None,
+            restore: None,
         };
         app.apply_composer_update();
         app
@@ -1065,6 +1186,311 @@ mod tests {
         assert_eq!(app.ui.composer.text(), "mine");
     }
 
+    /// A backup file with one chat, and its words.
+    fn backup_file(path: &std::path::Path) -> Zeroizing<String> {
+        let key = im_core::backup::RecoveryKey::generate().unwrap();
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer =
+            im_core::backup::Writer::new(file, &key.keys()).unwrap();
+        let member = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+        for part in [
+            r#"{"manifest":{"made_at":1,"device":"Mac","chats":1}}"#
+                .into(),
+            format!(
+                r#"{{"chat":{{"gid":"b2xk","kind":"direct",
+                "label":"Old friend","own":"{member}"}}}}"#
+            ),
+            r#"{"history":{"gid":"b2xk","entries":[{"id":"m1",
+                "outgoing":true,"text":"long ago","timestamp":1,
+                "delivery":"PeerReceived"}]}}"#
+                .into(),
+        ] {
+            writer.part(part.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+        key.words()
+    }
+
+    /// Types a line into the form and lets the worker answer.
+    fn type_line(app: &mut App, text: &str, done: impl Fn(&App) -> bool) {
+        app.ui.form.as_mut().expect("a form").paste(text);
+        app.submit_form();
+        for _ in 0..1000 {
+            app.sync();
+            if done(app) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no answer: {:?}", app.session.state.notice.is_some());
+    }
+
+    #[test]
+    fn a_new_profile_restores_and_reads_with_no_server() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("old.tnombackup");
+        let words = backup_file(&file);
+        let mut app = app(&root);
+        app.session =
+            Session::new(root.path().join("new"), false).unwrap();
+        app.sync();
+        let title = |app: &App| {
+            app.ui.form.as_ref().map(|form| form.title().to_owned())
+        };
+        let now = |_: &App| true;
+        type_line(&mut app, "a long password", now);
+        type_line(&mut app, "a long password", now);
+        let restores = |app: &App| {
+            title(app).as_deref() == Some("Restore from a backup")
+        };
+        type_line(&mut app, "restore", restores);
+        type_line(&mut app, file.to_str().unwrap(), now);
+        // a wrong word keeps the form
+        let failed = |app: &App| {
+            app.session.state.notice.as_ref().is_some_and(|n| n.error)
+        };
+        type_line(&mut app, "abandon", failed);
+        app.session.state.notice = None;
+        // it stays, so that the person can mend it
+        for _ in "abandon".chars() {
+            app.ui.form.as_mut().unwrap().edit(ComposerEdit::Backspace);
+        }
+        let reading =
+            |app: &App| matches!(app.session.state.phase, Phase::Reading);
+        type_line(&mut app, &words, reading);
+        assert!(app.ui.form.is_none());
+        let chat = app.session.state.active_chat().unwrap();
+        assert_eq!(chat.label, "Old friend");
+        assert_eq!(chat.messages[0].text, "long ago");
+        app.perform(Action::ShowSetup);
+        app.sync();
+        type_line(&mut app, "read", reading);
+        app.perform(Action::Quit);
+    }
+
+    #[test]
+    fn the_restore_option_asks_only_the_password_and_the_words() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("old.tnombackup");
+        let words = backup_file(&file);
+        let mut app = app(&root);
+        let label =
+            |app: &App| app.ui.form.as_ref().unwrap().label().to_string();
+        let asks = |app: &App| {
+            app.ui.form.as_ref().is_some_and(|form| {
+                form.label() == "The 24 recovery words:"
+            })
+        };
+        let reading =
+            |app: &App| matches!(app.session.state.phase, Phase::Reading);
+        let now = |_: &App| true;
+        // a new profile, then the same profile with its restored chats
+        for first in [true, false] {
+            app.session =
+                Session::new(root.path().join("new"), false).unwrap();
+            app.ui.form = None;
+            app.restore = Some(file.clone());
+            app.sync();
+            if first {
+                type_line(&mut app, "a long password", now);
+            }
+            type_line(&mut app, "a long password", asks);
+            for _ in 0..5 {
+                std::thread::sleep(POLL);
+                app.sync();
+            }
+            assert_eq!(label(&app), "The 24 recovery words:");
+            type_line(&mut app, &words, reading);
+            assert!(app.ui.form.is_none());
+            app.sync();
+            assert!(reading(&app));
+            app.perform(Action::Quit);
+            while !matches!(app.session.state.phase, Phase::Stopped) {
+                std::thread::sleep(POLL);
+                app.sync();
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_with_a_server_takes_no_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.session.state.notice = None;
+        app.restore = Some(root.path().join("old.tnombackup"));
+        app.place_restore();
+        let notice = app.session.state.notice.as_ref().unwrap();
+        assert_eq!(notice.text, "Restore works in a new profile only");
+        assert!(app.restore.is_none());
+    }
+
+    #[test]
+    fn a_bad_file_or_word_leaves_the_restore_form_open() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("my old.tnombackup");
+        let words = backup_file(&file);
+        let cut = root.path().join("cut.tnombackup");
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&cut, &bytes[..bytes.len() - 1]).unwrap();
+        let mut app = app(&root);
+        app.session =
+            Session::new(root.path().join("new"), false).unwrap();
+        app.sync();
+        let now = |_: &App| true;
+        type_line(&mut app, "a long password", now);
+        type_line(&mut app, "a long password", now);
+        type_line(&mut app, "restore", |app| {
+            app.ui.form.as_ref().is_some_and(|form| {
+                form.title() == "Restore from a backup"
+            })
+        });
+        let label =
+            |app: &App| app.ui.form.as_ref().unwrap().label().to_string();
+        let failed = |app: &App| {
+            app.session.state.notice.as_ref().is_some_and(|n| n.error)
+        };
+        type_line(&mut app, cut.to_str().unwrap(), now);
+        type_line(&mut app, &words, failed);
+        assert_eq!(label(&app), "Path of the backup file:");
+        app.session.state.notice = None;
+        // a file dropped into a terminal has escaped spaces
+        let dropped = file.to_str().unwrap().replace(' ', "\\ ");
+        type_line(&mut app, &dropped, now);
+        assert_eq!(label(&app), "The 24 recovery words:");
+        // the words stay, so the person mends only the wrong one
+        type_line(&mut app, &format!("{}x", *words), failed);
+        let notice = app.session.state.notice.take().unwrap();
+        assert_eq!(notice.text, "Word 24 is not in the word list");
+        // a word in the middle can be mended too
+        let form = app.ui.form.as_mut().unwrap();
+        form.edit(ComposerEdit::Backspace);
+        form.edit(ComposerEdit::Home);
+        form.edit(ComposerEdit::Right);
+        form.edit(ComposerEdit::Insert('x'));
+        form.edit(ComposerEdit::Backspace);
+        type_line(&mut app, "", |app| {
+            matches!(app.session.state.phase, Phase::Reading)
+        });
+        app.perform(Action::Quit);
+    }
+
+    #[test]
+    fn the_old_words_and_the_loss_have_their_forms() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.session.state.notice = None;
+        app.session.state.backup.words_needed = true;
+        app.session.state.backup.stale = true;
+        app.session.state.backup.offer = true;
+        app.session.state.backup.without_root = 2;
+        // the request has its own line, so no notice hides it
+        app.note_backup();
+        assert!(app.session.state.notice.is_none());
+        let label = |app: &App| {
+            app.ui.form.as_ref().map(|form| form.label().to_string())
+        };
+        app.perform(Action::StartRecoveryKey);
+        app.sync();
+        assert_eq!(label(&app).as_deref(), Some("The 24 recovery words:"));
+        app.ui.form.as_mut().unwrap().paste("abandon");
+        app.submit_form();
+        assert!(!app.ui.form.as_ref().unwrap().is_working());
+        app.ui.form.as_mut().unwrap().input.clear();
+        app.submit_form();
+        app.sync();
+        let yes = Some("Type yes to make a new key:");
+        assert_eq!(label(&app).as_deref(), yes);
+        app.ui.form.as_mut().unwrap().paste("yes");
+        app.submit_form();
+        app.sync();
+        assert!(app.ui.form.as_ref().is_some_and(Wizard::is_recovery));
+        app.perform(Action::ClosePanel);
+        app.sync();
+        assert!(app.ui.form.is_none());
+        assert!(app.session.state.key_form.is_none());
+        app.perform(Action::Quit);
+    }
+
+    #[test]
+    fn a_backup_request_shows_once_and_a_problem_shows() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.session.state.notice = None;
+        app.session.state.backup.offer = true;
+        app.note_backup();
+        let shown = |app: &App| {
+            app.session.state.notice.as_ref().map(|n| n.text.clone())
+        };
+        assert_eq!(shown(&app).as_deref(), Some(recovery::KEY_OFFER));
+        app.session.state.notice = None;
+        app.note_backup();
+        assert_eq!(shown(&app), None);
+        let problem = im_core::client::BackupProblem::NoFolder;
+        app.session.state.backup.problem = Some(problem);
+        app.note_backup();
+        let text = recovery::problem_text(problem);
+        assert_eq!(shown(&app).as_deref(), Some(text));
+        app.session.state.notice = None;
+        app.note_backup();
+        assert_eq!(shown(&app), None);
+        app.session.state.backup.problem = None;
+        app.session.state.backup.key = true;
+        app.session.state.backup.offer = false;
+        app.note_backup();
+        app.session.state.backup.written = Some(7);
+        app.note_backup();
+        assert_eq!(shown(&app).as_deref(), Some("The backup is written"));
+    }
+
+    #[test]
+    fn the_word_to_destroy_the_old_files_stays_alone() {
+        use im_core::client::BackupView;
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        let state = &mut app.session.state;
+        let new = BackupView { key: true, ..Default::default() };
+        state.apply(Event::Backup(new.clone()));
+        state.notice = None;
+        app.note_backup();
+        let written =
+            BackupView { written: Some(7), destroy_old: true, ..new };
+        app.session.state.apply(Event::Backup(written));
+        app.note_backup();
+        let notice = app.session.state.notice.take().unwrap();
+        assert!(notice.text.ends_with(recovery::DESTROY_OLD));
+        // no second notice about the same file comes after it
+        app.note_backup();
+        assert!(app.session.state.notice.is_none());
+    }
+
+    #[test]
+    fn a_restore_asks_for_a_new_file_and_then_for_a_key() {
+        use im_core::client::BackupView;
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        let mut asks = |renew| {
+            let state = &mut app.session.state;
+            state.notice = None;
+            state.apply(Event::Backup(BackupView {
+                key: true,
+                stale: true,
+                offer: true,
+                remind: renew,
+                renew,
+                ..Default::default()
+            }));
+            app.note_backup();
+            let notice = app.session.state.notice.take();
+            notice.map(|one| (one.text, one.hint.unwrap()))
+        };
+        let (text, hint) = asks(true).unwrap();
+        assert_eq!(text, recovery::RENEW);
+        assert_eq!(hint, "/backup folder PATH or /backup later");
+        assert_eq!(asks(true), None, "once in a run");
+        // "later" hides the first one only
+        assert_eq!(asks(false).unwrap().0, recovery::STALE_OFFER);
+    }
+
     #[test]
     fn a_failed_action_resumes_the_open_form() {
         let root = tempfile::tempdir().unwrap();
@@ -1159,6 +1585,9 @@ mod tests {
                 removed: false,
                 self_log_closed: false,
                 removal_lost: None,
+                returning: 0,
+                replaced: false,
+                guide: None,
                 returns: Vec::new(),
                 transfers: Vec::new(),
                 history: None,

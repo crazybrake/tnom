@@ -2,7 +2,9 @@
 //! list and the open chat, side by side or one at a time, as the
 //! layout model says. A secondary window shows one chat.
 use super::about::AboutSheet;
+use super::backup::KeySheet;
 use super::chat_menu::OpenWindow;
+use super::comeback::ComebackSheet;
 use super::composer::{ComposerView, InvitationPasted};
 use super::devices::DevicesSheet;
 use super::feed::{Feed, FeedEvent};
@@ -62,6 +64,8 @@ pub struct Shell {
     place: Option<WindowPlace>,
     pub(crate) header_focus: FocusHandle,
     pub(crate) status_focus: FocusHandle,
+    /// Takes the keys of the composer while a sheet covers it.
+    pub(super) sheet_focus: FocusHandle,
     pub(super) header_menu_bounds:
         std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     pub(super) header_menus:
@@ -99,6 +103,8 @@ pub struct Shell {
     pub(crate) composer: Entity<ComposerView>,
     pub(crate) new_chat: Entity<NewChat>,
     pub(crate) devices: Entity<DevicesSheet>,
+    pub(crate) recovery: Entity<KeySheet>,
+    pub(crate) comeback: Entity<ComebackSheet>,
     pub(crate) about: Entity<AboutSheet>,
     pub(crate) search: Entity<SearchBar>,
     pub(crate) info: Entity<InfoPanel>,
@@ -136,6 +142,9 @@ impl Shell {
         let new_chat = cx.new(|cx| NewChat::new(b(), view, window, cx));
         let devices =
             cx.new(|cx| DevicesSheet::new(b(), view, window, cx));
+        let recovery = cx.new(|cx| KeySheet::new(b(), view, window, cx));
+        let comeback =
+            cx.new(|cx| ComebackSheet::new(b(), view, window, cx));
         let about = cx.new(|_| AboutSheet::new());
         let search = cx.new(|cx| SearchBar::new(b(), view, window, cx));
         let info = cx.new(|cx| InfoPanel::new(b(), view, window, cx));
@@ -367,6 +376,7 @@ impl Shell {
             place: None,
             header_focus: cx.focus_handle(),
             status_focus: cx.focus_handle(),
+            sheet_focus: cx.focus_handle(),
             header_menu_bounds: Default::default(),
             header_menus: Default::default(),
             menu: None,
@@ -394,6 +404,8 @@ impl Shell {
             composer,
             new_chat,
             devices,
+            recovery,
+            comeback,
             about,
             search,
             info,
@@ -529,7 +541,7 @@ impl Shell {
     /// True while the session is not open: the window shows a cover.
     pub(crate) fn covered(&self, cx: &App) -> bool {
         let state = &self.bridge.read(cx).session.state;
-        !matches!(state.phase, Phase::Open)
+        !state.shows_chats()
     }
 
     // A secondary window whose chat is gone closes, with a toast.
@@ -1214,6 +1226,7 @@ impl Render for Shell {
                 this.focus_default(window, cx)
             });
         }
+        self.guard_composer(window, cx);
         let theme = cx.theme();
         let background = super::appearance::surface(
             &self.bridge.read(cx).session.state.appearance,
@@ -1261,6 +1274,9 @@ impl Render for Shell {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.drop_border()),
+            )
+            .child(
+                div().absolute().size_0().track_focus(&self.sheet_focus),
             );
         if phone
             && (opening
@@ -1428,6 +1444,8 @@ impl Render for Shell {
         screen
             .child(self.new_chat.clone())
             .child(self.devices.clone())
+            .child(self.recovery.clone())
+            .child(self.comeback.clone())
             .child(self.about.clone())
     }
 }
@@ -1448,6 +1466,7 @@ mod tests {
 
     fn chat(id: &str, setup: Setup) -> ChatView {
         ChatView {
+            restored: false,
             saved: false,
             id: id.into(),
             label: format!("Chat {id}"),
@@ -1469,6 +1488,9 @@ mod tests {
             can_create: true,
             asks: Vec::new(),
             peer_access: None,
+            return_waits: Vec::new(),
+            returning: None,
+            unproved: None,
             rights: Rights(0),
             admin_rights: Rights(0),
             history_differs: false,
@@ -1491,6 +1513,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,
@@ -3353,6 +3378,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,
@@ -3413,6 +3441,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,
@@ -4321,6 +4352,9 @@ mod tests {
                     removed: false,
                     self_log_closed: false,
                     removal_lost: None,
+                    returning: 0,
+                    replaced: false,
+                    guide: None,
                     returns: Vec::new(),
                     has_self: true,
                     has_access: true,
@@ -4435,6 +4469,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,
@@ -4578,6 +4615,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,
@@ -4618,6 +4658,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,
@@ -4848,6 +4891,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,

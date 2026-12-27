@@ -114,6 +114,7 @@ pub fn chat_gone(bridge: &Entity<Bridge>, cx: &mut App) {
             text: "The chat is gone, so its window closed".to_owned(),
             error: false,
             hint: None,
+            in_sheet: false,
         });
         cx.notify();
     });
@@ -132,6 +133,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             has_self: true,
             has_access: true,

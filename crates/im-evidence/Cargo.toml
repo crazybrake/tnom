@@ -10,6 +10,7 @@ publish = false
 anyhow.workspace = true
 base64.workspace = true
 im-app = { path = "../im-app" }
+im-cli = { path = "../im-cli" }
 im-core = { path = "../im-core", features = ["test-hooks"] }
 im-net = { path = "../im-net" }
 im-server = { path = "../im-server" }
@@ -25,3 +26,6 @@ openmls.workspace = true
 openmls_traits.workspace = true
 openmls_basic_credential.workspace = true
 tls_codec.workspace = true
+rustls.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync"] }
+tracing.workspace = true

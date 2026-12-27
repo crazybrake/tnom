@@ -132,7 +132,8 @@ fn own_rights(chat: &Chat) -> Rights {
 pub(super) fn group_chat(state: &State, id: &str) -> Result<usize> {
     let index = ready_group(state, id)?;
     if state.chats[index].lost {
-        let problem = super::transfer::lost_problem(state);
+        let problem =
+            super::transfer::lost_problem(state, &state.chats[index]);
         return Err(super::ClientProblem(problem).into());
     }
     Ok(index)
@@ -272,6 +273,7 @@ pub(super) fn start_commit(
         leaving: Some(committed.leaving),
         device: None,
         rekey: None,
+        returned: None,
         title,
     });
     Ok(())
@@ -598,7 +600,15 @@ impl Client {
                 return Err(anyhow!("stopped after the group rotation"));
             }
         }
-        self.append_commit(id)?;
+        self.look_for_commit(id)?;
+        // A commit refused with an old write token waits for the new one,
+        // which comes in the log; the append below tries again.
+        match self.append_commit(id) {
+            Err(error) if !super::devices::unauthorized(&error) => {
+                return Err(error);
+            }
+            _ => {}
+        }
         self.read_log(id)?;
         let state = self.state()?;
         let chat = &state.chats[state.chat_index(id)?];
@@ -614,6 +624,7 @@ impl Client {
         };
         let before = writes(self);
         self.commit_leaving(id)?;
+        self.bring_back_due(id, now()?)?;
         self.remove_refused(id)?;
         self.read_boxes(id)?;
         self.append_commit(id)?;
@@ -625,6 +636,22 @@ impl Client {
         self.close_boxes(id)
     }
 
+    /// The reply of an earlier append can be lost: then the log has the
+    /// commit. A refused device add or return is dropped, so this reads
+    /// the log before such a commit goes out again.
+    pub(super) fn look_for_commit(&mut self, id: &str) -> Result<()> {
+        let state = self.state()?;
+        let chat = &state.chats[state.chat_index(id)?];
+        let dropped = chat.pending_commit.as_ref().is_some_and(|one| {
+            (one.device.is_some() || one.returned.is_some())
+                && one.seq.is_none()
+        });
+        if dropped {
+            self.read_log(id)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn append_commit(&mut self, id: &str) -> Result<()> {
         let state = self.state()?;
         let index = state.chat_index(id)?;
@@ -632,17 +659,16 @@ impl Client {
         let Some(pending) = chat.pending_commit.clone() else {
             return Ok(());
         };
-        if pending.seq.is_some() {
+        if chat.replaced || pending.seq.is_some() {
             return Ok(());
         }
         let log = chat.log.clone().ok_or_else(invalid)?;
         let gateway = chat.gateway;
         #[cfg(feature = "test-hooks")]
-        let hook = pending
-            .device
-            .is_some()
-            .then(|| self.refuse_append.take())
-            .flatten();
+        let hook = (pending.device.is_some()
+            || pending.returned.is_some())
+        .then(|| self.refuse_append.take())
+        .flatten();
         #[cfg(not(feature = "test-hooks"))]
         let hook: Option<Code> = None;
         let sent = match hook {
@@ -659,18 +685,22 @@ impl Client {
         // In a direct chat, an old write token after a rotation waits
         // for the new one, which comes in the log.
         let direct = chat.kind != crate::group::GroupKind::Group;
-        let refused = pending.device.is_some()
+        let device = pending.device.is_some();
+        let refused = (device || pending.returned.is_some())
             && sent.as_ref().is_err_and(|error| {
                 error.downcast_ref::<ServiceError>().is_some_and(
                     |ServiceError(code)| match code {
                         Code::Unavailable | Code::Quota => false,
-                        Code::Unauthorized => !direct,
+                        Code::Unauthorized => device && !direct,
                         _ => true,
                     },
                 )
             });
         if let (true, Some(device)) = (refused, &pending.device) {
             return self.drop_refused_add(index, device);
+        }
+        if let (true, Some(root)) = (refused, &pending.returned) {
+            return self.drop_refused_return(id, root);
         }
         let Reply::Appended { seq } = sent? else {
             return Err(anyhow!("unexpected service response"));
@@ -698,7 +728,9 @@ impl Client {
         let state = self.state()?;
         let index = state.chat_index(id)?;
         let chat = &state.chats[index];
+        // the removal changes the tokens, and nobody asked for it
         if chat.refused_joiners.is_empty()
+            || super::comeback::unproved(&state, index)
             || chat.pending_commit.is_some()
             || chat.rotation.is_some()
         {
@@ -769,6 +801,25 @@ impl Client {
                     }
                 }
             }
+            state.save(conn)
+        })
+    }
+
+    /// The service refused the commit of a return for good: the commit
+    /// and its request go, so that the chat can take another commit.
+    fn drop_refused_return(
+        &mut self,
+        id: &str,
+        root: &MemberId,
+    ) -> Result<()> {
+        self.vault.transaction(|conn| {
+            let mut state = State::load(conn)?;
+            let index = state.chat_index(id)?;
+            let chat = &mut state.chats[index];
+            let gid = chat.group.clone().ok_or_else(invalid)?;
+            chat_crypto::clear_pending(conn, &gid)?;
+            chat.pending_commit = None;
+            chat.returns.retain(|ask| ask.request.root != *root);
             state.save(conn)
         })
     }
@@ -1025,6 +1076,8 @@ pub(super) fn delete_chat(
     if let (Some(gid), false) = (&chat.group, shared) {
         chat_crypto::forget(conn, gid)?;
         super::own_data::forget_chat(state, gid);
+        super::kept::forget(conn, state, gid)?;
+        super::comeback::give_up(conn, state, gid)?;
         let making = chat.leaf.is_none()
             && state.own.as_ref().is_some_and(|own| {
                 own.adopts.iter().any(|adopt| adopt.gid == *gid)
@@ -1052,36 +1105,30 @@ pub(super) fn receive_group(
     let Some(gid) = chat.group.clone() else {
         return Ok(());
     };
+    if chat.is_pending_commit(record) {
+        return merge_own(conn, state, index, record);
+    }
     if chat.own_records.contains(&record.seq) {
         super::asks::own_record(chat, record.seq, record.stored_at);
-        let own = chat
-            .pending_commit
-            .as_ref()
-            .is_some_and(|pending| pending.seq == Some(record.seq));
-        if own && chat_crypto::pending_commit(conn, &gid)? {
-            chat_crypto::merge_pending(conn, &gid)?;
-            let pending =
-                chat.pending_commit.take().ok_or_else(invalid)?;
-            let rekey = pending.rekey.clone();
-            merged(
-                conn,
-                state,
-                index,
-                Some((pending, record.seq)),
-                (&[], &[]),
-                (record.seq, record.stored_at),
-            )?;
-            if let Some(leaf) = rekey {
-                super::adopt::rekeyed(conn, state, index, leaf)?;
-            }
-        }
         return Ok(());
     }
     let Some(payload) = &record.payload else {
         return Ok(());
     };
-    match chat_crypto::open_group(conn, &gid, payload.data(), detect_loss)
-    {
+    if super::bring_back::note_record(conn, chat, record)? {
+        return Ok(());
+    }
+    let opened =
+        chat_crypto::open_group(conn, &gid, payload.data(), detect_loss);
+    let sender = opened.as_ref().map(|opened| match opened {
+        Opened::Text(_, from, _) | Opened::Leaving(from) => Some(from),
+        Opened::Commit(commit) => Some(&commit.committer),
+    });
+    if super::comeback::judge(conn, state, index, record, sender)? {
+        return Ok(());
+    }
+    let chat = &mut state.chats[index];
+    match opened {
         Ok(Opened::Text(body, from, _)) if is_newer(&body) => {
             chat.add_newer(from, record.seq, record.stored_at);
             Ok(())
@@ -1212,12 +1259,17 @@ pub(super) fn receive_group(
             if lost.as_ref().is_some_and(|pending| pending.user) {
                 chat.problem = Some(Problem::Changed);
             }
+            super::bring_back::after_commit(
+                conn,
+                chat,
+                info.returned.as_ref(),
+            )?;
             merged(
                 conn,
                 state,
                 index,
                 None,
-                (&info.leaving, &info.devices),
+                (&info.leaving, &info.devices, info.returned.as_ref()),
                 (record.seq, record.stored_at),
             )?;
             // The tokens changed before the lost commit, so the others
@@ -1234,9 +1286,50 @@ pub(super) fn receive_group(
         Err(error) if error.is::<chat_crypto::SelfRemoved>() => {
             super::transfer::lost(state, index)
         }
+        Err(error) if error.is::<chat_crypto::ReplacedByReturn>() => {
+            super::transfer::replaced(conn, state, index)
+        }
         Err(error) if error.is::<rusqlite::Error>() => Err(error),
         Err(_) => Ok(()),
     }
+}
+
+/// Merges the own pending commit, which is this record of the log. With
+/// no pending commit in the state or in MLS it does nothing, so a second
+/// copy of the commit in the log changes nothing.
+fn merge_own(
+    conn: &Connection,
+    state: &mut State,
+    index: usize,
+    record: &im_wire::Record,
+) -> Result<()> {
+    let chat = &mut state.chats[index];
+    let gid = chat.group.clone().ok_or_else(invalid)?;
+    if chat.pending_commit.is_none()
+        || !chat_crypto::pending_commit(conn, &gid)?
+    {
+        return Ok(());
+    }
+    chat_crypto::merge_pending(conn, &gid)?;
+    let pending = chat.pending_commit.take().ok_or_else(invalid)?;
+    super::bring_back::after_commit(
+        conn,
+        chat,
+        pending.returned.as_ref(),
+    )?;
+    let rekey = pending.rekey.clone();
+    merged(
+        conn,
+        state,
+        index,
+        Some((pending, record.seq)),
+        (&[], &[], None),
+        (record.seq, record.stored_at),
+    )?;
+    if let Some(leaf) = rekey {
+        super::adopt::rekeyed(conn, state, index, leaf)?;
+    }
+    Ok(())
 }
 
 /// Takes the tokens of an access record. MLS names the sender, which
@@ -1293,7 +1386,11 @@ fn merged(
     state: &mut State,
     index: usize,
     own: Option<(PendingCommit, u64)>,
-    (leaving, devices): (&[MemberId], &[DeviceChange]),
+    (leaving, devices, returned): (
+        &[MemberId],
+        &[DeviceChange],
+        Option<&MemberId>,
+    ),
     (seq, at): (u64, u64),
 ) -> Result<()> {
     let chat = &mut state.chats[index];
@@ -1327,18 +1424,18 @@ fn merged(
     let device_gone = devices.iter().any(|change| {
         !change.added && group.roles.contains_key(&change.root)
     });
-    if (departed_manager || device_gone)
-        && group.roles.get(&chat.own) == Some(&Role::Owner)
-        && chat.rotation.is_none()
-    {
-        if let Some(old_manage) = chat.manage.clone() {
-            chat.rotation = Some(Rotation {
-                write: token()?,
-                manage: token()?,
-                old_manage,
-            });
-        }
+    let owner = group.roles.get(&chat.own) == Some(&Role::Owner);
+    // The lost devices of a returned person know the tokens. That person
+    // can be the owner, so each holder of the manage token rotates; the
+    // service takes the first one.
+    let back = returned.is_some()
+        || own.as_ref().is_some_and(|(p, _)| p.returned.is_some());
+    let rotates = ((departed_manager || device_gone) && owner)
+        || (back && group.holds_manage(&chat.own));
+    if rotates {
+        super::direct_tokens::start_by_itself(state, index)?;
     }
+    let chat = &mut state.chats[index];
     chat.requests.retain(|request| {
         !group.roles.contains_key(&request.member)
             && group
@@ -1359,6 +1456,7 @@ fn merged(
     }
     chat.caps.retain(|member, _| group.roles.contains_key(member));
     chat.refused_joiners.retain(|member| group.roles.contains_key(member));
+    chat.returns.retain(|ask| group.roles.contains_key(&ask.request.root));
     chat.group_state = Some(group.clone());
     chat.name_members()?;
     let chat_id = chat.id.clone();
@@ -1367,6 +1465,7 @@ fn merged(
         chat.stage = Stage::Closed;
         chat.problem = Some(Problem::Removed);
         chat.pending_commit = None;
+        super::kept::note_unproved(state, index)?;
         state.outbox.retain(|item| item.chat != chat_id);
         return Ok(());
     }
@@ -1375,7 +1474,10 @@ fn merged(
         let events = group_events(old, &group, by_leave);
         let first = events.len();
         chat.add_events(events, (seq, at), 0);
-        chat.note_devices(devices, (seq, at), first);
+        match returned {
+            Some(root) => chat.note_return(root, (seq, at)),
+            None => chat.note_devices(devices, (seq, at), first),
+        }
     }
     let (write, manage) = tokens(&group, &chat.own);
     if !write {
@@ -1390,6 +1492,13 @@ fn merged(
     };
     // The add of an own device sends its welcome by the self group.
     super::transfer::added(conn, state, index, &pending, (seq, at))?;
+    super::bring_back::merged_return(
+        conn,
+        state,
+        index,
+        &pending,
+        (seq, at),
+    )?;
     let mut outgoing = Vec::new();
     // A broken chain gives a zero point: the joiner then knows that it
     // cannot check the history either.
@@ -1611,7 +1720,8 @@ pub(super) fn seal_access(
 }
 
 /// Joins a group from a welcome record: of the reply log for a new
-/// person, or of the self group for a new device of `own_root`.
+/// person, or of the self group for a new device of `own_root`. Gives
+/// the person that made the welcome; none is no join.
 pub(super) fn join_from_welcome(
     conn: &Connection,
     chat: &mut Chat,
@@ -1619,7 +1729,7 @@ pub(super) fn join_from_welcome(
     expected: Option<&Token>,
     active: &[Vec<u8>],
     (own_leaf, own_root): (&MemberId, &MemberId),
-) -> Result<bool> {
+) -> Result<Option<MemberId>> {
     let Some(super::tree_object::Split {
         seq,
         chain: hash,
@@ -1635,7 +1745,7 @@ pub(super) fn join_from_welcome(
             }),
     )
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let seq = u64::from_be_bytes(seq.try_into()?);
     let hash: im_wire::Hash = Fixed(hash.try_into()?);
@@ -1643,11 +1753,11 @@ pub(super) fn join_from_welcome(
     let tree = match &tree_ref {
         Some(tree) => match super::tree_object::read_tree(conn, tree)? {
             Some(bytes) => Some(bytes),
-            None => return Ok(false),
+            None => return Ok(None),
         },
         None => None,
     };
-    let Ok((gid, group)) = chat_crypto::join_group(
+    let Ok(joined) = chat_crypto::join_as(
         conn,
         welcome,
         tree.as_deref(),
@@ -1656,8 +1766,9 @@ pub(super) fn join_from_welcome(
         expected,
         active,
     ) else {
-        return Ok(false);
+        return Ok(None);
     };
+    let chat_crypto::JoinedGroup { gid, state: group, maker } = joined;
     if let Some(tree) = &tree_ref {
         super::tree_object::forget_tree(conn, tree)?;
     }
@@ -1684,7 +1795,7 @@ pub(super) fn join_from_welcome(
     chat.stage = Stage::Ready;
     // The key package, the secret, and the request are not needed now.
     chat.pending_join = None;
-    Ok(true)
+    Ok(Some(maker))
 }
 
 impl Client {
@@ -1801,6 +1912,9 @@ impl Client {
     /// for the own devices waits in the outbox for the next sync; there
     /// is no refund. The owner rule of `leave` holds.
     pub fn delete_here(&mut self, id: ChatId) -> Result<()> {
+        if self.is_restored(&id)? {
+            return self.remove_restored(&id);
+        }
         let state = self.state()?;
         let index = state.chat_index(&id)?;
         let chat = state.chats[index].clone();
@@ -1877,7 +1991,12 @@ impl Client {
         else {
             return Ok(());
         };
-        let step = if matches!(chat.stage, Stage::Closed) {
+        // the client that comes back leaves in the real group
+        if super::comeback::holds_leave(&state, index, now()?) {
+            return Ok(());
+        }
+        // a lost chat has no own leaf that could leave
+        let step = if matches!(chat.stage, Stage::Closed) || chat.lost {
             chat_crypto::Departure::Gone
         } else if chat.ready() && chat.writable {
             self.vault.transaction(|conn| {
@@ -2020,6 +2139,7 @@ impl Client {
                 // checks the device counts.
                 most_devices: 1,
                 leaves: 0,
+                returned: None,
             })
             .map_err(|_| GroupProblem::NotAllowed)?;
             let loses = current.roles.keys().any(|member| {
@@ -2106,6 +2226,9 @@ impl Client {
         else {
             return Ok(());
         };
+        if chat.replaced {
+            return Ok(());
+        }
         let group = chat.kind == crate::group::GroupKind::Group;
         let operation = |manage: &Token| Operation::RotateTokens {
             log: log.log.clone(),
@@ -2139,9 +2262,21 @@ impl Client {
                 if !refused {
                     return Err(second);
                 }
-                return self.vault.transaction(|conn| {
+                let again = self.vault.transaction(|conn| {
                     let mut state = State::load(conn)?;
+                    let other = super::comeback::spare_manage(
+                        &mut state,
+                        index,
+                        &rotation.old_manage,
+                    );
                     let chat = &mut state.chats[index];
+                    if let (Some(other), Some(rotation)) =
+                        (other, chat.rotation.as_mut())
+                    {
+                        rotation.old_manage = other;
+                        state.save(conn)?;
+                        return Ok(true);
+                    }
                     chat.rotation = None;
                     if let Some(lost) = chat
                         .pending_commit
@@ -2156,8 +2291,11 @@ impl Client {
                             chat.problem = Some(Problem::Changed);
                         }
                     }
-                    state.save(conn)
-                });
+                    state.save(conn)?;
+                    Ok(false)
+                })?;
+                // the return has one spare token, so this ends
+                return if again { self.rotate(id) } else { Ok(()) };
             }
         }
         #[cfg(feature = "test-hooks")]
@@ -2217,6 +2355,7 @@ impl Client {
                     leaving: Some(committed.leaving),
                     device: None,
                     rekey: None,
+                    returned: None,
                     title: None,
                 });
             }
@@ -2226,7 +2365,11 @@ impl Client {
 }
 
 /// The owner of a group with other members gives the role away first.
+/// A replaced device is no owner: the new one is.
 fn owner_may_go(chat: &Chat) -> Result<()> {
+    if chat.replaced {
+        return Ok(());
+    }
     let Some(group) = &chat.group_state else { return Ok(()) };
     let others = group.roles.keys().any(|m| *m != chat.own);
     ensure!(
@@ -2377,6 +2520,9 @@ mod tests {
                     outbox: Vec::new(),
                     last_chat: None,
                     code_warning: true,
+                    returning: Vec::new(),
+                    replaced_at: None,
+                    kept: Vec::new(),
                     own: None,
                 };
                 Ok((state, leaf))

@@ -6,10 +6,13 @@ mod common;
 use anyhow::{ensure, Context, Result};
 use common::devices::{from_link, group_of, settle, texts};
 use common::{named, set_server_clock_at, Fixture, PASSWORD};
-use im_core::client::Client;
+use im_core::backup::{FileError, Reader, RecoveryKey};
+use im_core::client::{
+    open_key_copy, restore, restored_views, ChatView, Client, ReturnState,
+};
 use im_core::vault::Vault;
 use im_server::QueueService;
-use im_wire::{Code, Operation, Outcome, Request};
+use im_wire::{Code, Fixed, Operation, Outcome, Request, Token};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -190,6 +193,140 @@ fn make_samples() -> Result<()> {
         "tables": tables,
     });
     fs::write(out.join("sample.json"), serde_json::to_vec_pretty(&made)?)?;
+    Ok(())
+}
+
+/// The recovery key of the stored archives: a value for tests only.
+fn archive_key() -> RecoveryKey {
+    RecoveryKey::from_bytes([7; 32])
+}
+
+/// Writes a stored archive to the file `TNOM_ARCHIVE_OUT`. Run when the
+/// version or the parts of the archive change (docs/release.md). Its
+/// keys and tokens belong to a test server that ends with this test.
+#[test]
+#[ignore]
+fn make_archive() -> Result<()> {
+    let out = PathBuf::from(
+        std::env::var("TNOM_ARCHIVE_OUT").context("TNOM_ARCHIVE_OUT")?,
+    );
+    ensure!(!out.exists(), "{} exists", out.display());
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let mut bob = fixture.client("b")?;
+    let code = alice.create_contact(&named("Bob"))?;
+    let b_chat = bob.join(&code)?;
+    settle(&mut [&mut alice, &mut bob])?;
+    alice.send(chat_named(&alice, "Bob")?, "hello bob")?;
+    alice.sync()?;
+    bob.sync()?;
+    bob.send(b_chat, "hi alice")?;
+    let groups = group_of(&mut [&mut alice, &mut bob])?;
+    bob.set_own_name(groups[1].clone(), Some("Bob himself"))?;
+    bob.send(groups[1].clone(), "hello team")?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let saved = alice.saved_chat()?;
+    alice.send(saved, "a saved note")?;
+    alice.set_recovery_key(&archive_key())?;
+    settle(&mut [&mut alice, &mut bob])?;
+    let keys = alice.backup_keys()?.context("a recovery key")?;
+    let job = alice.archive_job(keys)?;
+    fs::write(out, job.write(Vec::new())?)?;
+    Ok(())
+}
+
+// The history of each stored archive.
+fn shows_the_history(chats: &[ChatView]) {
+    let lines = |label: &str| -> Vec<(String, Option<String>)> {
+        let chat = chats.iter().find(|chat| chat.label == label);
+        let texts = chat.unwrap().messages.iter();
+        texts
+            .filter(|line| line.event.is_none())
+            .map(|line| (line.text.clone(), line.sender_own_name.clone()))
+            .collect()
+    };
+    let texts = |label: &str| -> Vec<String> {
+        lines(label).into_iter().map(|line| line.0).collect()
+    };
+    assert_eq!(texts("Bob"), ["hello bob", "hi alice"]);
+    assert_eq!(texts("Saved messages"), ["a saved note"]);
+    assert_eq!(texts("Team"), ["hello team"]);
+    assert_eq!(lines("Team")[0].1.as_deref(), Some("Bob himself"));
+}
+
+// Each later client reads an archive of version 1, with no server. A
+// file of part 1 gives no return.
+#[test]
+fn the_sample_archive_of_version_1_reads() -> Result<()> {
+    let file = fs::read(samples_dir().join("archive-1.tnombackup"))?;
+    let root = tempfile::tempdir()?;
+    let mut vault = Vault::create(&root.path().join("new"), PASSWORD)?;
+    let done = restore(&mut vault, &file[..], &archive_key())?;
+    assert_eq!((done.chats, done.returning), (3, 0));
+    shows_the_history(&restored_views(&vault)?);
+    Ok(())
+}
+
+// Whether `value` holds 32 bytes that are not all zero. A failure must
+// not print a key, so it gives a bool.
+fn is_a_key(value: &serde_json::Value) -> bool {
+    serde_json::from_value::<Token>(value.clone())
+        .is_ok_and(|key| key != Fixed([0; 32]))
+}
+
+// Each later client opens the copy of the keys of part 2 too: the
+// servers, the chats, and their keys. The restored client then waits
+// for its chats, with no server.
+#[test]
+fn the_sample_archive_of_part_2_reads() -> Result<()> {
+    let file = fs::read(samples_dir().join("archive-1-keys.tnombackup"))?;
+    let keys = archive_key().keys();
+    let mut copies = Vec::new();
+    for part in Reader::new(&file[..], &keys)? {
+        let part: serde_json::Value = serde_json::from_slice(&part?)?;
+        copies.extend(part.get("keys").cloned());
+    }
+    assert_eq!(copies.len(), 1, "one copy of the keys");
+    let sealed = serde_json::to_vec(&copies[0])?;
+    let other = RecoveryKey::from_bytes([8; 32]);
+    let error = open_key_copy(&sealed, &other).unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&FileError::OtherKey));
+    let copy = open_key_copy(&sealed, &archive_key())?;
+    let servers = copy["servers"].as_array().context("servers")?;
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0]["endpoint"], "127.0.0.1:1");
+    assert!(is_a_key(&servers[0]["pin"]), "the pin");
+    assert!(is_a_key(&servers[0]["registration"]), "the registration");
+    let chats = copy["chats"].as_array().context("chats")?;
+    assert_eq!(chats.len(), 2);
+    for (chat, direct) in chats.iter().zip([true, false]) {
+        assert_eq!(chat["server"], 0);
+        assert!(is_a_key(&chat["root"]), "the root key");
+        for token in ["log", "read", "write"] {
+            assert!(is_a_key(&chat["log"][token]), "{token}");
+        }
+        assert!(is_a_key(&chat["manage"]), "the manage token");
+        assert_eq!(chat["peer"].is_string(), direct, "the peer");
+        assert!(chat["creator"].is_string(), "the creator");
+    }
+    let fixture = Fixture::new()?;
+    let path = fixture.root.path().join("new");
+    let mut vault = Vault::create(&path, PASSWORD)?;
+    let done = restore(&mut vault, &file[..], &archive_key())?;
+    assert_eq!((done.chats, done.returning), (3, 2));
+    shows_the_history(&restored_views(&vault)?);
+    let requests = fixture.shared.requests();
+    let client = Client::open(vault, fixture.connector())?;
+    assert_eq!(client.returning()?, 2);
+    let chats = client.snapshot()?.chats;
+    shows_the_history(&chats);
+    for chat in &chats {
+        // saved messages have no chat to come back into
+        let waits = (chat.label != "Saved messages")
+            .then_some(ReturnState::Waiting);
+        assert_eq!(chat.returning, waits, "{}", chat.label);
+    }
+    assert_eq!(fixture.shared.requests(), requests);
     Ok(())
 }
 

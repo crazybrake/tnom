@@ -4,12 +4,15 @@ use crate::model::settings::GuiSettings;
 use crate::platform::KeychainError;
 use im_app::action::Action;
 use im_app::onboard;
+use im_app::recovery;
 use im_app::worker::{
     CodeInput, LinkInput, SetupInput, Start, UnlockFailure, VoucherInput,
 };
+use im_core::backup::RecoveryKey;
 use im_core::client::ConnectionInfo;
 use im_core::server_code::ServerCode;
 use im_wire::Token;
+use std::path::PathBuf;
 use zeroize::Zeroizing;
 
 pub const BUSY: &str =
@@ -29,6 +32,7 @@ const SETUP_FAILED: &str =
 const OPEN_FAILED: &str = "The profile could not open; try again";
 const ENDPOINT: &str = "Enter a service endpoint host:port";
 const TOKEN: &str = "Enter a canonical 32-byte base64url value";
+const NO_FILE: &str = "Choose the backup file first";
 const MIN_PASSWORD: usize = 12;
 const MAX_PASSWORD: usize = 1024;
 
@@ -39,6 +43,8 @@ pub enum Screen {
     LinkCode,
     LinkName,
     LinkSas,
+    /// The file and the words of a backup.
+    Restore,
     NewPassword,
     Confirm,
     TouchIdOffer,
@@ -82,6 +88,10 @@ pub struct UnlockFlow {
     link_code: Option<Zeroizing<String>>,
     // the start of the last attempt was a link code.
     linked: bool,
+    // the person wants to restore: the profile opens with no server.
+    restore: bool,
+    /// The chosen backup file.
+    pub file: Option<PathBuf>,
     // the Touch ID question follows the check of the link code.
     touch_offer: bool,
     repair_saved_password: bool,
@@ -106,6 +116,8 @@ impl UnlockFlow {
             setup: None,
             link_code: None,
             linked: false,
+            restore: false,
+            file: None,
             touch_offer: false,
             repair_saved_password: false,
             pending: None,
@@ -163,6 +175,41 @@ impl UnlockFlow {
     pub fn begin_link(&mut self) {
         if matches!(self.screen, Screen::Welcome | Screen::ServerCode) {
             self.show(Screen::LinkCode, None);
+        }
+    }
+
+    /// The way to a restore: a new profile needs its password first.
+    pub fn begin_restore(&mut self) -> Step {
+        if !matches!(self.screen, Screen::Welcome | Screen::ServerCode) {
+            return Step::None;
+        }
+        if self.incomplete {
+            self.show(Screen::Restore, None);
+            return Step::None;
+        }
+        self.restore = true;
+        if self.pending.is_some() {
+            return self.unlock_first();
+        }
+        self.show(Screen::NewPassword, None);
+        Step::None
+    }
+
+    pub fn cancel_restore(&mut self) {
+        if self.screen == Screen::Restore {
+            self.show(Screen::ServerCode, None);
+        }
+    }
+
+    pub fn choose_file(&mut self, file: PathBuf) {
+        self.file = Some(file);
+        self.error = None;
+    }
+
+    /// The file or the words were wrong: the form stays.
+    pub fn restore_failed(&mut self, reason: &'static str) {
+        if self.incomplete {
+            self.show(Screen::Restore, Some(reason));
         }
     }
 
@@ -240,6 +287,18 @@ impl UnlockFlow {
                 };
                 let name = input.trim().to_owned();
                 self.use_start(Start::Link(LinkInput { code, name }))
+            }
+            Screen::Restore => {
+                let Some(file) = self.file.clone() else {
+                    self.error = Some(NO_FILE);
+                    return Step::None;
+                };
+                if RecoveryKey::parse(&input).is_err() {
+                    self.error = Some(recovery::NOT_THE_KEY);
+                    return Step::None;
+                }
+                self.show(Screen::Working, None);
+                Step::Perform(Action::Restore { file, words: input })
             }
             Screen::NewPassword => {
                 if input.len() < MIN_PASSWORD {
@@ -410,7 +469,14 @@ impl UnlockFlow {
     /// The profile has no server: the server code finishes it.
     pub fn needs_setup(&mut self) {
         self.incomplete = true;
-        self.show(Screen::ServerCode, None);
+        // the restored chats can show before the setup
+        self.finished = false;
+        let screen = if std::mem::take(&mut self.restore) {
+            Screen::Restore
+        } else {
+            Screen::ServerCode
+        };
+        self.show(screen, None);
     }
 
     /// The worker stopped; no unlock can follow.
@@ -426,7 +492,10 @@ impl UnlockFlow {
         if self.screen != Screen::Busy {
             return Step::None;
         }
-        if self.first && self.pending.is_some() && self.setup.is_some() {
+        if self.first
+            && self.pending.is_some()
+            && (self.setup.is_some() || self.restore)
+        {
             return self.unlock_first();
         }
         if self.first {
@@ -448,7 +517,10 @@ impl UnlockFlow {
         let source = std::mem::replace(&mut self.source, Source::None);
         let password = self.pending.take();
         let linked = std::mem::take(&mut self.linked);
-        let offer = finished_setup && !self.settings.touch_id;
+        let offer = finished_setup
+            && !self.settings.touch_id
+            && password.is_some();
+        self.file = None;
         if self.first || self.touch_offer || offer {
             self.first = false;
             self.saved = password;
@@ -481,6 +553,7 @@ impl UnlockFlow {
     /// The answer to "use Touch ID to open tnom?".
     pub fn accept_touch_id(&mut self, yes: bool) -> Step {
         self.finished = true;
+        self.touch_offer = false;
         if yes && self.saved.is_some() {
             return Step::SaveKeychain;
         }
@@ -526,6 +599,7 @@ impl UnlockFlow {
 
     fn use_start(&mut self, start: Start) -> Step {
         self.linked = matches!(start, Start::Link(_));
+        self.restore = false;
         if self.incomplete {
             self.show(Screen::Working, None);
             return Step::Perform(Action::Setup(start));
@@ -541,15 +615,16 @@ impl UnlockFlow {
     // the new password and the code make the profile. both stay, so
     // that a failed first start can try again.
     fn unlock_first(&mut self) -> Step {
-        let (Some(password), Some(setup)) =
-            (self.pending.clone(), self.setup.clone())
+        let setup = self.setup.clone().filter(|_| !self.restore);
+        let (Some(password), true) =
+            (self.pending.clone(), setup.is_some() || self.restore)
         else {
             self.show(Screen::ServerCode, None);
             return Step::None;
         };
         self.source = Source::Typed;
         self.show(Screen::Working, None);
-        Step::Perform(Action::Unlock { password, setup: Some(setup) })
+        Step::Perform(Action::Unlock { password, setup })
     }
 }
 
@@ -648,6 +723,44 @@ mod tests {
         assert!(matches!(step, Step::SaveSettings));
         assert!(!flow.settings().touch_id);
         assert!(flow.take_password().is_none());
+    }
+
+    #[test]
+    fn a_restore_with_no_server_opens_the_chats() {
+        let (mut flow, _) = UnlockFlow::new(true, &GuiSettings::default());
+        flow.begin();
+        flow.begin_restore();
+        assert_eq!(flow.screen, Screen::NewPassword);
+        flow.submit(text("a long password"));
+        let step = flow.submit(text("a long password"));
+        assert!(matches!(
+            step,
+            Step::Perform(Action::Unlock { setup: None, .. })
+        ));
+        flow.needs_setup();
+        assert_eq!(flow.screen, Screen::Restore);
+        let words = RecoveryKey::generate().unwrap().words();
+        flow.submit(words.clone());
+        assert_eq!(flow.error, Some(NO_FILE));
+        flow.choose_file("/b.tnombackup".into());
+        flow.submit(text("abandon zoo"));
+        assert_eq!(flow.error, Some(recovery::NOT_THE_KEY));
+        let step = flow.submit(words);
+        assert!(matches!(step, Step::Perform(Action::Restore { .. })));
+        flow.restore_failed("Not a tnom backup file");
+        assert_eq!(flow.screen, Screen::Restore);
+        assert_eq!(flow.error, Some("Not a tnom backup file"));
+        // the chats open after the one Touch ID question
+        flow.opened();
+        assert_eq!(flow.screen, Screen::TouchIdOffer);
+        flow.accept_touch_id(false);
+        assert!(!flow.shows());
+        // the setup of a server and the way back ask nothing more
+        flow.needs_setup();
+        assert!(flow.shows());
+        assert_eq!(flow.screen, Screen::ServerCode);
+        flow.opened();
+        assert!(!flow.shows());
     }
 
     #[test]

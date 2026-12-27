@@ -159,7 +159,7 @@ pub fn phone_connection(
     state: &im_app::state::AppState,
     chat: Option<&ChatView>,
 ) -> Option<PhoneConnection> {
-    if state.snapshot.removed {
+    if state.snapshot.removed || state.has_no_server() {
         return None;
     }
     let gateway = chat.and_then(|chat| {
@@ -352,6 +352,16 @@ mod phone_connection_tests {
             .connecting());
         state.connection_pending = false;
         assert!(phone_connection(&state, Some(&chat)).is_none());
+    }
+
+    #[test]
+    fn restored_chats_with_no_server_do_not_connect() {
+        let chat = chat("a", "Ann");
+        let mut state = state(vec![chat.clone()]);
+        state.phase = im_app::state::Phase::Reading;
+        state.online = None;
+        assert!(phone_connection(&state, Some(&chat)).is_none());
+        assert!(phone_connection(&state, None).is_none());
     }
 
     #[test]

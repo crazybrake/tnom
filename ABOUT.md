@@ -169,6 +169,58 @@ when the iPhone app keeps an unlocked profile in the background, returning
 to it restarts the old Tor connection automatically and keeps your bridge
 choice.
 
+## a backup of your messages
+
+a backup is one encrypted file with your chats and saved messages. first
+make a recovery key on your main device: tnom shows 24 words one time, and
+you write them on paper. on a computer, choose a folder, and tnom writes a
+new file each week and soon after a new chat, while it runs. on iPhone,
+tnom reminds you once a week and after a new chat, and you save the file
+where you want.
+
+when you lost all your devices, choose "Restore from a backup" at the first
+start of a new one, pick the file, and enter the words. the old messages
+show at once, with no network. then tnom asks each chat to let you back in.
+nobody has to approve it, but another member who can write has to be
+online, so it can take from minutes to days. until then you can only read
+the chat. a guide "What happens now" tells each step, and you can open it
+again. each chat shows what it waits for.
+
+what comes back:
+
+- the messages of the file, your saved messages, the names, and the marks
+  of the persons that you verified;
+- your place in each chat, with the same role in a group, and the right to
+  write;
+- your access to the servers, if you had it.
+
+what does not come back:
+
+- messages between the last backup and your return;
+- a chat that is newer than the backup, a chat whose keys changed after it,
+  and a group that you could only read: ask a member for a new invitation;
+- a chat in which nobody else is left, or whose only other person lost all
+  devices too, and a chat on a server that is gone or that deleted it after
+  8 weeks with no use. the old messages stay;
+- a group in which all others can only read: a reader cannot let you back
+  in. so give a second person the right to write, or make them an admin,
+  before you lose a device.
+
+when your chats are back, make a new recovery key and save a new backup.
+the old file works one time only: the chats change their keys after your
+return, so it cannot bring you back a second time. tnom reminds you at each
+start until a new file is saved.
+
+all your other devices leave the chats after a restore, and such a device
+says "This profile was restored on another device". if one of them still
+works, do not restore: link a new device from it.
+
+for this, all your devices and the other members need the new version of
+tnom. while a member who can write has an older one, your return waits, and
+the other members see who must update. nobody notices an older version of a
+member who can only read, or on a second device of a member: it loses the
+chat at your return and needs a new invitation.
+
 ## reaching a server through Tor
 
 a server can have an onion address. the Mac app, the terminal app, and the
@@ -185,9 +237,18 @@ privacy also depends on how you use tnom:
 
 - keep invitation and device-link codes private. compare verification codes
   before relying on the identity of a contact.
-- protect your password and devices. there is no backup and no recovery
-  yet: if you lose all your devices or forget the password, the profile and
-  its chats are gone. a second linked device is the only copy.
+- protect your password and devices, and make a backup. with no backup, a
+  lost last device or a forgotten password means that the profile and its
+  chats are gone. a copy of your phone in iCloud or on a computer does not
+  help: it holds no tnom profile.
+- the backup file and the 24 words together give full access to your chats:
+  who has both can read all your messages, write as you, and put your own
+  devices out of the chats, and tnom cannot stop it. keep the words on
+  paper, apart from the file. with no words nobody can open the file. after
+  you lose a device, make a new recovery key. when tnom has written a file
+  with the new key, destroy the old files and the old words, if tnom does
+  not say to keep them: they can hold more chats. a message that you delete
+  later stays in the backups made before.
 - remember that a server can see traffic times and which chats a connection
   accesses, so its operator can link all your chats on that server, even
   through Tor. choose an operator that you trust with this. a server that

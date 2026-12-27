@@ -43,8 +43,31 @@ pub(super) fn lost_leaf(changes: &[DeviceChange]) -> bool {
 /// record and would lose write for good, so its chat keeps the old
 /// tokens. A saved rotation that did not end yet stays: no device
 /// holds its new tokens, so they cover this removal too.
-pub(super) fn start(chat: &mut Chat) -> Result<()> {
-    if chat.rotation.is_some() || !peer_takes_access(chat) {
+pub(super) fn start(state: &mut State, index: usize) -> Result<()> {
+    if peer_takes_access(&state.chats[index]) {
+        start_by_itself(state, index)?;
+    }
+    Ok(())
+}
+
+/// Each start of new tokens that no person asked for, in a direct chat
+/// and in a group, after a commit in the log. It does not look at the
+/// caps: after a return they are those of the lost client. While a
+/// returned manager has no proof of its group, it only notes the start:
+/// `settle` does it after the proof.
+pub(super) fn start_by_itself(
+    state: &mut State,
+    index: usize,
+) -> Result<()> {
+    if !super::comeback::holds_start(state, index) {
+        set_new(&mut state.chats[index])?;
+    }
+    Ok(())
+}
+
+/// Saves new tokens, with no look at the return of the chat.
+pub(super) fn set_new(chat: &mut Chat) -> Result<()> {
+    if chat.rotation.is_some() {
         return Ok(());
     }
     let Some(old_manage) = chat.manage.clone() else {

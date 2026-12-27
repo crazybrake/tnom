@@ -1437,18 +1437,29 @@ fn banner_row(
     let theme = cx.theme();
     let color =
         if banner.is_error() { theme.danger } else { theme.warning };
+    // the yellow of a warning is hard to read on its own tint
+    let ink = if banner.is_error() { color } else { theme.foreground };
     let text = match banner {
         Banner::RequestCode(code) => {
             format!("{} {}", banner.text(), request_symbols(&code))
         }
+        Banner::Return => {
+            let state = &bridge.read(cx).session.state;
+            let chat = state.active_chat_of(view);
+            let line = chat.and_then(im_app::recovery::return_line);
+            line.unwrap_or_default()
+        }
         _ => banner.text().to_owned(),
     };
     let row = div()
+        .when(banner == Banner::Return, |row| {
+            row.debug_selector(|| "return-line".into())
+        })
         .px_4()
         .py_1()
         .text_sm()
         .bg(color.opacity(0.15))
-        .text_color(color)
+        .text_color(ink)
         .child(text);
     if !matches!(banner, Banner::Unverified | Banner::KeyChanged) {
         return row.into_any_element();
@@ -1744,6 +1755,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
@@ -1804,6 +1818,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
@@ -1867,6 +1884,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
@@ -1912,6 +1932,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
@@ -2299,6 +2322,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
@@ -2453,6 +2479,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,

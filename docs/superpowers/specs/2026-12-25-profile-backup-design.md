@@ -2,9 +2,13 @@
 
 ## status
 
-draft of 2026-12-25. the decisions below are made; the open points need an
-answer before a plan. no code exists. it is in the scope of
-[release 0.1](../../release.md).
+2026-12-27: both parts are implemented on `feat/backup-1`, not merged; the
+live checks are open. part 1 is the archive and the history
+([design](2026-12-26-backup-part-1-design.md),
+[plan](../plans/2026-12-26-backup-part-1.md)). part 2 is the return into
+the chats ([design](2026-12-26-backup-part-2-design.md),
+[plan](../plans/2026-12-26-backup-part-2.md)). both parts are in the scope
+of [release 0.1](../../release.md).
 
 ## goal
 
@@ -18,12 +22,68 @@ each chat, as the same person. the peers do not invite the person again.
   keys must not open new messages.
 - the archive and the recovery key are two things. the archive holds the
   history, the names, the verified marks, the saved messages, and the list
-  of chats. it holds no key that can act as the person.
+  of chats. a key that can act as the person is only in the sealed part
+  that the words open (part 2).
 - the recovery key is generated (256 bits, shown as words or a QR code),
   never a password that a person chose. the archive is encrypted with a
   symmetric key only.
 - people keep both in one place. the design must stay safe enough in that
   case, and must not depend on a good habit.
+- any member of a chat that is online and can write lets the person back
+  in, with no action of a person. the new device puts a return request into
+  the chat: its key package, the link signed by the root, and the leaves to
+  remove. a client checks the signature and commits the add and the
+  removals. in a direct chat this is the other person, so the return waits
+  until that client is online. each member sees a notice of the return.
+  - not an external commit, where the device joins by itself: it needs a
+    current group info of each chat on the server after each commit, sealed
+    for each person. this is more data, more code, and a new secret to
+    keep, for a shorter wait only.
+  - not an approval by a person: it waits in each chat, and people approve
+    with no check.
+- the rule in `rules.rs` gets one more case: a device add by another member
+  is allowed when the commit carries a valid return request of that root.
+  an old client refuses such a commit, and the group would split. so each
+  person of the chat must first send a new capability, as for `devices-v1`.
+  this is a reason to have the rule in 0.1: later, each chat waits for the
+  last old client.
+- the recovery key is offered after the first chat, and "later" is a valid
+  answer. the first start does not ask: an empty profile has nothing to
+  save, and a person who must pass a step takes a screenshot of the words.
+  - after "later", Settings shows that there is no backup, and one more
+    reminder comes after about a week. there are no other reminders.
+  - the words show one time. the person types two or three of them as a
+    check.
+  - nobody can see an old key again, only make a new one: else each person
+    with an unlocked phone in the hand can take it.
+- the archive is a file in a folder that the person chooses, not an object
+  on a server: the history must not depend on a server, and a server must
+  not hold the full history of each person.
+  - macOS writes it on its own once a week while the program runs. it keeps
+    the last two files, so that a failed write does not take the good one.
+  - iOS reminds the person once a week and opens the share sheet. it does
+    not remind when another own device wrote an archive in that time.
+  - an old archive loses only the history after it. the return into the
+    chats uses the copy of the roots in the file, so a chat that is newer
+    than the file needs a new invitation.
+  - a cloud folder sees the size, the dates, and that the person uses tnom.
+- from part 2 on, the archive holds a second sealed part: the roots, the
+  tokens, and the address and the TLS pin of each server. only the words
+  open it; a device that writes the file cannot. a person with only the
+  file and the words must find the servers.
+  - the client writes a new archive soon after a change of these things, so
+    that a file does not point to an old place.
+
+## parts
+
+1. the archive and the history: the recovery key, the file, and a restore
+   that gives the history read-only. it changes no protocol and no server,
+   and it is of use alone.
+2. the return into the chats: the copy of the roots, the return request,
+   and the rule for groups. it changes the clients, not the server.
+
+both come before 0.1: a chat can use the return only when each person in it
+has a client that knows the rule.
 
 ## what the current code gives
 
@@ -42,84 +102,47 @@ each chat, as the same person. the peers do not invite the person again.
 
 ## proposal
 
-1. recovery key: made at the setup of a profile or later, shown one time,
-   and checked by typing a part of it. two separate keys come from it, one
-   for the archive and one for the copy of the roots.
-2. copy of the roots: encrypted, on the server of the self group, renewed
-   when a root is added. it never goes into the archive.
+1. recovery key: made after the first chat or later in Settings. two
+   separate keys come from it, one for the archive and one for the copy of
+   the roots.
+2. copy of the roots: encrypted, in the archive, renewed when a root is
+   added.
 3. archive: a file that the person keeps. a new file does not need the
    words again: the device keeps the archive key in its vault.
 4. restore: the new device reads the archive, gets the copy of the roots,
    and asks each chat to take it in. the request has a link signed by the
    root. the join also removes the lost leaves of the person.
-5. waiting time: the server gives the copy of the roots only after a delay
-   of 48 hours from the request (the first value; a change stays possible).
-   each live own device shows the request at once and can refuse it. this
-   is the protection when the archive and the key are stolen together while
-   the person still has a device.
+5. no waiting time: who has the file and the words is almost always the
+   owner. the return starts at once.
 6. notice: each chat shows that the person came back with a recovery key.
 7. a new recovery key makes a new copy of the roots and ends the old one.
 
 ## limits to tell the person
 
-- the archive and the recovery key together open the history. the waiting
-  time does not protect the history, only the identity.
-- with no live device, nobody can refuse a request of a thief.
+- the archive and the recovery key together open the history and give the
+  identity, at once. nobody can refuse the return of a thief.
 - a person who saw the roots keeps them: a new recovery key does not take
   them back. a stolen root needs a new identity (scenario C of the
   multi-device design).
-- a server that does not keep the waiting time gives the copy at once. it
-  cannot open it without the recovery key.
+- each old file stays a key to the identity for who has its words.
 - a message deleted later stays in each archive made before.
 
-## proposed answers
+## a lost primary with another device alive
 
-these are proposals; the decisions are open.
-
-- who lets the person back in: any member of the chat that is online, with
-  no action of a person. the new device puts a return request into the
-  chat: its key package, the link signed by the root, and the leaves to
-  remove. a client checks the signature and commits the add and the
-  removals. in a direct chat this is the other person, so the return waits
-  until that client is online.
-- the other way is an external commit: the new device joins by itself. it
-  needs a current group info of each chat on the server after each commit,
-  sealed for each person. this is more data, more code, and a new secret to
-  keep, for a shorter wait only.
-- the rule in `rules.rs` gets one more case: a device add by another member
-  is allowed when the commit carries a valid return request of that root.
-  an old client refuses such a commit, and the group would split. so each
-  person of the chat must first send a new capability, as for `devices-v1`.
-  this is a reason to have the rule in 0.1: later, each chat waits for the
-  last old client.
-- the copy of the roots holds, for each chat: the root, the server, the log
-  and its tokens. it is renewed when one of them changes. a reader has no
-  write token, so its return request needs another way (a join box).
-- the self group: a restore makes a new one. the copy names the old one
-  only to end it.
-- server access: the new device uses the tokens of the copy for the chats
-  that exist. for new chats it needs a voucher or an invitation, as now.
-- the server of the self group is gone: the restore gives the history only,
-  and the person needs new invitations. the client says this at the setup
-  of the backup.
-- the recovery key is offered after the first chat and stays in Settings.
-  the first start does not ask for it: a person with an empty profile has
-  nothing to save.
-- the archive is a file in a folder that the person chooses. macOS writes
-  it on its own once a week; iOS reminds the person and opens the share
-  sheet, because a cloud folder is the choice of the person.
+- the device that lives removes the lost primary and takes its role, but it
+  holds no roots (`DeviceProblem::NoRoots`). the person enters the recovery
+  key on it; it opens the copy of the roots and can link devices again.
+- a primary with no roots does not make a new recovery key while a copy of
+  the roots exists: it asks for the old words first. a new copy with no old
+  roots would cut the old chats off.
+- with no copy, a new recovery key protects the history and the chats made
+  from then on.
 
 ## open points
 
-- the decision on each proposal above.
-- the form and the version of the archive: each later client must read it.
-- the server request that starts, shows, and refuses the waiting time, and
-  the limits against many requests.
-- a live device that never comes online cannot refuse: what the person sees
-  when it comes back after a return.
-- the parts of the work. the archive with a read-only history has a use of
-  its own and changes no protocol, so it can come first.
-- files and pictures, when they come.
+- the details of part 2 are in its
+  [design](2026-12-26-backup-part-2-design.md).
+- files and pictures in the archive, when they come.
 
 ## links and references
 

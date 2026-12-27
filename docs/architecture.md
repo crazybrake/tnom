@@ -274,8 +274,8 @@ refresh still takes precedence over this last confirmation. `HistoryView`
 exposes a computed phase, the self-group gateway, known blocked local
 chats, and authenticated part counts. pending chat arrivals or outgoing
 chat transfers can hold history back. the primary can name the blocked chat
-and an old peer or read-only reason from `TransferView`. connection failure
-is shown separately and does not erase verified work.
+and an old peer, a read-only, or a no-proof reason from `TransferView`.
+connection failure is shown separately and does not erase verified work.
 `Client::history_received` is in memory only: a verified final part sets
 it, and an explicit history request clears it. the in-memory
 `history_request_pending` keeps an explicit request visible until its
@@ -308,7 +308,8 @@ for each open profile:
   pass (`Client::sync`) at once when a watcher wakes it, one second after a
   command, each second while a server of the profile answers with no
   `watch-v1` (or a join of this profile waits for its answer, or own work
-  goes on over several passes: a new device that waits for its welcome, a
+  goes on over several passes: a new device that waits for its welcome, the
+  request of a lost person that waits for its time (`waits_for_time`), a
   chat that moves to a new device, a move of history, or a watcher waits to
   connect again), after a pause of 1 s doubled up to 5 s, with a random
   part of up to a fifth, while a server does not answer, and else each
@@ -320,8 +321,9 @@ for each open profile:
 - the watchers (`crates/im-app/src/watcher.rs`): after each pass the worker
   gives `Watchers::update` the targets of `Client::watch_plan`: for each
   server with `watch-v1`, each ready chat log, each log whose code waits
-  for a join (the post comes to a box of that log), and the self log, with
-  its cursor. a watcher is one thread with a connection of its own
+  for a join (the post comes to a box of that log), each log in which a
+  restored client waits for its answer, and the self log, with its cursor.
+  a watcher is one thread with a connection of its own
   (`Client::watch_mailbox`, a new connection as `Mailboxes::apart`) that
   sends `watch` with a wait of 60 s (deadline 70 s: a `watch` is the one
   request that is not cut at `TIMEOUT`, `im_net::request_deadline`) and
@@ -334,6 +336,21 @@ for each open profile:
   client hears news within about a second after a restart of its server. at
   lock the worker stops the watchers; a stop waits at most one `watch`, in
   the watcher thread.
+- a restore (`Command::Restore`): when the file made a profile
+  (`Restore.profile`: access to a server or a chat to come back into), the
+  worker opens the client from the same vault with `show_opened`, as an
+  unlock does. `Event::Ready` goes before the first pass, so the history
+  shows while the servers are away. a file with no profile gives
+  `Event::Restored`, and the setup goes on. when the open fails after a
+  good restore, `RESTORED_LOCKED` says that the profile is there.
+- the archives (`Backups`, `crates/im-app/src/backup.rs`): after an unlock,
+  each hour, and after a new key or folder, the worker looks if an archive
+  is due (7 days, or one hour when a new copy of the keys came). it takes a
+  shared copy of the state (`Client::archive_job`), and a thread `backup`
+  writes the file, so the worker and the sync go on. at most one is written
+  at a time. a lock sets a stop flag and waits at most 2 s for the thread
+  to remove its unfinished file. a failure stands in `Event::Backup`, and
+  the next try comes after an hour.
 - two profile notices travel in the `Snapshot`: `self_log_closed` (the self
   log refuses this device on 3 reads in a row; `OwnDevices::self_refusals`
   counts at most once for each read of the self log, and a good append or
@@ -548,18 +565,37 @@ existing path.
    (`OwnDevices::skipped_tokens`).
 3. send the outbox (`flush`).
 4. fetch the first page of each ready log, one batch for each gateway
-   (`fetch_ready_logs`).
+   (`fetch_ready_logs`), with the logs in which a restored client waits for
+   an answer.
 5. for each chat by its stage: the join steps, or the read of its log and
    the commits of a group (`sync_group`, `read_log`); caps, key lists, a
    departure. a commit that takes this device from a chat marks it lost
    (`transfer::lost`); on the primary no return comes, so each outbox item
-   of the chat goes, the deletions too. a lost chat takes no send and no
-   deletion. a direct chat runs `sync_direct`: a saved rotation of its
-   tokens first (`rotate`), then the append of its own commit, then the
-   read of its log, then `rotate` again for a commit that this read merged
-   and that removed a device; an append refused with `Unauthorized` does
-   not stop the read. the add of an own device that the list does not have
-   now sends it no welcome (`added`).
+   of the chat goes, the deletions too. a return of the person on another
+   device (`transfer::replaced`) does the same, for good. a lost chat takes
+   no send and no deletion. a direct chat runs `sync_direct`: a saved
+   rotation of its tokens first (`rotate`), then the append of its own
+   commit, then the read of its log, then `rotate` again for a commit that
+   this read merged and that removed a device; an append refused with
+   `Unauthorized` does not stop the read. a request of a person that lost
+   all devices is kept in the state (`Chat.returns`); a pass after its
+   random time makes the commit (`bring_back_due`, after the read of the
+   log), and the merge puts the answer into the outbox, or into the upload
+   of the tree, in the same transaction. a request that waits for an old
+   client, or while an own commit waits for a new token, makes no pass. a
+   commit whose append reply was lost merges when the read finds its bytes
+   (`Chat::is_pending_commit`); a device add or a return that waits reads
+   the log before its append (`look_for_commit`), in a group and in a
+   direct chat, because a refused one is dropped. the add of an own device
+   that the list does not have now sends it no welcome (`added`). then, on
+   a restored client, each chat into which it comes back (`comeback_at` in
+   `client/comeback.rs`): read the log for an answer, and join with it, or
+   write a request when one is due. the state is saved before each request
+   and in the transaction of the join. after the join come the rekey, the
+   rotation, and the own name, one commit at a time, each with a sync of
+   the chat. the old history of a chat moves in after that
+   (`join_restored`). `watch` covers these logs, so an answer wakes the
+   client, and the weekly request goes in a pass of the heartbeat.
 6. the history to and from own devices (`upload_history`,
    `download_history`), the first sync of own data, the read markers.
 7. send the self outbox (`flush_self`; an event refused with `Unauthorized`
@@ -648,6 +684,9 @@ before `watch-v1`, within about one second plus the round trips.
 | a transfer log | 2 GiB, 64 MiB a minute, 7 days | `--transfer-log-bytes`, `--transfer-rate`, `objects.rs` |
 | all transfer logs | 4 GiB | `--transfer-total-bytes` |
 | all records of a server | 8 GiB | `--total-bytes` |
+| the wait before a member brings a person back | a random 0 to 10 s | `RETURN_WAIT`, `client/bring_back.rs` |
+| a request to come back | one for each person of a chat, 14 days, 4096 bytes | `RETURN_LIFE`, `MAX_REQUEST` (`client/return_record.rs`) |
+| the requests of a restored client | one for each chat, again after 7 days or a bad answer, at most 3 in 24 hours; no new one for a departing chat | `ASK_AGAIN`, `MAX_ASKS`, `client/comeback.rs` |
 | the client state record | 16 MiB | `MAX_STATE`, `im-core/src/client/state.rs` |
 | chats of a profile | 128 | `MAX_CHATS` |
 | the outbox | 1000 | `MAX_OUTBOX` |
@@ -655,6 +694,7 @@ before `watch-v1`, within about one second plus the round trips.
 | the sync pass | on a wake; 1 s after a command; 300 s heartbeat | `HEARTBEAT`, `POLL_EVERY`, `worker.rs` |
 | the sync pass with no `watch-v1` | each 1 s | `POLL_EVERY`, `worker.rs` |
 | the pause of a watcher | 1 s, doubled up to 5 s, and up to a fifth more | `FIRST_BACKOFF`, `MAX_BACKOFF`, `watcher.rs` |
+| an archive of the profile | each 7 days, after a new copy of the keys at most one each hour, looked at each hour | `WEEK`, `HOUR`, `backup_state.rs`; `CHECK_EVERY`, `im-app/src/backup.rs` |
 | the stop of a Tor | waits for its tasks at most 5 s | `STOP_WAIT`, `im-tor/src/lib.rs` |
 
 the access limits (chat budget, invitations, daily registrations, token

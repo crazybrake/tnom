@@ -43,9 +43,10 @@ pub(super) fn queue_roots(
     }
     let mut events = Vec::new();
     let mut adopts = Vec::new();
-    for chat in state.chats.iter() {
+    for (index, chat) in state.chats.iter().enumerate() {
         let Some(gid) = chat.group.clone() else { continue };
         if !transferable(chat)
+            || super::comeback::unproved(state, index)
             || chat.leaf.is_some()
             || own.adopts.iter().any(|a| a.gid == gid)
         {
@@ -64,13 +65,18 @@ pub(super) fn queue_roots(
     Ok(())
 }
 
-/// Commits the change of the own leaf key to a new key with a link to
-/// the root, as the pending commit of the chat. False when it must
-/// wait, for example while proposals wait in the group.
-fn commit_rekey(conn: &Connection, chat: &mut Chat) -> Result<bool> {
+/// Commits the change of the own leaf key to a new key with a link of
+/// this number to the root, as the pending commit of the chat. False
+/// when it must wait, for example while proposals wait in the group.
+pub(super) fn commit_rekey(
+    conn: &Connection,
+    chat: &mut Chat,
+    number: Option<u64>,
+) -> Result<bool> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
     let root = load_signer(conn, &chat.own)?;
-    let made = chat_crypto::rekey_leaf(conn, &gid, &root, &root);
+    let signer = load_signer(conn, chat.own_leaf())?;
+    let made = chat_crypto::rekey_leaf(conn, &gid, &signer, &root, number);
     let (commit, leaf) = match made {
         Ok(made) => made,
         Err(error) if error.is::<rusqlite::Error>() => return Err(error),
@@ -89,13 +95,16 @@ fn commit_rekey(conn: &Connection, chat: &mut Chat) -> Result<bool> {
         leaving: Some(Vec::new()),
         device: None,
         rekey: Some(leaf),
+        returned: None,
         title: None,
     });
     Ok(true)
 }
 
 /// After the merge of the own rekey commit: this device signs with
-/// the new leaf key, and the root key is erased in the same step.
+/// the new leaf key, and the old key is erased in the same step. That
+/// is the root key on the device that made the chat; the primary, which
+/// came back into the chat, had a leaf key and keeps the root.
 pub(super) fn rekeyed(
     conn: &Connection,
     state: &mut State,
@@ -104,8 +113,8 @@ pub(super) fn rekeyed(
 ) -> Result<()> {
     let chat = &mut state.chats[index];
     let gid = chat.group.clone().ok_or_else(invalid)?;
-    chat.leaf = Some(leaf);
-    forget_signer(conn, &chat.own)?;
+    let old = chat.leaf.replace(leaf);
+    forget_signer(conn, old.as_ref().unwrap_or(&chat.own))?;
     if let Some(own) = state.own.as_mut() {
         for adopt in own.adopts.iter_mut().filter(|a| a.gid == gid) {
             adopt.step = AdoptStep::Done;
@@ -136,8 +145,12 @@ fn advance(
         let index = chat_of(state, &adopt.gid).ok_or_else(invalid)?;
         let chat = &state.chats[index];
         // A departing chat sends nothing; its adopt waits for the delete.
-        // A lost chat waits for its return.
-        if chat.departing || chat.lost {
+        // A lost chat waits for its return, and one that came back for
+        // the proof of its group.
+        if chat.departing
+            || chat.lost
+            || super::comeback::unproved(state, index)
+        {
             continue;
         }
         let pending = chat
@@ -191,8 +204,8 @@ fn advance(
             {
                 // The rekey writes a commit, so it stays out of the
                 // match guard.
-                #[allow(clippy::collapsible_match)]
-                if commit_rekey(conn, &mut state.chats[index])? {
+                let number = next_link_number(conn, chat, now()?)?;
+                if commit_rekey(conn, &mut state.chats[index], number)? {
                     adopt.step = AdoptStep::Rekeying;
                 }
             }

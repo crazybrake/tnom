@@ -87,11 +87,11 @@ fn experimental_name_records_request_a_legacy_readable_rewrite(
 pub(crate) struct Member {
     pub vault: Vault,
     pub id: MemberId,
-    _home: Option<tempfile::TempDir>,
+    pub _home: Option<tempfile::TempDir>,
 }
 
 pub(crate) struct Trio {
-    _directory: tempfile::TempDir,
+    pub _directory: tempfile::TempDir,
     pub gid: Vec<u8>,
     pub welcome: Vec<u8>,
     pub a: Member,

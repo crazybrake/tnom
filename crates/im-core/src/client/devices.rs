@@ -9,7 +9,7 @@ use super::state::*;
 use super::sync::{member, valid_package, Given};
 use super::tokens;
 use super::Problem;
-use super::{hash, state, transfer, Client, ConnectionInfo, Connector};
+use super::{hash, transfer, Client, ConnectionInfo, Connector};
 use crate::group::{AnswerRef, MemberId};
 use crate::{
     chat_crypto::{
@@ -60,9 +60,12 @@ pub enum DeviceProblem {
     Older,
     /// A device removes another device, never itself.
     RemoveSelf,
-    /// This primary took the role from a removed primary and holds no
-    /// roots of the chats: it cannot bring a new device in.
+    /// This primary took the role from a removed primary and does not
+    /// hold the root of each chat: it cannot bring a new device in, and
+    /// its copy of the keys would have fewer chats.
     NoRoots,
+    /// No copy of the keys came from the removed primary.
+    NoCopy,
 }
 
 impl DeviceProblem {
@@ -85,8 +88,12 @@ impl DeviceProblem {
             }
             Self::NotPrimary => "Link a new device on your primary device",
             Self::NoRoots => {
-                "This device cannot link a new one: the roots of the \
-                 chats were on the removed primary"
+                "This device does not have the keys of all chats: they \
+                 were on the removed primary"
+            }
+            Self::NoCopy => {
+                "This device has no copy of the keys, so the recovery key \
+                 cannot help here"
             }
             Self::RemoveSelf => {
                 "A device cannot remove itself; \
@@ -291,15 +298,10 @@ impl Client {
                 DeviceProblem::NotPrimary
             );
             // the root of each chat signs the leaf of a new device
-            let state = self.state()?;
-            let rootless = self.vault.transaction(|conn| {
-                Ok(state
-                    .chats
-                    .iter()
-                    .filter(|chat| chat.group.is_some())
-                    .any(|chat| load_signer(conn, &chat.own).is_err()))
-            })?;
-            ensure!(!rootless, DeviceProblem::NoRoots);
+            ensure!(
+                self.chats_without_root()? == 0,
+                DeviceProblem::NoRoots
+            );
             ensure!(
                 devices.devices.len() < MAX_DEVICES,
                 DeviceProblem::Limit
@@ -489,10 +491,7 @@ impl Client {
         name: &str,
     ) -> Result<(Self, String)> {
         let code = decode_link(text)?;
-        ensure!(
-            !vault.transaction(state::has_foreign_records)?,
-            "profile could not open"
-        );
+        Self::ensure_no_profile(&mut vault)?;
         vault.transaction(|conn| {
             let connection = ConnectionInfo {
                 endpoint: code.endpoint.clone(),
@@ -504,6 +503,9 @@ impl Client {
                 outbox: Vec::new(),
                 last_chat: None,
                 code_warning: true,
+                returning: Vec::new(),
+                replaced_at: None,
+                kept: Vec::new(),
                 own: None,
             }
             .save(conn)
@@ -768,6 +770,7 @@ impl Client {
                 leaving: None,
                 device: None,
                 rekey: None,
+                returned: None,
                 title: None,
             });
             state.save(conn)
@@ -825,6 +828,7 @@ impl Client {
                 leaving: None,
                 device: None,
                 rekey: None,
+                returned: None,
                 title: None,
             });
             state.save(conn)
@@ -852,6 +856,7 @@ impl Client {
             if give {
                 give_tokens(&mut state);
             }
+            super::backup_state::follow_devices(conn, &mut state)?;
             let Some(own) = state.own.clone() else {
                 return state.save(conn);
             };
@@ -1593,6 +1598,7 @@ fn remove_leaves(
         leaving: Some(Vec::new()),
         device: None,
         rekey: None,
+        returned: None,
         title: None,
     });
     Ok(())
@@ -1699,6 +1705,7 @@ mod tests {
             leaving: None,
             device: None,
             rekey: None,
+            returned: None,
             title: None,
         });
         give_tokens(&mut state);

@@ -20,6 +20,7 @@ targets:
       - main.m
       - ../../native/Settings.m
       - ../../native/SettingsDevices.m
+      - ../../native/Backup.m
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.im.settings-tests

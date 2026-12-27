@@ -227,7 +227,7 @@ fn is_moved_line(entry: &History) -> bool {
 }
 
 // The group ID of the self group, which names saved messages in a move.
-fn self_gid(state: &State) -> Option<Blob> {
+pub(super) fn self_gid(state: &State) -> Option<Blob> {
     let gid = state.own.as_ref()?.gid.clone()?;
     Blob::new(gid).ok()
 }
@@ -235,7 +235,7 @@ fn self_gid(state: &State) -> Option<Blob> {
 // The chat of a group ID: saved messages for the self group, else the
 // open one first, as a closed chat of a removal and the chat of a new
 // join share it.
-fn chat_for(state: &State, gid: &[u8]) -> Option<usize> {
+pub(super) fn chat_for(state: &State, gid: &[u8]) -> Option<usize> {
     if self_gid(state).is_some_and(|own| own.data() == gid) {
         return super::saved::saved_index(state);
     }
@@ -250,7 +250,7 @@ fn chat_for(state: &State, gid: &[u8]) -> Option<usize> {
 /// their order, after the moved line; an entry that the chat has (the
 /// same ID or log seq) is skipped. A part of a chat that is not here is
 /// dropped.
-fn merge(
+pub(super) fn merge(
     state: &mut State,
     inserted: &mut Vec<(Blob, usize)>,
     part: &Part,
@@ -324,7 +324,7 @@ pub(super) const TOO_LARGE: &str = "(a message too large to move)";
 
 /// The entry as it moves: one that does not fit a part moves with the
 /// text `TOO_LARGE`, so it cannot stop the move.
-fn fit(entry: &History) -> History {
+pub(super) fn fit(entry: &History) -> History {
     let size = serde_json::to_vec(entry).map_or(usize::MAX, |b| b.len());
     let mut entry = entry.clone();
     if size > PART_BYTES / 2 {
@@ -335,7 +335,7 @@ fn fit(entry: &History) -> History {
 
 /// The chats whose history moves: each group ID once, and saved messages
 /// under the group ID of the self group.
-fn chat_list(state: &State) -> Vec<Blob> {
+pub(super) fn chat_list(state: &State) -> Vec<Blob> {
     let mut chats: Vec<Blob> = Vec::new();
     let saved = super::saved::saved_index(state).is_some();
     if let Some(gid) = self_gid(state).filter(|_| saved) {
@@ -351,7 +351,7 @@ fn chat_list(state: &State) -> Vec<Blob> {
 }
 
 /// An entry that moves: not a local line of this device, not deleted.
-fn moves(entry: &History) -> bool {
+pub(super) fn moves(entry: &History) -> bool {
     let local = entry.id == "moved" || entry.id.starts_with("local-");
     let line = matches!(
         entry.event,
@@ -868,14 +868,22 @@ impl Client {
         &mut self,
         gateway: GatewayId,
     ) -> Result<Option<(LogRef, Token)>> {
-        let state = self.state()?;
-        let features = self.mailboxes.features(&state, gateway)?;
-        if !features.contains("transfer-v1") {
+        if !self.has_transfer_logs(gateway)? {
             return Ok(None);
         }
         let (log, manage, _) =
             self.create_log(gateway, LogKind::Transfer)?;
         Ok(Some((log, manage)))
+    }
+
+    /// Whether the server of a gateway keeps large objects.
+    pub(super) fn has_transfer_logs(
+        &mut self,
+        gateway: GatewayId,
+    ) -> Result<bool> {
+        let state = self.state()?;
+        let features = self.mailboxes.features(&state, gateway)?;
+        Ok(features.contains("transfer-v1"))
     }
 }
 
@@ -1158,6 +1166,9 @@ mod tests {
             last_chat: None,
             own: None,
             code_warning: true,
+            returning: Vec::new(),
+            replaced_at: None,
+            kept: Vec::new(),
         };
         let gid = Blob::new(vec![3; 32]).unwrap();
         let chats = chat_list(&state);

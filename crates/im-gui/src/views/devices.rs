@@ -58,6 +58,9 @@ pub(crate) fn transfer_text(state: &TransferState) -> String {
             )
         }
         TransferState::ReadOnly => "read only on this device".to_owned(),
+        TransferState::Unproved => {
+            "waits until another member writes".to_owned()
+        }
     }
 }
 
@@ -918,6 +921,10 @@ impl DevicesSheet {
             card = card
                 .child(self.code_warning_switch(snapshot.code_warning));
         }
+        if !new_profile {
+            card =
+                card.child(super::backup::section(&self.bridge, view, cx));
+        }
         card = card.child(div().pt_2().child(super::tor::section(
             &self.bridge,
             self.view,
@@ -1043,6 +1050,9 @@ mod tests {
             removed: false,
             self_log_closed: false,
             removal_lost: None,
+            returning: 0,
+            replaced: false,
+            guide: None,
             returns: Vec::new(),
             transfers: Vec::new(),
             history: None,
@@ -1276,6 +1286,10 @@ mod tests {
         assert_eq!(
             transfer_text(&TransferState::ReadOnly),
             "read only on this device"
+        );
+        assert_eq!(
+            transfer_text(&TransferState::Unproved),
+            "waits until another member writes"
         );
         assert_eq!(
             expires_text(700, 100).as_deref(),

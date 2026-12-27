@@ -75,6 +75,17 @@ fn clean_paste(input: &str) -> String {
 }
 
 impl Composer {
+    /// A line of a form with the cursor at the byte `cursor`.
+    pub fn of(text: Zeroizing<String>, cursor: usize) -> Self {
+        Self { text, cursor, goal: None }
+    }
+
+    /// The text and the count of bytes after the cursor.
+    pub fn into_line(self) -> (Zeroizing<String>, usize) {
+        let after = self.text.len() - self.cursor;
+        (self.text, after)
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -90,7 +101,7 @@ impl Composer {
         self.set("");
     }
 
-    fn insert(&mut self, text: &str) {
+    pub fn insert(&mut self, text: &str) {
         self.text.insert_str(self.cursor, text);
         self.cursor += text.len();
         self.goal = None;
@@ -123,6 +134,13 @@ impl Composer {
     pub fn backspace(&mut self) {
         if let Some(start) = self.previous() {
             self.remove_to_cursor(start);
+        }
+    }
+
+    pub fn delete(&mut self) {
+        if self.cursor < self.text.len() {
+            self.right();
+            self.backspace();
         }
     }
 

@@ -53,6 +53,22 @@ iOS). `im-app` uses `im-server` only in its tests.
   product names.
 - [`paths.rs`](../crates/im-core/src/paths.rs): default profile places of
   the client and the server.
+- [`client/backup.rs`](../crates/im-core/src/client/backup.rs): the content
+  of an archive, and the chats of an earlier backup in the vault
+- [`client/backup_state.rs`](../crates/im-core/src/client/backup_state.rs):
+  the backup keys and folder of a device, the reminders, the events between
+  own devices, and when a new copy of the keys is due (`refresh_copy`)
+- [`client/key_copy.rs`](../crates/im-core/src/client/key_copy.rs): the
+  copy of the root keys and log tokens for each archive, and its seal
+- [`client/kept.rs`](../crates/im-core/src/client/kept.rs): the chats that
+  do not live here and stay in the next copies of the keys
+- [`client/restore.rs`](../crates/im-core/src/client/restore.rs): the
+  restore of an archive with the profile that comes back, the read-only
+  chats, and their way into live chats
+- [`backup/file.rs`](../crates/im-core/src/backup/file.rs): the format of
+  an archive file: the header and the sealed parts
+- [`backup/words.rs`](../crates/im-core/src/backup/words.rs): the recovery
+  key of a backup as 24 words, and the keys that come from it
 - [`vault.rs`](../crates/im-core/src/vault.rs): the encrypted profile store
   (SQLCipher), records.
 - [`profile_lock.rs`](../crates/im-core/src/profile_lock.rs): one client
@@ -76,6 +92,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   direct chats.
 - [`chat_crypto/group.rs`](../crates/im-core/src/chat_crypto/group.rs):
   group commits, removals, leave proposals.
+- [`chat_crypto/bring_back.rs`](../crates/im-core/src/chat_crypto/bring_back.rs):
+  the commit that brings a person back, and its check.
 - [`chat_crypto/self_group.rs`](../crates/im-core/src/chat_crypto/self_group.rs):
   the self group of the own devices.
 - [`group/mod.rs`](../crates/im-core/src/group/mod.rs): an identity and a
@@ -91,7 +109,7 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`group/link_code.rs`](../crates/im-core/src/group/link_code.rs): the
   link code of a new device and its SAS.
 - [`group/device.rs`](../crates/im-core/src/group/device.rs): the binding
-  of a device leaf to a person root.
+  of a device leaf to a person root, with the number and kind of a link.
 - [`group/self_state.rs`](../crates/im-core/src/group/self_state.rs): the
   device list of the self group.
 - [`client.rs`](../crates/im-core/src/client.rs): `Client`, `Problem`,
@@ -108,6 +126,15 @@ iOS). `im-app` uses `im-server` only in its tests.
   attempt to join a group.
 - [`client/asks.rs`](../crates/im-core/src/client/asks.rs): asks for access
   inside a chat.
+- [`client/return_record.rs`](../crates/im-core/src/client/return_record.rs):
+  the request (`IMRQ`) and the answer (`IMRA`) of a return.
+- [`client/bring_back.rs`](../crates/im-core/src/client/bring_back.rs): a
+  member brings a lost person back: the kept requests, the wait, the
+  commit, the answer; [`hooks.rs`][return-hooks] stands in for the restored
+  client and makes false answers in tests.
+- [`client/comeback.rs`](../crates/im-core/src/client/comeback.rs): the
+  restored client comes back into its chats: the requests, the answers, the
+  join, and the work after it.
 - [`client/names.rs`](../crates/im-core/src/client/names.rs): own names,
   aliases, group titles.
 - [`client/history.rs`](../crates/im-core/src/client/history.rs): the
@@ -150,8 +177,9 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`client/devices.rs`](../crates/im-core/src/client/devices.rs): link of a
   new device to the self group.
 - [`client/direct_tokens.rs`](../crates/im-core/src/client/direct_tokens.rs):
-  the rotation of the tokens of a direct chat after a device removal, and
-  the `DirectAccess` record that gives them to the other leaves.
+  the rotation of the tokens of a direct chat after a device removal or the
+  return of a person, and the `DirectAccess` record that gives them to the
+  other leaves.
 - [`client/transfer.rs`](../crates/im-core/src/client/transfer.rs): the
   primary brings a new device into each chat.
 - [`client/adopt.rs`](../crates/im-core/src/client/adopt.rs): a device
@@ -221,6 +249,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   terminal types.
 - [`state.rs`](../crates/im-app/src/state.rs): `State`, phases, panels,
   notices, and caller-bound asynchronous invitation output.
+- [`backup.rs`](../crates/im-app/src/backup.rs): writes the archives in a
+  thread and keeps the last two files
 - [`action.rs`](../crates/im-app/src/action.rs): `Action`, each user
   operation.
 - [`commands.rs`](../crates/im-app/src/commands.rs): slash commands, their
@@ -246,6 +276,9 @@ iOS). `im-app` uses `im-server` only in its tests.
   code, for both clients.
 - [`history.rs`](../crates/im-app/src/history.rs): the input history of one
   chat, in memory only.
+- [`recovery.rs`](../crates/im-app/src/recovery.rs): the check of a new
+  recovery key, the texts of the backups, and the texts of a return
+  (`RETURN_GUIDE`, `return_status`, `return_line`)
 - [`search.rs`](../crates/im-app/src/search.rs): case-insensitive search
   hits.
 - [`sync_status.rs`](../crates/im-app/src/sync_status.rs): shared
@@ -347,6 +380,13 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   content, the main window, its keys, the secondary windows.
 - [`views/onboarding.rs`](../crates/im-gui/src/views/onboarding.rs): draws
   the first start and unlock.
+- [`views/backup.rs`](../crates/im-gui/src/views/backup.rs),
+  [`model/backup.rs`](../crates/im-gui/src/model/backup.rs): the part
+  "Backup" of Settings, the bar above the chats, the sheet with the words
+  of a recovery key
+- [`views/comeback.rs`](../crates/im-gui/src/views/comeback.rs): the return
+  after a restore: the guide, the status line, the form of the old words,
+  the question before a loss
 - [`views/appearance.rs`](../crates/im-gui/src/views/appearance.rs):
   the iOS app and chat color choices.
 - [`views/sidebar.rs`](../crates/im-gui/src/views/sidebar.rs),
@@ -412,6 +452,10 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   stable controller updates, separate server list/details, key-bound
   Reconnect, Tor bridge child page, inline names, window theme,
   source-aware Back navigation, and lock dismissal.
+- [Backup page](../apps/ios/native/Backup.m) and
+  [interface](../apps/ios/native/Backup.h): the words of a recovery key,
+  their check, the words of a lost primary, the question before a loss, the
+  guide of a restore, the share sheet
 - [Settings Devices](../apps/ios/native/SettingsDevices.m) and
   [interface](../apps/ios/native/SettingsDevices.h): device identity,
   password/biometric forms, expiring QR, SAS, history, and transfers.
@@ -532,6 +576,7 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   production adapter and UI tests of password-to-text transitions.
   [runner](../apps/ios/test-input.sh) builds this host on a simulator.
 
+[return-hooks]: ../crates/im-core/src/client/bring_back/hooks.rs
 [ios-bridge]: ../apps/ios/rust/src/lib.rs
 [ios-platform]: ../apps/ios/rust/src/platform.rs
 [ios-mobile]: ../crates/im-gui/src/mobile.rs
@@ -572,6 +617,11 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
 - `samples/<version>/`: data of each release (a server vault, profiles, the
   request frames) that `crates/im-evidence/tests/samples.rs` opens with
   each build ([release.md](release.md), "release steps").
+- `samples/archive-1.tnombackup`: a backup file of version 1 with a key for
+  tests; each later client must read it.
+- `samples/archive-1-keys.tnombackup`: the same with the sealed copy of the
+  keys; each later client must open it and wait for its chats. the keys are
+  of a test server that is gone.
 
 ## links and references
 

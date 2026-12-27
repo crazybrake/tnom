@@ -12,7 +12,7 @@ use im_wire::{Blob, Operation};
 use std::time::Duration;
 
 /// The last record that a client put into a log.
-fn last_record(fixture: &Fixture) -> Blob {
+pub(super) fn last_record(fixture: &Fixture) -> Blob {
     let appends = fixture.shared.appends.lock().unwrap();
     let last = appends.iter().rev().find_map(|one| match one {
         Operation::Append { record, .. } => Some(record.clone()),
@@ -23,7 +23,7 @@ fn last_record(fixture: &Fixture) -> Blob {
 
 /// Bob owns the group, and Alice is lost. Her new client wrote its
 /// request.
-fn lost_member(fixture: &Fixture) -> Result<(Client, Four)> {
+pub(super) fn lost_member(fixture: &Fixture) -> Result<(Client, Four)> {
     let Four { alice: bob, bob: alice, carol, dave, mut ids } =
         four(fixture)?;
     drop(alice);
@@ -322,16 +322,16 @@ fn an_own_device_gets_the_chat_after_the_proof() -> Result<()> {
 }
 
 /// Bob, who is in a false group, and the others, with the chat IDs.
-struct Liar {
-    bob: Client,
-    carol: Client,
-    dave: Client,
-    ids: Vec<String>,
+pub(super) struct Liar {
+    pub bob: Client,
+    pub carol: Client,
+    pub dave: Client,
+    pub ids: Vec<String>,
 }
 
 /// Alice, the only manager, came back into a false group of Bob. The
 /// others did not read her request yet.
-fn in_a_false_group(
+pub(super) fn in_a_false_group(
     fixture: &Fixture,
     kind: FalseAnswer,
 ) -> Result<(Client, Liar)> {
@@ -350,7 +350,7 @@ fn in_a_false_group(
 }
 
 /// Three texts of a real member that read nothing new.
-fn three_texts(member: &mut Client, id: &str) -> Result<()> {
+pub(super) fn three_texts(member: &mut Client, id: &str) -> Result<()> {
     for text in ["x", "y", "z"] {
         member.send(id.to_owned(), text)?;
     }
@@ -619,7 +619,10 @@ fn a_departing_chat_leaves_the_real_group() -> Result<()> {
     back.sync()?;
     assert_eq!(back.returning()?, 1, "it is not over");
     settle(&mut [&mut back, &mut bob, &mut carol])?;
-    assert!(back.snapshot()?.chats.is_empty());
+    assert_eq!(bob.leaf_count(&ids[1])?, 4, "bob made the welcome");
+    carol.send(ids[2].clone(), "welcome back")?;
+    settle(&mut [&mut carol, &mut back, &mut bob])?;
+    assert!(back.log_write(&id).is_err(), "the chat is gone");
     assert_eq!(back.returning()?, 0);
     assert_eq!(view(&bob, &ids[1])?.members.len(), 3);
     assert_eq!(bob.leaf_count(&ids[1])?, 3);

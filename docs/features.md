@@ -2209,13 +2209,17 @@ protocol, stored state, or live acceptance marks.
   the tokens after `Returning::proves`, and no other own device gets the
   chat before that; `depart` waits while `holds_leave`, and a departing
   chat makes no request; `can_open` in `chat_crypto/mod.rs` chooses the
-  records that count against a group; `next_step` decides on the state with
-  no write. tests: the unit tests in `comeback/tests.rs`,
+  records that count against a group, with the errors `OtherKeys` and
+  `PendingEpoch`; the count goes on until the proof; a copy and an archive
+  of a group with no proof keep the manage token and the members of the
+  opened ones (`known_manage`, `hidden`); `next_step` decides on the state
+  with no write. tests: the unit tests in `comeback/tests.rs`,
   `im-evidence/tests/comeback/` (`start.rs` the restore, `full.rs` the
   whole way, `repeat.rs` stops, weeks, and false answers with
   `Client::false_answer`, `lies.rs` old records and false groups,
-  `rivals.rs` two restores of one file, `access.rs` tokens, servers, and
-  own devices), a part of the test file `comeback.rs`.
+  `proof.rs` the count until the proof, `rivals.rs` two restores of one
+  file, `access.rs` tokens, servers, and own devices), a part of the test
+  file `comeback.rs`.
 - return of a person, the work of a member: `client/return_record.rs`
   (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
   `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,

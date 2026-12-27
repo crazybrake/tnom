@@ -222,8 +222,9 @@ each other part is JSON with one key, its kind (`client/backup.rs`,
   recovery key.
 - `chat`: the group ID, the kind, the shown name, the title, the own member
   and the peer, the local names, own names, and aliases, the `members` of a
-  group (default: none), and the verified marks. each chat has a part of
-  its own, so that many large groups fit.
+  group (default: none; while a group has no proof after a return, also the
+  ones that the opened archive had), and the verified marks. each chat has
+  a part of its own, so that many large groups fit.
 - `history`: a group ID and entries of its chat, the oldest first, about
   120 KiB in one part. an entry too large for a part has a short note in
   place of its text, as in the history move.
@@ -244,13 +245,14 @@ its plain form is JSON:
   registration, if there is one. the server of the self group is the first.
 - `chats`: the group ID, the kind, the place of the server in `servers`,
   the private root key, the log with its read and write tokens, the manage
-  token if the person has it, the peer and the creator, and the highest
-  link number of the person (0 when all links have version 1; the chat
-  record keeps it as `link_number`, so a look at the copy reads no MLS
-  group). saved messages and closed, lost, and departing chats stay out,
-  and so does a chat whose root is not on the primary. a chat into which a
-  restored client did not come back yet is also in it, in each state, so a
-  second loss before the return loses no chat.
+  token if the person has it (while a group has no proof after a return,
+  the one of the opened copy when the chat has none), the peer and the
+  creator, and the highest link number of the person (0 when all links have
+  version 1; the chat record keeps it as `link_number`, so a look at the
+  copy reads no MLS group). saved messages and closed, lost, and departing
+  chats stay out, and so does a chat whose root is not on the primary. a
+  chat into which a restored client did not come back yet is also in it, in
+  each state, so a second loss before the return loses no chat.
 
 the sealed form has `id` (the key ID), `at` (the time in seconds), and
 `sealed`: a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext.
@@ -304,7 +306,8 @@ one entry for each chat into which the client comes back:
 - `state`: `waiting`, `needs_invitation`, or `gone`.
 - `cursor`: the last record of the log that was read for an answer.
 - `joined`, `own_name`, `rotate`, and `unopened`: the work after the join
-  (default: none).
+  (default: none). `unopened` counts the records that do not open until the
+  proof.
 - `epoch` and `answer`: the epoch of the join, and the log record of the
   answer (default: 0).
 - `maker` and `known`: the person that made the welcome of a group, until

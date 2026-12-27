@@ -267,7 +267,7 @@ fn modified_rotation_never_creates_a_key_change() -> Result<()> {
             )
         })
         .unwrap_err();
-    assert!(error.downcast_ref::<InvalidPacket>().is_some());
+    assert!(error.is::<OtherKeys>());
     assert!(error.downcast_ref::<KeyChange>().is_none());
     let plaintext = pair.b.transaction(|conn| {
         open(conn, &pair.gid, &pair.b_key, &pair.a_key, &pair.a_key, &old)

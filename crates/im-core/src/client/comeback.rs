@@ -19,7 +19,9 @@ use super::transfer::{
 };
 use super::{tree_object, Client, ClientProblem, ConnectionInfo, Problem};
 use crate::backup::FileError;
-use crate::chat_crypto::{self, ReplacedByReturn};
+use crate::chat_crypto::{
+    self, OtherKeys, PendingEpoch, ReplacedByReturn,
+};
 use crate::group::device::{
     next_number, sign_numbered, LinkKind, Numbered,
 };
@@ -44,7 +46,8 @@ const ASK_AGAIN: u64 = 7 * DAY;
 const MAX_ASKS: usize = 3;
 /// A member can act on a request while its record is on the server.
 const ASK_LIFE: u64 = 14 * DAY;
-/// A chat in which none of the first records opens is not the real one.
+/// So many records of a chat that do not open before the proof show that
+/// it is not the real one.
 const MAX_UNOPENED: u8 = 3;
 /// More steps than the work after a join has.
 const MAX_STEPS: usize = 6;
@@ -94,8 +97,8 @@ pub(super) struct Returning {
     /// No other member can change the tokens that the lost devices know.
     #[serde(default)]
     pub rotate: bool,
-    /// The MLS records after the join that did not open; none after one
-    /// that did.
+    /// The MLS records after the join that did not open. None after the
+    /// proof, or, with no `maker`, after one that opened.
     #[serde(default)]
     pub unopened: Option<u8>,
     /// The epoch of the join: no earlier record can open.
@@ -242,11 +245,20 @@ pub(super) fn judge(
     if !one.joined {
         return Ok(chat.lost);
     }
+    // the maker removed the person: the records after it are not for
+    // this client
+    if matches!(chat.stage, Stage::Closed) {
+        return Ok(false);
+    }
     let error = match opened {
         Ok(sender) => {
-            one.unopened = None;
             if sender.is_some_and(|sender| one.proves(sender)) {
                 one.maker = None;
+            }
+            // the maker of a false group can write in it, so its own
+            // records do not end the count
+            if one.maker.is_none() {
+                one.unopened = None;
             }
             return Ok(false);
         }
@@ -274,6 +286,10 @@ pub(super) fn judge(
         return Ok(false);
     } else {
         let Some(count) = &mut one.unopened else { return Ok(false) };
+        // a repeated or a very old record is of the group, or can be
+        if !error.is::<OtherKeys>() && !error.is::<PendingEpoch>() {
+            return Ok(false);
+        }
         let bytes = record.payload.as_ref().map_or(&[][..], Blob::data);
         let gid = one.gid.data();
         if !chat_crypto::can_open(conn, gid, one.epoch, bytes)? {
@@ -366,6 +382,26 @@ pub(super) fn spare_manage(
     let one = all.find(|one| one.joined && gid == Some(one.gid.data()))?;
     let manage = one.spare.as_mut()?.manage.take();
     manage.filter(|manage| manage != refused)
+}
+
+/// The manage token of a live chat for a copy of the keys. The maker of
+/// a false group can hide that the person is a manager, so in a group
+/// with no proof the token of the opened copy stays.
+pub(super) fn known_manage(state: &State, chat: &Chat) -> Option<Token> {
+    let gid = chat.group.as_deref();
+    let mut all = state.returning.iter();
+    let kept =
+        all.find(|one| one.maker.is_some() && gid == Some(one.gid.data()));
+    let kept = kept.and_then(|one| one.manage.as_ref());
+    chat.manage.as_ref().or(kept).cloned()
+}
+
+/// The persons that the opened archive knows, while a group has no
+/// proof: the maker of a false group can hide them.
+pub(super) fn hidden<'a>(state: &'a State, gid: &Blob) -> &'a [MemberId] {
+    let mut all = state.returning.iter();
+    let one = all.find(|one| one.maker.is_some() && one.gid == *gid);
+    one.map_or(&[], |one| &one.known)
 }
 
 /// The highest number of a request of this client in a chat; 0 when it

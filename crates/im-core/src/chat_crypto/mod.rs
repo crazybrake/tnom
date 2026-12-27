@@ -72,6 +72,19 @@ impl fmt::Display for PendingEpoch {
 
 impl std::error::Error for PendingEpoch {}
 
+/// The keys of the group do not open a record of an epoch that it has.
+/// A repeated record gives another error: its keys were right.
+#[derive(Debug)]
+pub(crate) struct OtherKeys;
+
+impl fmt::Display for OtherKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("sealed with other keys")
+    }
+}
+
+impl std::error::Error for OtherKeys {}
+
 /// A valid commit takes the own leaf from the chat, and the own person
 /// stays. The group stays in its epoch.
 #[derive(Debug)]
@@ -667,13 +680,9 @@ pub(crate) fn open_devices(
     if message.epoch().as_u64() > group.epoch().as_u64() {
         return Err(PendingEpoch.into());
     }
-    let processed =
-        group.process_message(&provider, message).map_err(|error| {
-            match error {
-                ProcessMessageError::StorageError(error) => error.into(),
-                _ => invalid(),
-            }
-        })?;
+    let processed = group
+        .process_message(&provider, message)
+        .map_err(group::process_error)?;
     let sender = pinned(&members, processed.sender())?;
     // A device sends as its root.
     let from = sender_root(&group, sender)?;

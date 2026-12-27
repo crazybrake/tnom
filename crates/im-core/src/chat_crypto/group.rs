@@ -18,7 +18,7 @@ use crate::{
 use anyhow::{anyhow, ensure, Result};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use im_wire::{Fixed, Token, MAX_ENVELOPE};
-use openmls::prelude::*;
+use openmls::{framing::errors::MessageDecryptionError, prelude::*};
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::{
     crypto::OpenMlsCrypto,
@@ -721,6 +721,11 @@ pub(super) fn process_error(
 ) -> anyhow::Error {
     match error {
         ProcessMessageError::StorageError(error) => error.into(),
+        ProcessMessageError::ValidationError(
+            ValidationError::UnableToDecrypt(
+                MessageDecryptionError::AeadError,
+            ),
+        ) => super::OtherKeys.into(),
         _ => invalid(),
     }
 }

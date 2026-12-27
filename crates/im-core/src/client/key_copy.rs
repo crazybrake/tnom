@@ -122,7 +122,7 @@ impl KeyCopy {
                 server: place(chat.gateway)?,
                 root: root(&chat.own)?,
                 log: chat.log.clone()?,
-                manage: chat.manage.clone(),
+                manage: super::comeback::known_manage(state, chat),
                 peer: chat.peer.clone(),
                 creator: chat.creator.clone(),
                 number: chat.link_number.max(asked),

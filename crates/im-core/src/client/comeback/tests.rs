@@ -269,6 +269,34 @@ fn a_copy_of_the_keys_takes_the_newest_tokens() -> Result<()> {
     })
 }
 
+#[test]
+fn a_copy_of_an_unproved_group_keeps_the_manage_token() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut vault =
+        Vault::create(&dir.path().join("a"), b"long enough password")?;
+    vault.transaction(|conn| {
+        let (_, _, root) = new_identity(conn)?;
+        let mut state = joined(&root);
+        state.chats[0].kind = GroupKind::Direct;
+        state.chats[0].peer = Some(id(2));
+        state.chats[0].manage = None;
+        state.returning[0].manage = Some(Fixed([4; 32]));
+        state.returning[0].maker = Some(id(2));
+        let manage = |state: &State| -> Result<_> {
+            Ok(KeyCopy::of(conn, state)?.chats.remove(0).manage)
+        };
+        assert!(manage(&state)? == Some(Fixed([4; 32])));
+        // the one of the chat goes first
+        state.chats[0].manage = Some(Fixed([5; 32]));
+        assert!(manage(&state)? == Some(Fixed([5; 32])));
+        // a proved group knows whether the person is a manager
+        state.chats[0].manage = None;
+        state.returning[0].maker = None;
+        assert!(manage(&state)?.is_none());
+        Ok(())
+    })
+}
+
 fn record(seq: u64, payload: &[u8]) -> Record {
     Record {
         seq,

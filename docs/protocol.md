@@ -1378,9 +1378,9 @@ error of one chat or server stops no other:
   keeps the package, and adds the device after the return.
 - limit: the client looks for the proof as long as it keeps the return. for
   a person that holds the manage token, in the chat or in the copy of the
-  keys, that is until the proof. for each other person the return ends at
-  the first record of the maker that opens, or after 14 days, and then the
-  chat goes to the other own devices with no proof.
+  keys, that is until the proof. for each other person the return ends
+  after 14 days, and then the chat goes to the other own devices with no
+  proof.
 - a chat that the person left on another own device waits for the answer
   and for the proof too: this client leaves in the real group. it makes no
   new request for such a chat, and it waits only while one of its requests
@@ -1389,15 +1389,21 @@ error of one chat or server stops no other:
 - when a return for another own request takes the leaf before that, the
   client joins again with the answer to that request, with the newest
   tokens of the chat, and the chat goes on.
-- when none of the first 3 MLS records after the join opens, the welcome
-  was of a false group. only a private message of this group counts whose
-  clear epoch is not below the epoch of the join; a commit of an epoch that
-  is over does not count. the client then reads the log again from the
-  answer that it joined with, for a real answer to the same request, and
-  makes a new request. the write token of the copy goes first; when the log
-  refuses it, the one of the false answer. the tokens that are left stay
-  until the return ends: when the server refuses the manage token of a
-  rotation, the client tries the other one.
+- when 3 MLS records after the join do not open before the proof, the
+  welcome was of a false group. a record of the maker that opens does not
+  end the count, as the maker can write in a false group too. with no proof
+  to wait for (a direct chat, two persons), the first record that opens
+  ends it. a record counts only when the real group must have other keys:
+  it is a private message of this group, its clear epoch is not below the
+  epoch of the join, and the group has other keys for that epoch or did not
+  reach it. so a repeated record, a text of an epoch whose keys MLS
+  dropped, and a commit of an epoch that is over do not count, and nothing
+  counts after a removal of the person. the client then reads the log again
+  from the answer that it joined with, for a real answer to the same
+  request, and makes a new request. the write token of the copy goes first;
+  when the log refuses it, the one of the false answer. the tokens that are
+  left stay until the return ends: when the server refuses the manage token
+  of a rotation, the client tries the other one.
 
 an old device of the person that reads the commit of the return stops in
 that chat with the problem `Replaced`: it drops its commit, its rotation,

@@ -6,7 +6,7 @@ use super::history_move::{chat_for, chat_list, fit, moves, PART_BYTES};
 use super::key_copy::SealedCopy;
 use super::names;
 use super::state::{now, Chat, GroupEvent, History, State};
-use super::{backup_state, restore, Client};
+use super::{backup_state, comeback, restore, Client};
 use crate::backup::{BackupKeys, Writer};
 use crate::group::{GroupKind, MemberId};
 use anyhow::Result;
@@ -151,6 +151,12 @@ impl ArchiveJob {
                     let mut head = ArchivedChat::new(gid, chat);
                     for one in &closed {
                         head.add_names(one);
+                    }
+                    let known = &mut head.members;
+                    for one in comeback::hidden(state, &head.gid) {
+                        if !known.contains(one) {
+                            known.push(one.clone());
+                        }
                     }
                     Some((head, chat, closed))
                 })

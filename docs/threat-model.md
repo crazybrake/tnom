@@ -210,8 +210,10 @@ authenticity in that case.
   the only sign. an old client or an old leaf in the chat holds the return
   for as long as it does not update.
 - limit: a bad member can answer first with a group of its own that has the
-  right ID and persons. the client asks again when none of the first 3
-  records that it must be able to open does. a false group that claims a
+  right ID and persons. the client asks again when 3 records that it must
+  be able to open do not, also when the bad member writes between them. a
+  member that writes such records on purpose makes an honest client ask
+  again too, at most 3 times in 24 hours. a false group that claims a
   higher epoch than the real one is never found out: the person sees a
   quiet chat with the bad member.
 - control: one bad member that makes a false group, also with a device
@@ -223,10 +225,9 @@ authenticity in that case.
   member made the welcome. the only manager of a group changes the tokens
   after the return only when a second member wrote that the archive knows.
 - limit: for a person with no manage token, in the chat and in the copy of
-  the keys, this wait ends with no proof: at the first record of the maker
-  that opens, or after 14 days. then the chat, also one of a false group,
-  goes to the other own devices, and a leave goes into it. such a person
-  can change no token.
+  the keys, this wait ends with no proof after 14 days. then the chat, also
+  one of a false group, goes to the other own devices, and a leave goes
+  into it. such a person can change no token.
 - limit: so in a quiet group the lost devices keep the tokens until
   somebody writes. they show only ciphertext, and let the lost device write
   records that no member opens. a group in which only the maker of the

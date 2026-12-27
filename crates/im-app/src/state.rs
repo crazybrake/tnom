@@ -1889,13 +1889,16 @@ impl AppState {
                 });
             }
             Event::LinkFailed(view, message) => {
+                let mut in_sheet = false;
                 if let Some(state) = self.views.get_mut(&view) {
                     state.link_pending = false;
                     state.link_error = Some(message);
+                    in_sheet = matches!(state.panel, Panel::LinkPassword);
                 }
                 self.apply_current(Event::Failed(false, message));
+                // the person can close the sheet before the answer
                 if let Some(notice) = self.notice.as_mut() {
-                    notice.in_sheet = true;
+                    notice.in_sheet = in_sheet;
                 }
             }
             Event::LinkCode(view, _, snapshot) => {

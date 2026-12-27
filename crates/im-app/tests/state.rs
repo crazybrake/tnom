@@ -521,8 +521,18 @@ fn the_error_of_a_sheet_belongs_to_it() {
     state.dispatch(Action::RecoveryWords(secret("one two three")));
     assert_eq!(in_sheet(&state), Some(true));
     let view = ViewId::MAIN;
+    state.dispatch(Action::StartLink);
     state.apply(Event::LinkFailed(view, "Wrong password"));
     assert_eq!(in_sheet(&state), Some(true));
+    // the sheet can close before the answer comes
+    state.dispatch(Action::ClosePanel);
+    state.apply(Event::LinkFailed(view, "Wrong password"));
+    assert_eq!(in_sheet(&state), Some(false));
+    // the sheet of another window does not show it
+    let other = state.add_view(false);
+    state.dispatch(Action::StartLink);
+    state.apply(Event::LinkFailed(other, "Wrong password"));
+    assert_eq!(in_sheet(&state), Some(false));
     state.apply(Event::Failed(false, "Quota here"));
     assert_eq!(in_sheet(&state), Some(false));
     let mut team = group(Role::Owner, Rights::ALL);

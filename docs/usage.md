@@ -187,8 +187,8 @@ whose chat is gone closes.
 | Shift-F10 | the menu of the chat or message in focus |
 | Cmd-K | search the chats |
 | Cmd-F | search in the chat |
-| Cmd-1 to Cmd-9 | open the first nine chats |
-| Ctrl-Tab, Ctrl-Shift-Tab | next and previous chat |
+| Cmd-1 to Cmd-9 | open the first nine chats; not while a sheet is open |
+| Ctrl-Tab, Ctrl-Shift-Tab | next and previous chat; not while a sheet is open |
 | Cmd-I | show or hide the info panel |
 | Cmd-comma | the Status sheet |
 | Cmd-W | close the window |

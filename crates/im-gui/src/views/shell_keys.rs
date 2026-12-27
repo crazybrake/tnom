@@ -131,7 +131,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let sheet = self.layers(window, cx).contains(&Layer::Dialog);
+        let sheet = self.sheet_open(window, cx);
         let input = self.composer.update(cx, |composer, _| {
             composer.behind_sheet = sheet;
             composer.input.clone()
@@ -143,8 +143,7 @@ impl Shell {
         let back = !sheet && self.sheet_focus.is_focused(window);
         if leave || back {
             cx.defer_in(window, |this, window, cx| {
-                let sheet =
-                    this.layers(window, cx).contains(&Layer::Dialog);
+                let sheet = this.sheet_open(window, cx);
                 let input = this.composer.read(cx).input.clone();
                 if sheet && input.focus_handle(cx).is_focused(window) {
                     this.sheet_focus.focus(window, cx);
@@ -827,6 +826,12 @@ impl Shell {
         }
     }
 
+    // A sheet belongs to the chat behind it, so no key changes the chat
+    // while one is open.
+    fn sheet_open(&self, window: &Window, cx: &App) -> bool {
+        self.layers(window, cx).contains(&Layer::Dialog)
+    }
+
     // The chats in list order, and the place of the open one.
     fn step_chat(
         &mut self,
@@ -834,6 +839,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.sheet_open(window, cx) {
+            return;
+        }
         let state = &self.bridge().read(cx).session.state;
         let ids: Vec<_> = ordered_chats(state)
             .into_iter()
@@ -859,6 +867,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.sheet_open(window, cx) {
+            return;
+        }
         let state = &self.bridge().read(cx).session.state;
         let chat = ordered_chats(state)
             .get(number - 1)
@@ -1031,6 +1042,33 @@ mod dialog_tests {
         press("a", &bridge, cx);
         assert!(cx.debug_bounds("return-guide").is_none());
         writes("a", &bridge, cx);
+    }
+
+    #[gpui::test]
+    fn no_key_changes_the_chat_behind_a_sheet(cx: &mut TestAppContext) {
+        let (_, bridge, cx) = screen("a", cx);
+        cx.update(|_, cx| super::bind_keys(cx));
+        let active = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            bridge.read_with(cx, |b, _| {
+                b.session.state.view().active.clone().unwrap()
+            })
+        };
+        click(cx, "return-status");
+        for keys in ["cmd-1", "cmd-2", "cmd-3", "ctrl-tab"] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(active(cx), "a", "{keys}");
+            assert!(cx.debug_bounds("return-guide").is_some(), "{keys}");
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        // the read only chat is the last: it has no field for the keys
+        for (keys, id) in [("cmd-3", "g"), ("cmd-1", "a")] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(active(cx), id, "{keys}");
+        }
+        cx.simulate_keystrokes("ctrl-tab");
+        assert_eq!(active(cx), "r");
     }
 
     #[gpui::test]

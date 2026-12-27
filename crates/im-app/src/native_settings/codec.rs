@@ -422,12 +422,20 @@ impl SettingsPresentation {
         }
         right
     }
-    /// The words of the lost primary. True when the worker has them.
+    /// The words of the lost primary, from the native field. True when
+    /// the worker has them.
     pub fn old_words(
         &mut self,
         session: &mut Session,
-        words: Zeroizing<String>,
+        input: &[u8],
     ) -> bool {
+        if input.len() > MAX_REQUEST {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(input) else {
+            return false;
+        };
+        let words = Zeroizing::new(text.to_owned());
         self.backup(session, BackupStep::TakeRoots(words));
         session.state.roots_pending
     }
@@ -1024,14 +1032,19 @@ mod tests {
             assert!(page(&mut ui, &session)["backup"]["panel"].is_null());
         }
         ui.request(&mut session, br#"{"op":"backup_old"}"#);
-        let wrong = Zeroizing::new("private secret words".to_owned());
-        assert!(!ui.old_words(&mut session, wrong));
+        // bytes that are no text, and too many of them, change nothing
+        for bad in [&b"\xff\xfe"[..], &vec![b'a'; MAX_REQUEST + 1]] {
+            assert!(!ui.old_words(&mut session, bad));
+            let shown = page(&mut ui, &session);
+            assert!(shown["backup"]["roots_error"].is_null());
+        }
+        assert!(!ui.old_words(&mut session, b"private secret words"));
         let shown = page(&mut ui, &session);
         assert!(shown["backup"]["roots_error"].is_string());
         assert!(!shown.to_string().contains("private secret"));
         assert!(commands.try_recv().is_err());
         let key = im_core::backup::RecoveryKey::generate().unwrap();
-        assert!(ui.old_words(&mut session, key.words()));
+        assert!(ui.old_words(&mut session, key.words().as_bytes()));
         use crate::worker::{Command, Event};
         let sent = commands.try_recv();
         assert!(matches!(sent, Ok(Command::TakeRoots { .. })));

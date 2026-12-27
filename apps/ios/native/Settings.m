@@ -586,6 +586,28 @@ static id Value(NSDictionary *data, NSString *key) {
         } else self.tableView.tableHeaderView = nil;
     }
 }
+// A field with no label fills its row, and its text starts at the margin
+// of the cell, as the text of each other row.
+- (void)place:(UITextField *)field in:(UITableViewCell *)cell {
+    cell.accessoryView = nil;
+    cell.isAccessibilityElement = NO;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    if (field.superview == cell.contentView) return;
+    for (UIView *view in cell.contentView.subviews)
+        if ([view isKindOfClass:UITextField.class])
+            [view removeFromSuperview];
+    field.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:field];
+    UILayoutGuide *margin = cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [field.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor],
+        [field.trailingAnchor
+            constraintEqualToAnchor:margin.trailingAnchor],
+        [field.topAnchor
+            constraintEqualToAnchor:cell.contentView.topAnchor],
+        [field.bottomAnchor
+            constraintEqualToAnchor:cell.contentView.bottomAnchor]]];
+}
 - (void)configure:(UITableViewCell *)cell row:(NSDictionary *)row {
     cell.accessibilityIdentifier = row[@"id"];
     cell.textLabel.text = row[@"title"];
@@ -689,6 +711,10 @@ static id Value(NSDictionary *data, NSString *key) {
         edit.enabled = ![self.owner.data[@"busy"] boolValue];
         cell.accessoryView = edit;
         cell.isAccessibilityElement = NO;
+        return;
+    }
+    if (row[@"field"] && ![row[@"title"] length]) {
+        [self place:row[@"field"] in:cell];
         return;
     }
     if (row[@"field"]) {
@@ -861,6 +887,9 @@ static id Value(NSDictionary *data, NSString *key) {
     NSDictionary *row = [self rowAt:path];
     BOOL value = [row[@"value"] boolValue];
     NSString *identifier = value ? @"settings-value" : @"settings-row";
+    // its field stays in the cell, so no other row takes the cell
+    if (row[@"field"] && ![row[@"title"] length])
+        identifier = @"settings-field";
     UITableViewCell *cell = [tableView
         dequeueReusableCellWithIdentifier:identifier];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:value

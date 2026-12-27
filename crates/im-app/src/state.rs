@@ -195,6 +195,9 @@ pub struct Notice {
     /// A terminal command or shortcut for the notice. Only the terminal
     /// view shows it; the GUI has a button for it.
     pub hint: Option<&'static str>,
+    /// An open sheet shows this error, so the GUI shows it at no other
+    /// place. The terminal has one place for each error.
+    pub in_sheet: bool,
 }
 
 pub struct Matches {
@@ -942,7 +945,9 @@ impl AppState {
                     Some((chat.id.clone(), member.clone(), maker.clone()));
                 if asked != this {
                     state.remove_asked = this;
-                    state.fail(crate::recovery::unproved_text(maker));
+                    state.fail_in_sheet(crate::recovery::unproved_text(
+                        maker,
+                    ));
                     state.hint(REMOVE_HINT);
                     return None;
                 }
@@ -1356,8 +1361,12 @@ impl AppState {
 
     fn say(&mut self, text: impl Into<String>) {
         self.notice_chat = None;
-        self.notice =
-            Some(Notice { text: text.into(), error: false, hint: None });
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: false,
+            hint: None,
+            in_sheet: false,
+        });
     }
 
     fn selected_creation_server(
@@ -1525,8 +1534,20 @@ impl AppState {
 
     fn fail(&mut self, text: impl Into<String>) {
         self.notice_chat = None;
-        self.notice =
-            Some(Notice { text: text.into(), error: true, hint: None });
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: true,
+            hint: None,
+            in_sheet: false,
+        });
+    }
+
+    /// An error that the open sheet shows by itself.
+    fn fail_in_sheet(&mut self, text: impl Into<String>) {
+        self.fail(text);
+        if let Some(notice) = self.notice.as_mut() {
+            notice.in_sheet = true;
+        }
     }
 
     /// The terminal command that goes with the notice.
@@ -1873,6 +1894,9 @@ impl AppState {
                     state.link_error = Some(message);
                 }
                 self.apply_current(Event::Failed(false, message));
+                if let Some(notice) = self.notice.as_mut() {
+                    notice.in_sheet = true;
+                }
             }
             Event::LinkCode(view, _, snapshot) => {
                 self.adopt(snapshot);
@@ -2264,14 +2288,21 @@ impl AppState {
                 self.roots_error = Some(problem.to_owned());
                 // an open form takes input again
                 self.action_failures += 1;
-                self.fail(problem);
+                let form = |view: &ViewState| {
+                    matches!(view.panel, Panel::OldWords)
+                };
+                if self.views.values().any(form) {
+                    self.fail_in_sheet(problem);
+                } else {
+                    self.fail(problem);
+                }
             }
             Event::RestoreFailed(problem) => {
                 self.restoring = false;
                 self.restore_error = Some(problem);
                 // an open form takes input again
                 self.action_failures += 1;
-                self.fail(problem);
+                self.fail_in_sheet(problem);
             }
         }
     }
@@ -3141,7 +3172,7 @@ impl AppState {
                     // the error has the place of a word, never the word
                     Err(error) => {
                         self.roots_error = Some(error.to_string());
-                        self.fail(error.to_string());
+                        self.fail_in_sheet(error.to_string());
                     }
                 }
             }
@@ -3180,7 +3211,7 @@ impl AppState {
                 };
                 if !form.check(&text) {
                     self.key_form = Some(form);
-                    self.fail(crate::recovery::WRONG_WORDS);
+                    self.fail_in_sheet(crate::recovery::WRONG_WORDS);
                     return Vec::new();
                 }
                 self.cur_mut().panel = Panel::None;

@@ -193,7 +193,7 @@ impl App {
 
     fn notice(&mut self, text: String, error: bool) {
         self.session.state.notice =
-            Some(Notice { text, error, hint: None });
+            Some(Notice { text, error, hint: None, in_sheet: false });
     }
 
     fn perform(&mut self, action: Action) {
@@ -655,7 +655,12 @@ impl App {
             return;
         }
         let notice = |text: &str, error, hint| {
-            Some(Notice { text: text.to_owned(), error, hint })
+            Some(Notice {
+                text: text.to_owned(),
+                error,
+                hint,
+                in_sheet: false,
+            })
         };
         let (old, new) = (&self.backup, &state.backup);
         if let Some(problem) = new.problem.filter(|_| old != new) {

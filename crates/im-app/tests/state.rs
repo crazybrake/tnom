@@ -501,6 +501,38 @@ fn a_returning_chat_says_what_its_deletion_ends() {
     assert!(text.contains("tnom does not return to it"), "{text}");
 }
 
+/// An error that a sheet shows must not show again behind it.
+#[test]
+fn the_error_of_a_sheet_belongs_to_it() {
+    let in_sheet =
+        |state: &AppState| state.notice.as_ref().map(|n| n.in_sheet);
+    let mut state = without_words();
+    state.dispatch(Action::StartTakeRoots);
+    state.dispatch(Action::TakeRoots(secret("abandon zoo")));
+    assert_eq!(in_sheet(&state), Some(true));
+    state.apply(Event::RootsTaken(Err("other words")));
+    assert_eq!(in_sheet(&state), Some(true));
+    // with no form on the screen the person must still see it
+    state.dispatch(Action::ClosePanel);
+    state.apply(Event::RootsTaken(Err("other words")));
+    assert_eq!(in_sheet(&state), Some(false));
+    let mut state = open(vec![chat("a", "bob")]);
+    state.dispatch(Action::StartRecoveryKey);
+    state.dispatch(Action::RecoveryWords(secret("one two three")));
+    assert_eq!(in_sheet(&state), Some(true));
+    let view = ViewId::MAIN;
+    state.apply(Event::LinkFailed(view, "Wrong password"));
+    assert_eq!(in_sheet(&state), Some(true));
+    state.apply(Event::Failed(false, "Quota here"));
+    assert_eq!(in_sheet(&state), Some(false));
+    let mut team = group(Role::Owner, Rights::ALL);
+    team.unproved = Some("Dave".into());
+    let id = team.members[1].id.clone();
+    let mut state = open(vec![team]);
+    state.dispatch(Action::RemoveMember(id));
+    assert_eq!(in_sheet(&state), Some(true));
+}
+
 /// The form of the words covers the place of the notices.
 #[test]
 fn the_form_of_the_old_words_has_its_own_error() {

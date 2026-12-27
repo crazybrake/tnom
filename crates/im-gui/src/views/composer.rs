@@ -82,6 +82,8 @@ pub struct ComposerView {
     pub(super) read_only: bool,
     pub(crate) native: crate::model::native_input::NativeDocument,
     native_sent: Option<u64>,
+    /// A sheet covers the field: `Shell::guard_composer` keeps it.
+    pub(super) behind_sheet: bool,
     /// The last error notice of the state, until the next edit.
     notice: Option<String>,
     seen_notice: Option<String>,
@@ -141,6 +143,7 @@ impl ComposerView {
             read_only: false,
             native: Default::default(),
             native_sent: None,
+            behind_sheet: false,
             notice: None,
             seen_notice: None,
             _subscriptions: subscriptions,
@@ -387,7 +390,8 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only
+        if self.behind_sheet
+            || self.read_only
             || self.leave_pending(cx)
             || self.code_warning(cx).is_some()
         {
@@ -567,7 +571,7 @@ pub(crate) fn error_notice(
 ) -> Option<String> {
     state
         .notice_of(view)
-        .filter(|notice| notice.error)
+        .filter(|notice| notice.error && !notice.in_sheet)
         .map(|notice| notice.text.clone())
 }
 

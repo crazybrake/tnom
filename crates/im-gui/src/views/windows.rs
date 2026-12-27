@@ -114,6 +114,7 @@ pub fn chat_gone(bridge: &Entity<Bridge>, cx: &mut App) {
             text: "The chat is gone, so its window closed".to_owned(),
             error: false,
             hint: None,
+            in_sheet: false,
         });
         cx.notify();
     });

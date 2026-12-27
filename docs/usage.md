@@ -178,6 +178,7 @@ whose chat is gone closes.
 | --- | --- |
 | Tab, Shift-Tab | move between list, header, feed, and composer |
 | Esc | close the top layer: menu, sheet, search, info; then the list |
+| Enter | in a sheet with only a Close button: close it; it answers no question of a sheet, and the message field behind a sheet gets no key |
 | Left | back to the list, when the composer is empty |
 | Up, Down, Home, End, Enter | in the list: move and open |
 | a letter | in the list: start the chat search |

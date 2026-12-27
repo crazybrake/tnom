@@ -12,5 +12,7 @@ bool im_ios_settings_old_words(uint64_t token, const uint8_t *input,
 // lost primary, and the guide of a restore. The texts come from Rust.
 @interface ImBackupPage : ImSettingsDevicesPage
 - (void)submitWords;
+// Speaks an error with VoiceOver.
+- (void)announce:(NSString *)text;
 - (void)finishShare:(BOOL)sent;
 @end

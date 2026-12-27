@@ -1668,6 +1668,61 @@ mod tests {
         });
     }
 
+    /// A forced close leaves no yes for the next plain alert.
+    #[gpui::test]
+    fn a_closed_participant_screen_ends_its_question(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::fixtures::{group, member, state};
+        use im_app::action::Action;
+        cx.update(gpui_component::init);
+        cx.update(|cx| cx.set_global(crate::mobile::Mobile::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = cx.new(|_| {
+            let mut b = Bridge::new(dir.path().join("p"), false).unwrap();
+            let mut chat = group("g", "Team", im_core::group::Rights::ALL);
+            chat.members.push(member(2, "Amy"));
+            chat.unproved = Some("Dave".into());
+            b.session.state = state(vec![chat]);
+            b.session.state.dispatch(Action::SelectChat("g".into()));
+            b
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            Root::new(
+                bridge.clone(),
+                Arc::new(FakePlatform::new()),
+                window,
+                cx,
+            )
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.simulate_resize(gpui::size(gpui::px(390.), gpui::px(900.)));
+        root.update_in(cx, |r, window, cx| {
+            r.chats
+                .as_ref()
+                .unwrap()
+                .update(cx, |s, cx| s.show_info(window, cx))
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("member-0").unwrap().center();
+        let asked = |cx: &gpui::App| {
+            let state = &bridge.read(cx).session.state;
+            assert!(!state.action_pending());
+            state.removal_question(im_app::view::ViewId::MAIN).is_some()
+        };
+        root.update_in(cx, |r, window, cx| {
+            for _ in 0..2 {
+                let source = r.phone_message_menu(at, window, cx).unwrap();
+                let token =
+                    r.phone_participant_open(source.token, window, cx);
+                assert!(r.phone_participant_action(token, 8, "", cx));
+                assert!(asked(cx), "the first press asks each time");
+                r.phone_participant_close(token, window, cx);
+                assert!(!asked(cx));
+            }
+        });
+    }
+
     #[gpui::test]
     fn participant_screen_info_return_restores_source_focus(
         cx: &mut TestAppContext,

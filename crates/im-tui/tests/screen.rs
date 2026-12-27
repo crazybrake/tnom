@@ -247,6 +247,7 @@ fn a_notice_is_on_the_bottom_line() {
         text: "No matches".into(),
         error: true,
         hint: None,
+        in_sheet: false,
     });
     let lines = screen(80, 12, &state, &mut ui);
     assert!(lines.last().unwrap().contains("No matches"));
@@ -498,6 +499,7 @@ fn form_shows_a_failure_notice() {
         text: "Unlock or setup failed".into(),
         error: true,
         hint: None,
+        in_sheet: false,
     });
     let mut ui = im_tui::view::UiState::new(true);
     ui.form = Some(im_tui::setup::Wizard::new(false));
@@ -1299,6 +1301,7 @@ fn a_notice_with_a_hint_shows_the_command() {
         text: "bee-dog asks for access to the server".into(),
         error: false,
         hint: Some(im_app::state::ACCESS_HINT),
+        in_sheet: false,
     });
     let lines = screen(100, 12, &state, &mut ui);
     let last = lines.last().unwrap();
@@ -1787,6 +1790,7 @@ fn the_way_to_remove_is_never_cut() {
             text: im_app::recovery::unproved_text(&"Dave ".repeat(9)),
             error: true,
             hint: Some(hint),
+            in_sheet: false,
         });
         let text = words_of(&screen(width, 12, &state, &mut ui));
         assert!(text.contains(hint), "{width}: {text}");
@@ -1818,6 +1822,7 @@ fn a_long_notice_shows_in_full() {
         text: long.clone(),
         error: true,
         hint: Some("/remove again removes the member anyway"),
+        in_sheet: false,
     });
     let text = words_of(&screen(80, 24, &state, &mut ui));
     assert!(text.contains(&long), "{text}");

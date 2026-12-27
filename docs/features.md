@@ -2287,8 +2287,20 @@ protocol, stored state, or live acceptance marks.
   `testLostWordsNameTheLossBeforeANewKey` (`SettingsContractTests.m`),
   `testUnprovedRemovalAsksASecondTime` (`ParticipantUITests.m`),
   `the_guide_fits_and_scrolls`, `the_request_for_the_words_stays`
-  (`im-tui/tests/screen.rs`). the screens of the Mac and the iPhone are
-  open.
+  (`im-tui/tests/screen.rs`),
+  `a_closed_participant_screen_ends_its_question` (`views/root.rs`),
+  `testAWrongEntryIsSpoken` (`SettingsContractTests.m`).
+- keys under a sheet of the Mac: `Shell::guard_composer`
+  (`views/shell_keys.rs`). while a `Layer::Dialog` is open, the composer
+  behind it loses the focus to `sheet_focus` and gets no key and no paste,
+  and `ComposerView::enter` sends nothing; the focus comes back after the
+  sheet. Enter closes a sheet that only informs (`only_informs`: Status,
+  the guide of a restore), and answers no question. a sheet with a field of
+  its own keeps its Enter. an error that a sheet shows has
+  `Notice.in_sheet`, so Info and the composer do not show it
+  (`fail_in_sheet` in `im-app/src/state.rs`). tests: `dialog_tests` in
+  `views/shell_keys.rs`, `the_error_of_a_sheet_belongs_to_it`
+  (`im-app/tests/state.rs`).
 - return of a person, the work of a member: `client/return_record.rs`
   (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
   `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,

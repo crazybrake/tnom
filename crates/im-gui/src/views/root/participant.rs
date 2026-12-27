@@ -480,6 +480,11 @@ impl Root {
                 ))
             .then_some(Action::ClosePanel)
         });
+        // with no question left, the next plain alert is a first press
+        let cancel = cancel.or_else(|| {
+            let question = state.removal_question(target.view);
+            question.map(|_| Action::ClosePanel)
+        });
         if let Some(action) = cancel {
             crate::views::perform_in(
                 &self.bridge,

@@ -3,6 +3,8 @@
 static const NSUInteger WordCount = 24;
 
 @interface ImBackupPage ()
+// The last error that VoiceOver spoke; a new entry clears it.
+@property(nonatomic, copy) NSString *spoken;
 @property(nonatomic, strong) UITextField *words;
 @property(nonatomic, strong) UIImageView *wordsImage;
 @property(nonatomic) BOOL done;
@@ -254,6 +256,10 @@ static const NSUInteger WordCount = 24;
     [self clearSensitiveContent];
     [self.owner replaceDevicePage:@"backup-check"];
 }
+- (void)announce:(NSString *)text {
+    UIAccessibilityPostNotification(
+        UIAccessibilityAnnouncementNotification, text);
+}
 - (void)submitWords {
     if (self.done) return;
     BOOL old = [self.kind isEqual:@"backup-old"];
@@ -266,11 +272,14 @@ static const NSUInteger WordCount = 24;
         : im_ios_settings_recovery(self.owner.token, data.bytes,
             data.length);
     [data resetBytesInRange:NSMakeRange(0, data.length)];
+    self.spoken = nil;
     // of 24 words one can be wrong: they stay for a change
     if (!old || taken) self.words.text = @"";
     self.done = taken && !old;
     [self.words.undoManager removeAllActions];
     [self.owner poll];
+    // the same error again changes no data, so it brings no refresh
+    [self speakError];
     if (!self.done) return;
     [self.view endEditing:YES];
     [self.navigationController popViewControllerAnimated:
@@ -304,9 +313,16 @@ static const NSUInteger WordCount = 24;
     [self.navigationController popViewControllerAnimated:
         !UIAccessibilityIsReduceMotionEnabled()];
 }
+- (void)speakError {
+    if (![self.kind isEqual:@"backup-old"]) return;
+    NSString *wrong = [self state:@"roots_error"];
+    if (wrong && ![wrong isEqual:self.spoken]) [self announce:wrong];
+    self.spoken = wrong;
+}
 - (void)refresh {
     [super refresh];
     [self closeOldWords];
+    [self speakError];
     if (!self.sharing) return;
     if ([self state:@"failed"]) { self.sharing = NO; return; }
     NSString *file = [self state:@"file"];

@@ -2042,8 +2042,8 @@ group.
 part 1 is implemented on `feat/backup-1` (live check open): a recovery key,
 an archive file, and the history only to read
 ([usage](usage.md#backup-and-restore)). part 2, the return of the person
-into the chats, works in the core and in the terminal; the screens of the
-Mac and the iPhone are open; the
+into the chats, works in the core and shows in all three clients (live
+check open); the
 [design](superpowers/specs/2026-12-25-profile-backup-design.md) is the
 current text and replaces the points below where they differ.
 

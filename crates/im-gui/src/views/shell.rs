@@ -64,6 +64,8 @@ pub struct Shell {
     place: Option<WindowPlace>,
     pub(crate) header_focus: FocusHandle,
     pub(crate) status_focus: FocusHandle,
+    /// Takes the keys of the composer while a sheet covers it.
+    pub(super) sheet_focus: FocusHandle,
     pub(super) header_menu_bounds:
         std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     pub(super) header_menus:
@@ -374,6 +376,7 @@ impl Shell {
             place: None,
             header_focus: cx.focus_handle(),
             status_focus: cx.focus_handle(),
+            sheet_focus: cx.focus_handle(),
             header_menu_bounds: Default::default(),
             header_menus: Default::default(),
             menu: None,
@@ -1223,6 +1226,7 @@ impl Render for Shell {
                 this.focus_default(window, cx)
             });
         }
+        self.guard_composer(window, cx);
         let theme = cx.theme();
         let background = super::appearance::surface(
             &self.bridge.read(cx).session.state.appearance,
@@ -1270,6 +1274,9 @@ impl Render for Shell {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.drop_border()),
+            )
+            .child(
+                div().absolute().size_0().track_focus(&self.sheet_focus),
             );
         if phone
             && (opening

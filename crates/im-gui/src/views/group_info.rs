@@ -598,7 +598,6 @@ impl InfoPanel {
                 perform_in(&bridge, view, action, cx);
                 if self.removal_question(&member, cx).is_some() {
                     // nobody left: the sheet asks one more time
-                    perform_in(&bridge, view, Action::DismissNotice, cx);
                     self.group.remove = Some(member);
                 } else {
                     // the member goes, and its sheet with it.
@@ -628,9 +627,7 @@ impl InfoPanel {
         let (bridge, view) = (self.bridge().clone(), self.view());
         let state = &bridge.read(cx).session.state;
         if state.removal_question(view).is_some() {
-            for action in [Action::ClosePanel, Action::DismissNotice] {
-                perform_in(&bridge, view, action, cx);
-            }
+            perform_in(&bridge, view, Action::ClosePanel, cx);
         }
     }
 

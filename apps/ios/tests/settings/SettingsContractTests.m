@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import <objc/runtime.h>
 #import "../../native/Settings.h"
 #import "../../native/LimitedField.h"
 #import "../../native/Backup.h"
@@ -174,6 +175,38 @@ void FixtureReset(void);
     ImSettingsPage *back = (id)fixtureNavigation.topViewController;
     XCTAssertEqualObjects(back.kind, @"backup");
     XCTAssertFalse([[self texts] containsObject:@"Type the words"]);
+}
+- (void)testTheWordsFieldStartsWhereTheTextStarts {
+    ImBackupPage *page = [self openOldWords];
+    UITextField *field = [self fieldOf:page];
+    field.text = @"one";
+    [page.view layoutIfNeeded];
+    CGRect text = [field convertRect:[field textRectForBounds:field.bounds]
+        toView:page.view];
+    UITableViewCell *first = [page.tableView cellForRowAtIndexPath:
+        [NSIndexPath indexPathForRow:0 inSection:0]];
+    CGRect label = [first.textLabel convertRect:first.textLabel.bounds
+        toView:page.view];
+    XCTAssertGreaterThan(CGRectGetWidth(text), 200);
+    XCTAssertEqualWithAccuracy(CGRectGetMinX(text),
+        CGRectGetMinX(label), 1);
+}
+- (void)testAWrongEntryIsSpoken {
+    ImBackupPage *page = [self openOldWords];
+    NSMutableArray *spoken = [NSMutableArray new];
+    Method method = class_getInstanceMethod(ImBackupPage.class,
+        @selector(announce:));
+    IMP old = method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(
+        ^(id me, NSString *text) { [spoken addObject:text]; }));
+    [self fieldOf:page].text = @"other words"; [page submitWords];
+    [fixtureSettings poll];
+    XCTAssertEqualObjects(spoken, @[@"Wrong word"]);
+    // the same error of the next entry is news too
+    [page submitWords]; [fixtureSettings poll];
+    method_setImplementation(method, old);
+    NSArray *twice = @[@"Wrong word", @"Wrong word"];
+    XCTAssertEqualObjects(spoken, twice);
 }
 - (void)testLeavingTheOldWordsClearsThem {
     ImBackupPage *page = [self openOldWords];

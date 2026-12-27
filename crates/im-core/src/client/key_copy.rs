@@ -7,7 +7,7 @@ use super::gateway::GatewayId;
 use super::state::{Chat, State};
 use super::transfer::transferable;
 use crate::backup::{BackupKeys, FileError, Secret32};
-use crate::chat_crypto::raw_private;
+use crate::chat_crypto::{keep_signer, raw_private, root_signer};
 use crate::group::{load_signer, GroupKind, LogRef, MemberId};
 use anyhow::{anyhow, Result};
 use chacha20poly1305::aead::{Aead, Payload};
@@ -85,7 +85,37 @@ pub(super) fn copied_chats(state: &State) -> impl Iterator<Item = &Chat> {
     state.chats.iter().filter(|chat| !chat.saved && transferable(chat))
 }
 
+/// The number of chats whose root is not on this device: they stay out
+/// of each copy that it makes, and it can add no device to them.
+pub(super) fn without_root(conn: &Connection, state: &State) -> usize {
+    let missing = |chat: &&Chat| root_key(conn, &chat.own).is_none();
+    copied_chats(state).filter(missing).count()
+}
+
 impl KeyCopy {
+    /// Stores the root of each chat of this profile that the copy has.
+    /// It gives the number of these chats.
+    pub fn keep_roots(
+        &self,
+        conn: &Connection,
+        state: &State,
+    ) -> Result<usize> {
+        let mut count = 0;
+        for one in &self.chats {
+            let root = one.public_root();
+            let gid = Some(one.gid.data());
+            let here = state.chats.iter().any(|chat| {
+                chat.own == root && chat.group.as_deref() == gid
+            });
+            if here {
+                let signer = root_signer(one.root.bytes(), &root)?;
+                keep_signer(conn, &signer)?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     /// The copy of this moment. A chat whose root is not on this device
     /// stays out.
     pub fn of(conn: &Connection, state: &State) -> Result<Self> {

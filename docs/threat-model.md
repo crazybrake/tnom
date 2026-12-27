@@ -238,6 +238,13 @@ authenticity in that case.
 - limit: a removal that the person asks for changes the tokens at once,
   also in a group with no such proof. in a false group it shuts the real
   members out.
+- control: an old device that a return put out sends nothing in the chat
+  and does not ask for a new return, so two devices do not fight for the
+  place. a commit that it sends before it reads the return is of an epoch
+  that is over, and each member skips it.
+- limit: an old device that holds the manage token and started new tokens
+  before the return can still send them before it reads the return. the
+  others then need new tokens or an invitation.
 - limit: there is no limit on the returns of one person. who has the root
   key and the write token can make a return about each 10 seconds; each one
   costs the members a commit, a line in the chat, and a token change, and
@@ -605,8 +612,11 @@ defines the selected architecture. no push implementation is present yet.
   group reader or an older device of a person with no `return-v1` stops
   reading a chat at a device link of version 2; a message sent in a chat
   between the loss and the return of a device is not readable by it; a
-  removed primary leaves the new primary with no roots until the recovery
-  key (backlog).
+  removed primary leaves the new primary with no roots until the person
+  types the words of the recovery key there (`take_roots`). then this
+  device holds the roots and the key that opens the copy, as each primary.
+  with no words, a new recovery key needs a consent to the loss, as it
+  drops the only copy of the old roots.
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,
   `a_peer_manager_rotates_after_a_device_removal`,

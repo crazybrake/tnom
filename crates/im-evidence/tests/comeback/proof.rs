@@ -6,7 +6,7 @@ use super::lies::{
 };
 use super::repeat::{append, requests};
 use super::*;
-use crate::Four;
+use crate::{four, Four};
 use im_core::client::{FalseAnswer, Problem};
 use im_wire::Blob;
 
@@ -154,4 +154,105 @@ fn a_new_file_keeps_the_manage_token_of_an_unproved_group() -> Result<()> {
     sync_all(&mut [&mut dave, &mut third, &mut carol])?;
     assert_eq!(fixture.rotations(), 1);
     both_talk((&mut dave, &ids[3]), (&mut third, &id))
+}
+
+#[test]
+fn a_group_is_unproved_until_a_second_person_writes() -> Result<()> {
+    wait(0);
+    // alice is a plain member, or the only manager
+    for manages in [false, true] {
+        let fixture = Fixture::new()?;
+        let four = four(&fixture)?;
+        let Four { alice, mut bob, mut carol, dave, mut ids } = four;
+        let (lost, mut maker, name) = if manages {
+            (alice, bob, "a")
+        } else {
+            ids.swap(0, 1);
+            bob.sync()?;
+            (bob, alice, "b")
+        };
+        drop((lost, dave));
+        fixture.register(name)?;
+        let mut lost = fixture.reopen(name)?;
+        lost.set_recovery_key(&words(7))?;
+        let file = file_of(&lost)?;
+        let id = view(&lost, &ids[0])?.id;
+        let mine = lost.root_of_chat(&id)?;
+        drop(lost);
+        maker.set_own_name(ids[1].clone(), Some("Maker"))?;
+        sync_all(&mut [&mut maker, &mut carol])?;
+        let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
+        assert_eq!(named_chat(&back, "Team")?.unproved, None, "waits");
+        back.sync()?;
+        maker.sync()?;
+        back.sync()?;
+        let shown = |client: &Client| -> Result<Option<String>> {
+            Ok(named_chat(client, "Team")?.unproved)
+        };
+        let of_maker = {
+            let chat = named_chat(&back, "Team")?;
+            let mut all = chat.members.iter();
+            let maker =
+                all.find(|one| one.own_name.as_deref() == Some("Maker"));
+            maker.expect("the maker").name.clone()
+        };
+        let maker_name = Some(of_maker);
+        assert_eq!(shown(&back)?, maker_name);
+        maker.send(ids[1].clone(), "all is well")?;
+        maker.sync()?;
+        back.sync()?;
+        assert_eq!(said(&named_chat(&back, "Team")?), ["all is well"]);
+        assert_eq!(shown(&back)?, maker_name);
+        drop(back);
+        let mut back = fixture.reopen("new")?;
+        assert_eq!(shown(&back)?, maker_name);
+        carol.sync()?;
+        carol.send(ids[2].clone(), "welcome back")?;
+        carol.sync()?;
+        back.sync()?;
+        assert_eq!(shown(&back)?, None);
+        drop(back);
+        let mut back = fixture.reopen("new")?;
+        assert_eq!(shown(&back)?, None);
+        // nobody else sees something of it
+        sync_all(&mut [&mut back, &mut maker, &mut carol])?;
+        assert_eq!(view(&carol, &ids[2])?.unproved, None);
+        assert!(view(&maker, &ids[1])?.unproved.is_none());
+        assert!(
+            back.root_of_chat(&named_chat(&back, "Team")?.id)? == mine
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_false_group_that_is_lost_shows_no_maker() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (mut back, liar) = in_a_false_group(&fixture, FalseAnswer::Pair)?;
+    let Liar { mut carol, ids, .. } = liar;
+    assert!(named_chat(&back, "Team")?.unproved.is_some());
+    three_texts(&mut carol, &ids[2])?;
+    back.sync()?;
+    let chat = named_chat(&back, "Team")?;
+    assert_eq!(chat.returning, Some(ReturnState::Waiting));
+    assert_eq!(chat.unproved, None, "it says that it comes back");
+    Ok(())
+}
+
+#[test]
+fn a_chat_of_two_persons_needs_no_proof() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Pair { mut alice, mut bob, .. } = pair(&fixture)?;
+    crate::group_of(&mut [&mut alice, &mut bob])?;
+    let file = file_of(&alice)?;
+    drop(alice);
+    let (mut back, _) = restored(&fixture, "new", &file, &words(7))?;
+    sync_all(&mut [&mut back, &mut bob])?;
+    assert_eq!(back.returning()?, 0);
+    for label in ["Bob", "Team"] {
+        assert_eq!(named_chat(&back, label)?.unproved, None, "{label}");
+    }
+    Ok(())
 }

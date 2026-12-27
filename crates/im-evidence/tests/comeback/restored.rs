@@ -14,6 +14,7 @@ use im_core::vault::Vault;
 mod access;
 mod full;
 mod lies;
+mod old_devices;
 mod proof;
 mod repeat;
 mod rivals;

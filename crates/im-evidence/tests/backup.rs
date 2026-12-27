@@ -422,7 +422,7 @@ fn a_device_goes_on_after_the_primary_is_lost() -> Result<()> {
     settle(&mut [&mut phone, &mut bob])?;
     let view = phone.backup_view()?;
     assert!(view.offer && view.key, "a removed device knows the key");
-    phone.set_recovery_key(&key(8))?;
+    phone.set_recovery_key_with_loss(&key(8))?;
     assert_eq!(held(&phone)?, Some((key(8).keys().id, true)));
     assert!(!phone.backup_view()?.offer);
     Ok(())

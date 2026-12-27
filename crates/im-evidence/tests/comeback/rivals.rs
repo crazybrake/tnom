@@ -7,7 +7,7 @@ use crate::common::devices::{link, settle};
 use im_core::client::{ClientProblem, Delivery, Problem};
 
 /// The problem that a refused action names.
-fn problem_of<T>(result: Result<T>) -> Option<Problem> {
+pub(super) fn problem_of<T>(result: Result<T>) -> Option<Problem> {
     let error = result.err()?;
     error.downcast_ref::<ClientProblem>().map(|problem| problem.0)
 }

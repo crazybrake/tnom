@@ -875,6 +875,7 @@ pub(super) fn replaced(
     }
     drop_sealed(state, index);
     drop_queued(state, index);
+    state.replaced_at.get_or_insert(now()?);
     super::comeback::give_up(conn, state, &gid)
 }
 
@@ -2680,6 +2681,7 @@ pub(super) mod tests {
             last_chat: None,
             code_warning: true,
             returning: Vec::new(),
+            replaced_at: None,
             own: Some(own),
         }
     }

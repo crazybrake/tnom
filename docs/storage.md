@@ -268,6 +268,13 @@ primary makes a new one at once, so its first file has it. another own
 device gets the archive key first; its files have no `keys` part until the
 new copy comes.
 
+a device that removed a lost primary is the primary, but it has no key of
+the roots and no root of the old chats. it makes no copy and keeps the last
+one, which stays in its files. with the words it opens this copy, stores
+the roots of the chats that it has, and makes the next copy itself. a new
+recovery key is refused while a chat has no root here, or, with the consent
+of the person, it replaces the copy with one that has fewer chats.
+
 ### the restored chats
 
 the chats of an earlier backup are in the vault under `restored/`
@@ -332,7 +339,8 @@ chat stays.
 `Chat.replaced` (default: false) marks a chat into which the person came
 back on another device. such a chat is also `lost`, its entry in
 `State.returning` is gone, and only a new join of this device clears the
-mark.
+mark. `State.replaced_at` (default: none) is the time when this device
+first saw such a return in a chat; it stays.
 
 ### how the old entries move
 

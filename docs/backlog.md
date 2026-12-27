@@ -2215,9 +2215,12 @@ review of 2026-12-16).
 
 found while building the removal of a device (2026-12-04):
 
-- the recovery key (scenario B of the multi-device design): a device that
-  removed the primary becomes the primary with no roots, and cannot link a
-  new device.
+- a device that removed the primary gets the roots with the words of the
+  recovery key (`take_roots`). a chat that only the lost primary had is in
+  the copy, but not on this device: the client does not come back into it,
+  and the next copy does not have it. it could make a return
+  (`State.returning`) for such a chat, but it must not come back into a
+  chat that the person left.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
 - a removed device of a member with write but no manage keeps the write

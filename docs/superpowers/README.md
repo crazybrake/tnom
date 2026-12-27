@@ -26,10 +26,10 @@ server code from `ims1:` to `tnom:`, the backup of a profile (part 1 is
 implemented on `feat/backup-1` and waits for the live check and the merge;
 part 2, the return into the chats, is in work: the sealed copy of the keys
 is in each file, a member can bring a person back, and the restored client
-comes back by itself; the old devices and the screens are open), then the
-live checks of the owner, then the release steps; the order is in
-[release 0.1](../release.md), "blockers". an async client core is out of
-0.1. see
+comes back by itself, and a device that lives gets the root keys with the
+words; the screens are open), then the live checks of the owner, then the
+release steps; the order is in [release 0.1](../release.md), "blockers". an
+async client core is out of 0.1. see
 [the next stages](#the-next-stages).
 
 ## how a stage goes

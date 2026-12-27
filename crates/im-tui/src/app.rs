@@ -952,6 +952,7 @@ mod tests {
             peer_access: None,
             return_waits: Vec::new(),
             returning: None,
+            unproved: None,
             rights: im_core::group::Rights(0),
             admin_rights: im_core::group::Rights(0),
             history_differs: false,

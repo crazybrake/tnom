@@ -47,7 +47,9 @@ change. the state is of 2026-11-21. the file of each module is in the
   `apps/ios/native/Backup.m`. rules: the recovery key and its words never
   go to the vault, a log, or an error; the archive holds no key, token, or
   server address outside of the sealed copy; no device but the primary can
-  open the copy. tests: `im-evidence/tests/backup.rs`,
+  open the copy; a primary with no roots keeps the copy (`words_needed`,
+  `take_roots`, `set_recovery_key_with_loss`, `chats_without_root`; no
+  screen has them yet). tests: `im-evidence/tests/backup.rs`,
   `the_sample_archive_of_version_1_reads` (`samples.rs`),
   `a_cancelled_share_does_not_count_as_a_backup`, the unit tests of these
   modules, and the native Settings contract tests. format:
@@ -2201,25 +2203,27 @@ protocol, stored state, or live acceptance marks.
   (`state_of`, `comeback_at`, `is_due`, `read_answers`, `join`, `settle`,
   `judge`), `State.returning`, `restore` in `client/restore.rs`
   (`Restore`), `ChatView.returning` and `Client::returning` (no screen
-  shows them yet), `Problem::Replaced`, `GroupEvent::CameBack`. rules: one
-  chat stops no other; a request is stored before it is sent; at most 3 in
-  24 hours; the primary keeps the root at a rekey (`adopt::rekeyed`); the
-  return goes on after each stop; the next copy of the keys has each chat
-  that waits, with the newest tokens; the only manager of a group changes
-  the tokens after `Returning::proves`, and no other own device gets the
-  chat before that; `depart` waits while `holds_leave`, and a departing
-  chat makes no request; `can_open` in `chat_crypto/mod.rs` chooses the
-  records that count against a group, with the errors `OtherKeys` and
-  `PendingEpoch`; the count goes on until the proof; a copy and an archive
-  of a group with no proof keep the manage token and the members of the
-  opened ones (`known_manage`, `hidden`); `next_step` decides on the state
-  with no write. tests: the unit tests in `comeback/tests.rs`,
-  `im-evidence/tests/comeback/` (`start.rs` the restore, `full.rs` the
-  whole way, `repeat.rs` stops, weeks, and false answers with
-  `Client::false_answer`, `lies.rs` old records and false groups,
-  `proof.rs` the count until the proof, `rivals.rs` two restores of one
-  file, `access.rs` tokens, servers, and own devices), a part of the test
-  file `comeback.rs`.
+  shows them yet), `ChatView.unproved` (`comeback::maker`),
+  `Client::replaced`, `Problem::Replaced`, `GroupEvent::CameBack`. rules:
+  one chat stops no other; a request is stored before it is sent; at most 3
+  in 24 hours; the primary keeps the root at a rekey (`adopt::rekeyed`);
+  the return goes on after each stop; the next copy of the keys has each
+  chat that waits, with the newest tokens; the only manager of a group
+  changes the tokens after `Returning::proves`, and no other own device
+  gets the chat before that; `depart` waits while `holds_leave`, and a
+  departing chat makes no request; `can_open` in `chat_crypto/mod.rs`
+  chooses the records that count against a group, with the errors
+  `OtherKeys` and `PendingEpoch`; the count goes on until the proof; a copy
+  and an archive of a group with no proof keep the manage token and the
+  members of the opened ones (`known_manage`, `hidden`); `next_step`
+  decides on the state with no write. tests: the unit tests in
+  `comeback/tests.rs`, `im-evidence/tests/comeback/` (`start.rs` the
+  restore, `full.rs` the whole way, `repeat.rs` stops, weeks, and false
+  answers with `Client::false_answer`, `lies.rs` old records and false
+  groups, `proof.rs` the count until the proof and the name of the maker,
+  `old_devices.rs` old devices and a lost primary, `rivals.rs` two restores
+  of one file, `access.rs` tokens, servers, and own devices), a part of the
+  test file `comeback.rs`.
 - return of a person, the work of a member: `client/return_record.rs`
   (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
   `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,

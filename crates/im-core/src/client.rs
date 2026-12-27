@@ -508,6 +508,10 @@ pub struct ChatView {
     pub return_waits: Vec<String>,
     /// This client comes back into the chat with a restored backup.
     pub returning: Option<ReturnState>,
+    /// This client came back into a group, and no known person but the
+    /// maker of the welcome wrote since: the name of the maker, who can
+    /// have made a false group.
+    pub unproved: Option<String>,
 }
 
 /// One server of the profile, as the screens show it.
@@ -940,6 +944,7 @@ impl Client {
             last_chat: None,
             code_warning: true,
             returning: Vec::new(),
+            replaced_at: None,
             own: None,
         };
         let mut mailboxes = Mailboxes::new(connector);
@@ -1060,6 +1065,7 @@ impl Client {
             last_chat: None,
             code_warning: true,
             returning: Vec::new(),
+            replaced_at: None,
             own: None,
         }
     }
@@ -2480,6 +2486,8 @@ impl Client {
                     }),
                 return_waits: bring_back::waits(chat),
                 returning: waits,
+                unproved: comeback::maker(&state, chat)
+                    .map(|maker| names::shown(chat, maker)),
                 label: names::shown_label(chat),
                 setup,
                 verification,

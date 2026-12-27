@@ -588,6 +588,7 @@ mod tests {
             last_chat: None,
             code_warning: true,
             returning: Vec::new(),
+            replaced_at: None,
             own: Some(OwnDevices {
                 gid: Some(vec![9; 16]),
                 leaf: id(9),

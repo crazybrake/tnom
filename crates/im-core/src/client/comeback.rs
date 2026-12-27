@@ -333,11 +333,20 @@ pub(super) fn can_come_back(state: &State, gid: &[u8]) -> bool {
 pub(super) fn unproved(state: &State, index: usize) -> bool {
     let chat = &state.chats[index];
     let gid = chat.group.as_deref();
-    state.returning.iter().any(|one| {
-        let open =
-            if one.joined { one.maker.is_some() } else { chat.lost };
-        open && gid == Some(one.gid.data())
-    })
+    let waits = || gid.is_some_and(|gid| waiting(state, gid).is_some());
+    maker(state, chat).is_some() || (chat.lost && waits())
+}
+
+/// The maker of the welcome of a live chat with no proof. It is what
+/// the person sees of `unproved`: a chat that is lost has its own state.
+pub(super) fn maker<'a>(
+    state: &'a State,
+    chat: &Chat,
+) -> Option<&'a MemberId> {
+    let gid = chat.group.as_deref();
+    let of_chat =
+        |one: &&Returning| one.joined && gid == Some(one.gid.data());
+    state.returning.iter().find(of_chat)?.maker.as_ref()
 }
 
 /// Whether a departing chat waits with its leave: the leave would go
@@ -422,6 +431,7 @@ pub(super) fn state_of(conn: &Connection, copy: KeyCopy) -> Result<State> {
         own: None,
         code_warning: true,
         returning: Vec::new(),
+        replaced_at: None,
     };
     let mut ids = Vec::new();
     for server in copy.servers {
@@ -890,6 +900,12 @@ impl Client {
             !one.joined && one.state == ReturnState::Waiting
         };
         Ok(state.returning.iter().filter(waits).count())
+    }
+
+    /// Whether the person came back on another device, so that this one
+    /// is an old one. The first chat that shows it is enough.
+    pub fn replaced(&self) -> Result<bool> {
+        Ok(self.state()?.replaced_at.is_some())
     }
 
     /// Goes on with the return into each chat. An error of one server or

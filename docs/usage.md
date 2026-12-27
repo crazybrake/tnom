@@ -613,7 +613,10 @@ words open. the format is in [storage.md](storage.md#archive-of-a-profile).
 each own device writes its own files with the same key. a new recovery key
 does not open the old files: keep the old words as long as you keep them.
 after you remove a device, make a new key, as the removed device knows the
-old one.
+old one. when the removed one was your main device, this version cannot
+make a new key on the device that took its place, if it has a chat from
+before: that device does not have the keys of these chats. its old key and
+its backups go on.
 
 to restore in the terminal, start a new profile with the file:
 `tnom -p new --restore ~/Backups/FILE.tnombackup`. it asks for a new

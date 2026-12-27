@@ -401,8 +401,8 @@ found on 2026-11-21:
    of each released profile and database, with tests that the new build
    opens them (the same idea as "protocol rules for the release" in the
    [backlog](backlog.md)).
-1. scenario 16: the return into the chats (part 2 of the backup) does not
-   exist yet.
+1. scenario 16: the return into the chats (part 2 of the backup) works in
+   the core, but no client has its screens yet.
 1. scenario 14: version 4 of the protocol has `hello`, named features, and
    the code `upgrade`, so a new feature can ask for an update. no test
    keeps the frames of a released client and checks that a new server takes

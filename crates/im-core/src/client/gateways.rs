@@ -545,6 +545,7 @@ mod tests {
             last_chat: None,
             code_warning: true,
             returning: Vec::new(),
+            replaced_at: None,
             own: None,
         }
     }

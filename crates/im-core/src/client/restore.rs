@@ -332,6 +332,7 @@ fn view(one: &RestoredChat, entries: &[History]) -> Result<ChatView> {
         peer_access: None,
         return_waits: Vec::new(),
         returning: None,
+        unproved: None,
     })
 }
 

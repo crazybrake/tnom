@@ -54,6 +54,10 @@ pub(super) struct State {
     /// back.
     #[serde(default)]
     pub returning: Vec<Returning>,
+    /// When this device first saw that the person came back on another
+    /// one.
+    #[serde(default)]
+    pub replaced_at: Option<u64>,
 }
 
 fn warning_on() -> bool {
@@ -81,6 +85,8 @@ struct StoredState {
     code_warning: bool,
     #[serde(default)]
     returning: Vec<Returning>,
+    #[serde(default)]
+    replaced_at: Option<u64>,
 }
 
 impl From<StoredState> for State {
@@ -99,6 +105,7 @@ impl From<StoredState> for State {
             own: old.own,
             code_warning: old.code_warning,
             returning: old.returning,
+            replaced_at: old.replaced_at,
         };
         state.close_old_joins();
         for chat in &mut state.chats {
@@ -2063,6 +2070,7 @@ mod tests {
             own: None,
             code_warning: true,
             returning: Vec::new(),
+            replaced_at: None,
         };
         let mut json = serde_json::to_value(&state).unwrap();
         json["chats"] = serde_json::json!([value]);

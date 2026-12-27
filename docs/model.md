@@ -160,10 +160,11 @@ and the restored chat goes.
 
 ## what does not exist yet
 
-- the screens of the return and of a lost primary: the client library does
-  both, but no client asks for the old words on a device that lives, or
-  shows the state of a return. until the words came, such a primary cannot
-  link a new device or make a new recovery key (`DeviceProblem::NoRoots`).
+- the Mac and iPhone screens of the return and of a lost primary: only the
+  terminal asks for the old words on a device that lives and shows the
+  state of a return. until the words came, such a primary cannot link a new
+  device (`DeviceProblem::NoRoots`), and a new recovery key needs a consent
+  to the loss.
 - a join of a new device to a chat with no work of the primary (for example
   an MLS external commit): today the primary must run each step of the
   move.

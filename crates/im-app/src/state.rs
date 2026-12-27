@@ -110,6 +110,14 @@ pub enum Panel {
     RemovePassword,
     /// The words of a new recovery key, then the three asked ones.
     RecoveryKey,
+    /// An input for the words of the recovery key of a lost primary.
+    OldWords,
+    /// The question before a new recovery key that loses so many chats.
+    KeyLoss(usize),
+    /// The state of the backups.
+    Backup,
+    /// `recovery::RETURN_GUIDE`, or one line with no keys.
+    ReturnGuide,
 }
 
 /// One backup file on its way to the share sheet.
@@ -131,6 +139,8 @@ impl Panel {
                 | Self::LinkPassword
                 | Self::RemovePassword
                 | Self::RecoveryKey
+                | Self::OldWords
+                | Self::KeyLoss(_)
         )
     }
 }
@@ -147,6 +157,8 @@ pub const STATUS_HINT: &str = "/status";
 /// The terminal commands that answer an ask or an offer.
 pub const ACCESS_HINT: &str = "/access accept or /access refuse";
 pub const REFUSE_HINT: &str = "/access refuse";
+const NEW_PROFILE_ONLY: &str = "Restore works in a new profile only";
+const REMOVE_HINT: &str = "/remove again removes the member anyway";
 /// The terminal command that goes from the restored chats to a server.
 const SETUP_HINT: &str = "/setup";
 const SETUP_FIRST: &str = "Set up a server first";
@@ -156,6 +168,9 @@ pub const ONLY_TO_READ: &str =
 const LEAVE_RESTORED: &str =
     "/leave again deletes these old messages from this device. The \
      backup file stays.";
+const LEAVE_RETURNING: &str =
+    "/leave again deletes these old messages from this device, and tnom \
+     does not return to this chat. The backup file stays.";
 /// The question before a restored chat goes, in a window.
 pub const RESTORED_GOES: &str =
     "The old messages of this chat go from this device. The backup file \
@@ -237,6 +252,9 @@ pub struct AppState {
     pub backup: im_core::client::BackupView,
     /// The backup file that the person sends.
     pub backup_file: BackupFile,
+    /// The person asked for a restore in this run: its answer opens the
+    /// guide.
+    restoring: bool,
     /// Why the last restore did not work, until the client takes it.
     pub restore_error: Option<&'static str>,
     /// The new recovery key while `Panel::RecoveryKey` is open.
@@ -267,6 +285,8 @@ pub struct AppState {
     main_chat_visible: bool,
     /// A direct chat that a first /leave asked about.
     leave_asked: Option<ChatId>,
+    /// A removal in a group with no proof that a first try asked about.
+    remove_asked: Option<(ChatId, MemberId)>,
     leaving: BTreeSet<ChatId>,
     left_chat_views: BTreeSet<ViewId>,
     /// A chat whose leave could not reach its server: the question of a
@@ -336,6 +356,7 @@ fn reads(action: &Action) -> bool {
             | Action::EditDraft(_)
             | Action::MarkRead
             | Action::ShowSetup
+            | Action::ShowGuide
             | Action::Leave { .. }
     )
 }
@@ -418,6 +439,8 @@ impl AppState {
             bridges: Bridges::Off,
             backup: Default::default(),
             key_form: None,
+            restoring: false,
+            remove_asked: None,
             backup_file: BackupFile::None,
             restore_error: None,
             path,
@@ -589,6 +612,24 @@ impl AppState {
         self.drop_unseen_words();
     }
 
+    /// Asks before a new key that loses chats.
+    fn ask_loss(&mut self) {
+        let chats = self.backup.without_root;
+        self.cur_mut().panel = Panel::KeyLoss(chats);
+    }
+
+    /// Shows the words of a new recovery key. `loss`: the person
+    /// accepted that the new files cannot bring back some chats.
+    fn new_key(&mut self, loss: bool) {
+        match crate::recovery::KeyForm::new() {
+            Ok(form) => {
+                self.key_form = Some(form.with_loss(loss));
+                self.cur_mut().panel = Panel::RecoveryKey;
+            }
+            Err(_) => self.fail("No recovery key could be made"),
+        }
+    }
+
     // the words go when their form closes
     fn drop_unseen_words(&mut self) {
         let open =
@@ -698,6 +739,26 @@ impl AppState {
         commands
     }
 
+    /// Why nobody can write in the active chat, if this client is at
+    /// fault.
+    pub fn closed_text(&self) -> Option<&'static str> {
+        self.snapshot.replaced.then(|| Problem::Replaced.description())
+    }
+
+    /// The lines of the page of the backups.
+    pub fn backup_page(&self) -> Vec<String> {
+        crate::recovery::page(&self.backup, unix_now())
+    }
+
+    /// The guide as this client shows it now.
+    pub fn guide(&self) -> crate::recovery::Guide {
+        use crate::recovery::{Guide, OLD_MESSAGES_ONLY, RETURN_GUIDE};
+        if self.has_no_server() {
+            return Guide { lines: &[OLD_MESSAGES_ONLY], ..RETURN_GUIDE };
+        }
+        RETURN_GUIDE
+    }
+
     /// The chat list and a chat show: in an open profile, and with no
     /// server when there are restored chats.
     pub fn shows_chats(&self) -> bool {
@@ -791,6 +852,16 @@ impl AppState {
     fn remove_member(&mut self, who: Who) -> Vec<Command> {
         self.group_command(Rights::REMOVE, |state, chat| {
             let member = state.resolve(&chat, who)?;
+            let asked = state.remove_asked.take();
+            if let Some(maker) = &chat.unproved {
+                let this = Some((chat.id.clone(), member.clone()));
+                if asked != this {
+                    state.remove_asked = this;
+                    state.fail(crate::recovery::unproved_text(maker));
+                    state.hint(REMOVE_HINT);
+                    return None;
+                }
+            }
             Some(Command::Remove(chat.id, member))
         })
     }
@@ -1616,8 +1687,14 @@ impl AppState {
                 self.self_log_shown = false;
                 self.removal_shown = None;
                 let notes = self.profile_notes(&snapshot);
+                let guide = snapshot.guide == Some(true);
                 self.adopt(snapshot);
                 self.notice = None;
+                if let (true, Some(view)) =
+                    (guide, self.views.get_mut(&ViewId::MAIN))
+                {
+                    view.panel = Panel::ReturnGuide;
+                }
                 if !notes.is_empty() {
                     self.fail(notes.join(" "));
                 }
@@ -2049,6 +2126,11 @@ impl AppState {
                 self.adopt(snapshot);
                 self.say(back);
                 self.hint(SETUP_HINT);
+                if std::mem::take(&mut self.restoring) {
+                    if let Some(view) = self.views.get_mut(&ViewId::MAIN) {
+                        view.panel = Panel::ReturnGuide;
+                    }
+                }
             }
             Event::RestoredDeleted(chats) => {
                 self.action_pending = false;
@@ -2061,7 +2143,21 @@ impl AppState {
                 }
                 self.say("Chat deleted on this device");
             }
+            Event::RootsTaken(Ok(roots)) => {
+                for view in self.views.values_mut() {
+                    if matches!(view.panel, Panel::OldWords) {
+                        view.panel = Panel::None;
+                    }
+                }
+                self.say(crate::recovery::roots_text(roots));
+            }
+            Event::RootsTaken(Err(problem)) => {
+                // an open form takes input again
+                self.action_failures += 1;
+                self.fail(problem);
+            }
             Event::RestoreFailed(problem) => {
+                self.restoring = false;
                 self.restore_error = Some(problem);
                 // an open form takes input again
                 self.action_failures += 1;
@@ -2200,6 +2296,10 @@ impl AppState {
             return Vec::new();
         }
         self.drafts.insert(id.clone(), text.clone());
+        if let Some(text) = self.closed_text() {
+            self.fail(text);
+            return Vec::new();
+        }
         if verification == Verification::KeyChanged {
             self.fail("Identity changed; sending is blocked");
             return Vec::new();
@@ -2409,6 +2509,7 @@ impl AppState {
         action: &Action,
     ) -> Option<Vec<Command>> {
         let chat = self.active_chat().filter(|chat| chat.restored)?;
+        let returns = chat.returning.is_some();
         let id = chat.id.clone();
         match action {
             Action::Leave { confirmed } => {
@@ -2418,7 +2519,11 @@ impl AppState {
                     return Some(vec![Command::DeleteHere(id)]);
                 }
                 self.leave_asked = Some(id);
-                self.say(LEAVE_RESTORED);
+                self.say(if returns {
+                    LEAVE_RETURNING
+                } else {
+                    LEAVE_RESTORED
+                });
             }
             Action::EditDraft(_) => {}
             Action::Send(_)
@@ -2814,6 +2919,11 @@ impl AppState {
                 if self.no_self_group() {
                     return Vec::new();
                 }
+                // it cannot add a device to the old chats before that
+                if self.backup.words_needed {
+                    self.cur_mut().panel = Panel::OldWords;
+                    return Vec::new();
+                }
                 self.cur_mut().link_error = None;
                 self.cur_mut().panel = Panel::LinkPassword
             }
@@ -2894,10 +3004,38 @@ impl AppState {
                 self.action_pending = true;
                 return vec![Command::OpenSaved];
             }
-            Action::ShowBackup => {
-                let lines =
-                    crate::recovery::lines(&self.backup, unix_now());
-                self.cur_mut().panel = Panel::Help(lines);
+            Action::ShowBackup => self.cur_mut().panel = Panel::Backup,
+            Action::ShowGuide => {
+                let restored = matches!(self.phase, Phase::Reading)
+                    || self.snapshot.guide.is_some();
+                if restored {
+                    self.cur_mut().panel = Panel::ReturnGuide;
+                } else {
+                    self.fail(NEW_PROFILE_ONLY);
+                }
+            }
+            Action::StartTakeRoots => {
+                if self.backup.words_needed {
+                    self.cur_mut().panel = Panel::OldWords;
+                } else {
+                    self.fail(crate::recovery::NOT_NEEDED);
+                }
+            }
+            Action::TakeRoots(words) => match RecoveryKey::parse(&words) {
+                Ok(key) => return vec![Command::TakeRoots { key }],
+                // the error has the place of a word, never the word
+                Err(error) => self.fail(error.to_string()),
+            },
+            Action::LostWords => {
+                if self.backup.words_needed {
+                    self.ask_loss();
+                }
+            }
+            // no yes with no question
+            Action::AcceptLoss => {
+                if matches!(self.cur().panel, Panel::KeyLoss(_)) {
+                    self.new_key(true);
+                }
             }
             Action::StartRecoveryKey => {
                 if let Some(name) = &self.backup.primary {
@@ -2907,12 +3045,12 @@ impl AppState {
                     ));
                     return Vec::new();
                 }
-                match crate::recovery::KeyForm::new() {
-                    Ok(form) => {
-                        self.key_form = Some(form);
-                        self.cur_mut().panel = Panel::RecoveryKey;
-                    }
-                    Err(_) => self.fail("No recovery key could be made"),
+                if self.backup.words_needed {
+                    self.cur_mut().panel = Panel::OldWords;
+                } else if self.backup.without_root > 0 {
+                    self.ask_loss();
+                } else {
+                    self.new_key(false);
                 }
             }
             Action::RecoveryWords(text) => {
@@ -2925,11 +3063,27 @@ impl AppState {
                     return Vec::new();
                 }
                 self.cur_mut().panel = Panel::None;
-                self.say(crate::recovery::KEY_WORKS);
+                let loss = form.loses_chats();
+                // after a loss the old files are the only way to the
+                // lost chats, if the old words are found
+                if self.backup.key && !loss {
+                    self.say(format!(
+                        "{}. {}",
+                        crate::recovery::KEY_WORKS,
+                        crate::recovery::DESTROY_OLD
+                    ));
+                } else {
+                    self.say(crate::recovery::KEY_WORKS);
+                }
                 if self.backup.folder.is_none() {
                     self.hint("/backup folder PATH");
                 }
-                return vec![Command::RecoveryKey(form.into_key())];
+                let key = form.into_key();
+                return vec![if loss {
+                    Command::RecoveryKeyWithLoss(key)
+                } else {
+                    Command::RecoveryKey(key)
+                }];
             }
             Action::BackupFolder(folder) => {
                 return vec![Command::BackupFolder(folder)];
@@ -2962,11 +3116,14 @@ impl AppState {
             }
             Action::Restore { file, words } => {
                 if !matches!(self.phase, Phase::NeedsSetup) {
-                    self.fail("Restore works in a new profile only");
+                    self.fail(NEW_PROFILE_ONLY);
                     return Vec::new();
                 }
                 return match RecoveryKey::parse(&words) {
-                    Ok(key) => vec![Command::Restore { file, key }],
+                    Ok(key) => {
+                        self.restoring = true;
+                        vec![Command::Restore { file, key }]
+                    }
                     // the error has the place of a word, never the word
                     Err(error) => {
                         self.fail(error.to_string());
@@ -2975,7 +3132,10 @@ impl AppState {
                 };
             }
             Action::ShowSetup => match self.phase {
-                Phase::Reading => self.phase = Phase::NeedsSetup,
+                Phase::Reading => {
+                    self.phase = Phase::NeedsSetup;
+                    self.cur_mut().panel = Panel::None;
+                }
                 _ => self.fail("This profile has a server"),
             },
             Action::ReadRestored => {
@@ -3078,7 +3238,15 @@ impl AppState {
                 if matches!(self.cur().panel, Panel::None) {
                     self.cur_mut().search = None;
                 }
-                self.cur_mut().panel = Panel::None;
+                let panel = std::mem::replace(
+                    &mut self.cur_mut().panel,
+                    Panel::None,
+                );
+                let first = self.snapshot.guide == Some(true);
+                if matches!(panel, Panel::ReturnGuide) && first {
+                    self.snapshot.guide = Some(false);
+                    return vec![Command::CloseGuide];
+                }
             }
             Action::Status => self.cur_mut().panel = Panel::Status,
             Action::Debug => {

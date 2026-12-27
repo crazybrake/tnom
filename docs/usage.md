@@ -595,10 +595,12 @@ server: see [a tnom server in the Tor network](tor-server.md).
 
 ## backup and restore
 
-a backup is a file with your chats and their messages. it brings the
-history back, not the membership in the chats. for a later version it also
-has a sealed copy of your chat keys and server access, which only the 24
-words open. the format is in [storage.md](storage.md#archive-of-a-profile).
+a backup is a file with your chats and their messages, and a sealed copy of
+your chat keys and server access, which only the 24 words open. after the
+loss of all your devices it brings the history back, and then tnom returns
+to your chats by itself. the terminal shows this return; the Mac and the
+iPhone do the same work but do not show its state yet. the format is in
+[storage.md](storage.md#archive-of-a-profile).
 
 1. make a recovery key on your main device: `/backup key`. it shows 24
    words one time. write them on paper and type the three asked words. the
@@ -613,12 +615,20 @@ words open. the format is in [storage.md](storage.md#archive-of-a-profile).
 each own device writes its own files with the same key. a new recovery key
 does not open the old files: keep the old words as long as you keep them.
 after you remove a device, make a new key, as the removed device knows the
-old one. when the removed one was your main device, this version cannot
-make a new key on the device that took its place, if it has a chat from
-before: that device does not have the keys of these chats. its old key and
-its backups go on. a device whose chats came back on another one goes on
-with its backups too, but its newer files do not have the keys of these
-chats: keep the files of the new device.
+old one. then destroy the old files and the old words.
+
+when you removed a lost main device, the device that took its place does
+not have the keys of the old chats. a line stays on its screen until you
+type the 24 words with `/backup words` (`/backup key` and `/device link`
+ask for them too): until then new files cannot bring these chats back, and
+the device cannot link another one. if the words are lost, send an empty
+line. the client then says how many chats the new files cannot bring back,
+and after a typed `yes` it makes a new key. it asks the same when there was
+never a key.
+
+a device whose chats came back on another one goes on with its backups too,
+but its newer files do not have the keys of these chats: keep the files of
+the new device.
 
 to restore in the terminal, start a new profile with the file:
 `tnom -p new --restore ~/Backups/FILE.tnombackup`. it asks for a new
@@ -626,12 +636,40 @@ password and the 24 words. with no option, type `restore` at the server
 prompt, then the path of the file and the words. the arrows, Home, End,
 Delete, and the keys Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, and Ctrl-K edit a line
 of each form. the words can also be a copy of the screen, with or without
-the numbers. it needs no server. the chats show with "from a backup, only
-to read"; `/leave` removes one from this device. `/setup` goes on to a
-server, a voucher, or a link. when you link this profile to a device that
-you still have, each old chat joins its live chat.
+the numbers. the restore itself needs no server. the chats show with "from
+a backup, only to read"; `/leave` removes one from this device.
 
-limits: a message that you delete later stays in each file made before. a
+a restore makes all your other devices leave the chats. if one of them
+still works, do not restore: link a new device from it. after the restore
+the guide "What happens now" opens. Esc closes it, and until then it opens
+at each start; `/restore` shows it again. the line `Coming back to 7 chats`
+counts the chats that wait, and each chat says what it waits for:
+
+| text in a chat | meaning |
+| --- | --- |
+| `Waiting for a member to come online` | the request is on the server; one member has to open tnom. it can take days |
+| `Ask a member for a new invitation` | the keys of the chat changed after the backup, or you only read the group |
+| `This chat is no longer on the server` | only the old messages stay |
+| `NAME can come back after OTHER updates tnom` | in a chat of yours: NAME lost all devices, and the client of OTHER is too old |
+| `NAME cannot come back here. Send a new invitation` | the lost device of NAME had a client that is too old |
+
+you can write in a chat when it is back. a chat with the name `Chat` and no
+messages is one that only the copy of the keys has; it gets its name at the
+return. `/leave` in a chat that waits ends its return. in a group, wait
+until a second member writes before you remove somebody: until then the
+client asks one time before each removal, as the group can be a false one.
+a device that finds that you came back on another one shows
+`This profile was restored on another device` and sends nothing.
+
+a file of an older version has no keys. it brings only the messages back:
+`/setup` goes on to a server, a voucher, or a link, and you need a new
+invitation to each chat. when you link this profile to a device that you
+still have, each old chat joins its live chat.
+
+limits: a chat comes back when another member is online. a chat that is
+newer than the last file, or whose keys changed after it, needs a new
+invitation. messages between the last backup and the return do not come
+back. a message that you delete later stays in each file made before. a
 restore shows it again, also when the restored chat joins its live chat. a
 device that you link later does not get the restored chats. a very long
 text is in the file as a short note.
@@ -691,10 +729,12 @@ bugs are tracked in
 | `/saved` | open saved messages: notes to self on each own device |
 | `/backup` | show the recovery key, the folder, the age of the last backup, and a problem |
 | `/backup key` | make a recovery key: write 24 words on paper, then type three of them. only the main device can do it |
+| `/backup words` | type the 24 words on the device that took the place of a lost main device; an empty line means that they are lost |
 | `/backup folder PATH` | choose the folder for the backups (default: none); `~/` works. for example `/backup folder ~/Backups` |
 | `/backup now` | write a backup at once |
 | `/backup later` | no recovery key now; one reminder comes after a week |
-| `/setup` | after a restore: go from the old chats to the setup of a server; `read` at the server prompt goes back |
+| `/restore` | after a restore: what happens now, step by step |
+| `/setup` | after a restore of a file with no keys: go from the old chats to the setup of a server; `read` at the server prompt goes back |
 | `/access ask [NAME]` | ask a member (or the other person) for access to this server |
 | `/access offer [NAME]` | offer a member (or the other person) access on a server of yours |
 | `/access accept [NAME]`, `/access refuse [NAME]` | answer an ask or offer |

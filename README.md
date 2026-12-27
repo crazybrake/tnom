@@ -73,9 +73,11 @@ the [release criteria](docs/release.md), the
 what works: direct chats and groups of up to 300 members with roles,
 one-time codes and links with approval, verification of a person, delete
 for all, search, more devices for one person (link, the same own data, the
-history on a new device, removal), an encrypted backup of the history with
-a recovery key of 24 words, access to a server by a voucher or an
-invitation, and onion servers through Tor with bridges.
+history on a new device, removal), an encrypted backup with a recovery key
+of 24 words that brings the history and the chats back after the loss of
+all devices (the terminal shows the return; the Mac and iPhone screens are
+open), access to a server by a voucher or an invitation, and onion servers
+through Tor with bridges.
 
 all clients show per-server connection and initial history-transfer status.
 shared app workers establish direct and Tor transports independently: a
@@ -96,9 +98,9 @@ explanation of the effect on your own devices. see the
 - bug reports and acceptance are tracked in
   [GitHub Issues](https://github.com/crazybrake/tnom/issues).
 
-- a backup brings the history back, only to read. it does not return you
-  into the chats yet: if you lose all your devices, you need a new
-  invitation to each chat. with no backup, the messages are gone too. see
+- after a restore, a chat comes back when another member is online. a chat
+  that is newer than the backup needs a new invitation. with no backup, the
+  messages and the chats are gone. see
   [backup and restore](docs/usage.md#backup-and-restore).
 - no program is published as a binary: build each one from the source, the
   iPhone client too (it is not in the App Store or TestFlight).

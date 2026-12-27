@@ -143,6 +143,7 @@ fn arguments(
         ]),
         ("backup", []) => words(&[
             ("key", false),
+            ("words", false),
             ("folder", true),
             ("now", false),
             ("later", false),

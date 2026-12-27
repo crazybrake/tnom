@@ -153,6 +153,16 @@ pub enum Action {
     ShowBackup,
     /// Makes a new recovery key and shows its words once.
     StartRecoveryKey,
+    /// The guide of a restore again.
+    ShowGuide,
+    /// Asks for the words of the recovery key on a device that lives.
+    StartTakeRoots,
+    /// These 24 words.
+    TakeRoots(Zeroizing<String>),
+    /// The person does not have these words any more.
+    LostWords,
+    /// Yes to a new key that loses chats (`Panel::KeyLoss`).
+    AcceptLoss,
     /// The three asked words: the key starts to work.
     RecoveryWords(Zeroizing<String>),
     BackupFolder(std::path::PathBuf),

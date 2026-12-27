@@ -80,6 +80,28 @@ fn the_guide_waits_until_the_person_closes_it() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_stop_before_the_first_sync_goes_on() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Pair { alice, mut bob, b, .. } = pair(&fixture)?;
+    let file = file_of(&alice)?;
+    drop(alice);
+    let mut vault = new_vault(&fixture, "new")?;
+    restore(&mut vault, &file[..], &words(7))?;
+    // the program stops before a client opened
+    drop(vault);
+    let back = fixture.reopen("new")?;
+    assert_eq!(back.returning()?, 1);
+    // and again after it opened
+    drop(back);
+    let mut back = fixture.reopen("new")?;
+    sync_all(&mut [&mut back, &mut bob])?;
+    assert_eq!(back.returning()?, 0);
+    let id = named_chat(&back, "Bob")?.id;
+    both_talk((&mut bob, &b), (&mut back, &id))
+}
+
 /// All record keys of a vault.
 fn records(vault: &mut Vault) -> Result<Vec<String>> {
     vault.transaction(|conn| im_core::vault::record_keys(conn, ""))

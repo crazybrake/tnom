@@ -5,7 +5,7 @@ use anyhow::{anyhow, Result};
 use im_core::backup::FileError;
 use im_core::client::{
     delete_restored, restore, restored_views, Appearance, AppearanceField,
-    BackupView, ChatView, WatchPlan,
+    BackupView, ChatView, Restore, Roots, WatchPlan,
 };
 use im_core::vault::{profile_exists, NotAProfile};
 use im_core::{
@@ -232,6 +232,15 @@ pub enum Command {
     SetBridges(Bridges),
     /// A recovery key that the person wrote down.
     RecoveryKey(im_core::backup::RecoveryKey),
+    /// The same after the person accepted that chats are lost.
+    RecoveryKeyWithLoss(im_core::backup::RecoveryKey),
+    /// The words of the recovery key on the device that took the place
+    /// of a lost primary.
+    TakeRoots {
+        key: im_core::backup::RecoveryKey,
+    },
+    /// The person closed the guide of the restore.
+    CloseGuide,
     BackupFolder(PathBuf),
     /// Reads the chats of an archive into a profile with no server yet.
     Restore {
@@ -329,6 +338,8 @@ pub enum Event {
     /// One of them is deleted before the setup; these stay.
     RestoredDeleted(Vec<ChatView>),
     RestoreFailed(&'static str),
+    /// The answer to `TakeRoots`.
+    RootsTaken(Result<Roots, &'static str>),
     Stopped,
 }
 
@@ -894,23 +905,21 @@ fn unlock(
     }
 }
 
+const NOT_SAVED: &str = "The history could not be saved";
+
 fn restore_file(
     vault: &mut Vault,
     file: &std::path::Path,
     key: &im_core::backup::RecoveryKey,
-) -> Result<Vec<ChatView>, &'static str> {
+) -> Result<Restore, &'static str> {
     let input = std::fs::File::open(file)
         .map_err(|_| FileError::Io.description())?;
-    restore(vault, std::io::BufReader::new(input), key)
-        .and_then(|_| restored_views(vault))
-        .map_err(|error| {
-            tracing::info!(%error, "restore failed");
-            error
-                .downcast_ref::<FileError>()
-                .map_or("The history could not be saved", |problem| {
-                    problem.description()
-                })
-        })
+    restore(vault, std::io::BufReader::new(input), key).map_err(|error| {
+        tracing::info!(%error, "restore failed");
+        error
+            .downcast_ref::<FileError>()
+            .map_or(NOT_SAVED, |problem| problem.description())
+    })
 }
 
 /// The profile keeps the bridges that the person chose before it
@@ -1388,6 +1397,23 @@ fn apply(client: &mut Client, command: Command) -> Result<Option<Event>> {
             client.set_recovery_key(&key)?;
             return Ok(None);
         }
+        Command::RecoveryKeyWithLoss(key) => {
+            client.set_recovery_key_with_loss(&key)?;
+            return Ok(None);
+        }
+        Command::TakeRoots { key } => {
+            let taken = client.take_roots(&key);
+            Event::RootsTaken(taken.map_err(|error| {
+                error.downcast_ref::<FileError>().map_or_else(
+                    || action_failure_message(&error),
+                    |problem| problem.description(),
+                )
+            }))
+        }
+        Command::CloseGuide => {
+            client.close_guide()?;
+            return Ok(None);
+        }
         Command::BackupFolder(folder) => {
             client.set_backup_folder(&folder)?;
             return Ok(None);
@@ -1542,6 +1568,34 @@ fn publish_ready(
     events.send(Event::Ready(snapshot)).is_ok()
 }
 
+/// The program that shows the events is gone.
+struct NobodyListens;
+
+/// Shows a client that opened, before any server answers. None when
+/// its state could not be read.
+fn show_opened(
+    mut opened: Client,
+    notice: Option<&'static str>,
+    events: &SyncSender<Event>,
+    tor: &Tor,
+) -> Result<Option<Client>, NobodyListens> {
+    keep_bridges(&mut opened, tor);
+    let Ok(snapshot) = opened.snapshot() else {
+        let failed = Event::Failed(true, "Profile could not open");
+        let _ = events.send(failed);
+        return Ok(None);
+    };
+    if !publish_ready(&mut opened, snapshot, events)
+        || !publish_bridges(&opened, events)
+    {
+        return Err(NobodyListens);
+    }
+    if let Some(notice) = notice {
+        let _ = events.send(Event::Problem(notice));
+    }
+    Ok(Some(opened))
+}
+
 /// A pass with no other cause: the heartbeat.
 const HEARTBEAT: Duration = Duration::from_secs(300);
 /// The wait of one `watch`.
@@ -1592,7 +1646,12 @@ fn run(
         asked |= received.is_ok();
         let mut look = received.is_ok();
         match &received {
-            Ok(Command::RecoveryKey(_) | Command::BackupFolder(_)) => {
+            Ok(
+                Command::RecoveryKey(_)
+                | Command::RecoveryKeyWithLoss(_)
+                | Command::TakeRoots { .. }
+                | Command::BackupFolder(_),
+            ) => {
                 backups.check_now();
             }
             Ok(Command::BackupNow) => backups.write_now(),
@@ -1620,34 +1679,12 @@ fn run(
                     unlock(path, password, setup, &cancellation, &tor);
                 tracing::info!(opened = result.is_ok(), "unlock");
                 match result {
-                    Ok(Unlocked::Client(mut opened, notice)) => {
-                        keep_bridges(&mut opened, &tor);
-                        match opened.snapshot() {
-                            Ok(snapshot) => {
-                                if !publish_ready(
-                                    &mut opened,
-                                    snapshot,
-                                    &events,
-                                ) {
-                                    return;
-                                }
-                                if !publish_bridges(&opened, &events) {
-                                    return;
-                                }
-                                client = Some(*opened);
-                                last_sync = Instant::now() - HEARTBEAT;
-                                if let Some(notice) = notice {
-                                    let _ = events
-                                        .send(Event::Problem(notice));
-                                }
-                            }
-                            Err(_) => {
-                                let _ = events.send(Event::Failed(
-                                    true,
-                                    "Profile could not open",
-                                ));
-                            }
+                    Ok(Unlocked::Client(opened, notice)) => {
+                        match show_opened(*opened, notice, &events, &tor) {
+                            Ok(opened) => client = opened,
+                            Err(_) => return,
                         }
+                        last_sync = Instant::now() - HEARTBEAT;
                     }
                     Ok(Unlocked::NeedsSetup(vault)) => {
                         let old =
@@ -1673,34 +1710,14 @@ fn run(
                     let initialized =
                         setup.begin(vault, &cancellation, &tor);
                     match initialized {
-                        Ok((mut opened, notice)) => {
-                            keep_bridges(&mut opened, &tor);
-                            match opened.snapshot() {
-                                Ok(snapshot) => {
-                                    if !publish_ready(
-                                        &mut opened,
-                                        snapshot,
-                                        &events,
-                                    ) {
-                                        return;
-                                    }
-                                    if !publish_bridges(&opened, &events) {
-                                        return;
-                                    }
-                                    client = Some(opened);
-                                    last_sync = Instant::now() - HEARTBEAT;
-                                    if let Some(notice) = notice {
-                                        let _ = events
-                                            .send(Event::Problem(notice));
-                                    }
-                                }
-                                Err(_) => {
-                                    let _ = events.send(Event::Failed(
-                                        true,
-                                        "Profile could not open",
-                                    ));
-                                }
+                        Ok((opened, notice)) => {
+                            match show_opened(
+                                opened, notice, &events, &tor,
+                            ) {
+                                Ok(opened) => client = opened,
+                                Err(_) => return,
                             }
+                            last_sync = Instant::now() - HEARTBEAT;
                         }
                         Err(error) => {
                             let failure = failure_of(&error);
@@ -1724,11 +1741,35 @@ fn run(
                     None => Err("Restore works in a new profile only"),
                 };
                 let event = match result {
-                    Ok(chats) => Event::Restored(chats),
-                    Err(problem) => Event::RestoreFailed(problem),
+                    // the file made a profile: it needs no setup
+                    Ok(done) if done.returning > 0 => None,
+                    Ok(_) => pending_vault
+                        .as_ref()
+                        .and_then(|vault| restored_views(vault).ok())
+                        .map(Event::Restored)
+                        .or(Some(Event::RestoreFailed(NOT_SAVED))),
+                    Err(problem) => Some(Event::RestoreFailed(problem)),
                 };
-                if events.send(event).is_err() {
-                    return;
+                if let Some(event) = event {
+                    if events.send(event).is_err() {
+                        return;
+                    }
+                } else if let Some(vault) = pending_vault.take() {
+                    let connector = connector(&cancellation, &tor);
+                    match Client::open(vault, connector) {
+                        Ok(new) => {
+                            match show_opened(new, None, &events, &tor) {
+                                Ok(opened) => client = opened,
+                                Err(_) => return,
+                            }
+                            last_sync = Instant::now() - HEARTBEAT;
+                        }
+                        Err(error) => {
+                            let failure = failure_of(&error);
+                            let _ =
+                                events.send(Event::UnlockFailed(failure));
+                        }
+                    }
                 }
             }
             Ok(Command::DeleteHere(id)) if pending_vault.is_some() => {
@@ -2187,6 +2228,183 @@ pub(crate) mod tests {
             Event::RestoredDeleted(left) if left.is_empty()
         ));
         commands.send(Command::Quit).unwrap();
+    }
+
+    /// The public recovery key of the tests: 32 bytes of `byte`.
+    fn words(byte: u8) -> im_core::backup::RecoveryKey {
+        let (eight, last) = match byte {
+            7 => (
+                "alpha deal scrub asthma idea logic bright thought",
+                "truly",
+            ),
+            8 => (
+                "amount doctor acoustic avoid letter advice cage absurd",
+                "again",
+            ),
+            9 => (
+                "animal embark drastic bamboo mountain loyal category \
+                 cancel",
+                "cover",
+            ),
+            _ => panic!("no key of {byte}"),
+        };
+        let all = [eight; 3].join(" ");
+        let (first, _) = all.rsplit_once(' ').unwrap();
+        let all = format!("{first} {last}");
+        im_core::backup::RecoveryKey::parse(&all).unwrap()
+    }
+
+    fn open(path: PathBuf) -> Command {
+        let password = String::from_utf8(PASSWORD.to_vec()).unwrap();
+        Command::Unlock { path, password: password.into(), setup: None }
+    }
+
+    /// The events until `wanted`, which is the last one.
+    fn until(
+        events: &Receiver<Event>,
+        wanted: impl Fn(&Event) -> bool,
+    ) -> Vec<Event> {
+        let mut seen = Vec::new();
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let event = events.recv_timeout(left).unwrap();
+            let last = wanted(&event);
+            seen.push(event);
+            if last {
+                return seen;
+            }
+        }
+    }
+
+    fn opened(events: &Receiver<Event>) -> Snapshot {
+        let seen = until(events, |e| matches!(e, Event::Ready(_)));
+        let other = |e: &Event| {
+            matches!(e, Event::NeedsSetup | Event::Restored(_))
+        };
+        assert!(!seen.iter().any(other), "no setup");
+        let Some(Event::Ready(snapshot)) = seen.into_iter().last() else {
+            panic!("not open")
+        };
+        snapshot
+    }
+
+    /// A file of Alice with the copy of her keys, for the words of 7.
+    fn file_with_keys(root: &tempfile::TempDir, alice: &mut Client) {
+        alice.set_recovery_key(&words(7)).unwrap();
+        let keys = alice.backup_keys().unwrap().unwrap();
+        let job = alice.archive_job(keys).unwrap();
+        let bytes = job.write(Vec::new()).unwrap();
+        std::fs::write(root.path().join("file"), bytes).unwrap();
+    }
+
+    #[test]
+    fn a_restore_with_keys_opens_the_client() {
+        let (root, mut alice, _bob, _) = pair();
+        file_with_keys(&root, &mut alice);
+        drop(alice);
+        let new = || open(root.path().join("new"));
+        let (commands, events) = spawn().unwrap();
+        commands.send(new()).unwrap();
+        until(&events, |e| matches!(e, Event::NeedsSetup));
+        let file = root.path().join("file");
+        let restore = Command::Restore { file, key: words(7) };
+        commands.send(restore).unwrap();
+        let seen = opened(&events);
+        assert_eq!((seen.returning, seen.guide), (1, Some(true)));
+        assert!(seen.chats.len() == 1 && seen.chats[0].restored);
+        // the sync starts by itself, and its server is away
+        until(&events, |e| matches!(e, Event::Connecting(true)));
+        until(
+            &events,
+            |e| matches!(e, Event::Update(s, false) if s.returning == 1),
+        );
+        let close = || {
+            commands.send(Command::Lock).unwrap();
+            until(&events, |e| matches!(e, Event::Locked));
+        };
+        close();
+        // the next start needs no words, and the guide is still open
+        commands.send(new()).unwrap();
+        let seen = opened(&events);
+        assert_eq!((seen.returning, seen.guide), (1, Some(true)));
+        commands.send(Command::CloseGuide).unwrap();
+        close();
+        commands.send(new()).unwrap();
+        assert_eq!(opened(&events).guide, Some(false));
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn a_stop_before_the_restored_client_opened_goes_on() {
+        let (root, mut alice, _bob, _) = pair();
+        file_with_keys(&root, &mut alice);
+        drop(alice);
+        let path = root.path().join("new");
+        let mut vault = Vault::create(&path, PASSWORD).unwrap();
+        let file = root.path().join("file");
+        assert!(restore_file(&mut vault, &file, &words(7)).is_ok());
+        drop(vault);
+        let (commands, events) = spawn().unwrap();
+        commands.send(open(path)).unwrap();
+        let seen = opened(&events);
+        assert_eq!((seen.returning, seen.guide), (1, Some(true)));
+        until(&events, |e| matches!(e, Event::Connecting(true)));
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn a_restore_of_part_1_goes_to_the_setup() {
+        let root = tempfile::tempdir().unwrap();
+        let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = samples.join("../../samples/archive-1.tnombackup");
+        let (commands, events) = spawn().unwrap();
+        commands.send(open(root.path().join("new"))).unwrap();
+        until(&events, |e| matches!(e, Event::NeedsSetup));
+        let restore = Command::Restore { file, key: words(7) };
+        commands.send(restore).unwrap();
+        let seen = until(&events, |e| matches!(e, Event::Restored(_)));
+        assert!(!seen.iter().any(|e| matches!(e, Event::Ready(_))));
+        // the setup of a server still works on this profile
+        commands.send(Command::Lock).unwrap();
+        commands.send(open(root.path().join("new"))).unwrap();
+        until(&events, |e| matches!(e, Event::NeedsSetup));
+        commands.send(Command::Quit).unwrap();
+    }
+
+    #[test]
+    fn the_worker_takes_the_old_words() {
+        let (root, mut alice, bob, _) = pair();
+        alice.set_recovery_key(&words(7)).unwrap();
+        drop((alice, bob));
+        let (commands, events) = spawn().unwrap();
+        for (name, byte, wanted) in [
+            ("a", 7, Ok(Roots { chats: 1, kept: 0 })),
+            ("a", 8, Err("These words are of another backup")),
+            ("b", 7, Err(DeviceProblem::NoCopy.description())),
+        ] {
+            commands.send(open(root.path().join(name))).unwrap();
+            opened(&events);
+            let key = words(byte);
+            commands.send(Command::TakeRoots { key }).unwrap();
+            let seen =
+                until(&events, |e| matches!(e, Event::RootsTaken(_)));
+            let last = seen.into_iter().last();
+            let Some(Event::RootsTaken(answer)) = last else {
+                panic!("no answer")
+            };
+            assert_eq!(answer, wanted, "{name}");
+            commands.send(Command::RecoveryKeyWithLoss(words(9))).unwrap();
+            commands.send(Command::Lock).unwrap();
+            until(&events, |e| matches!(e, Event::Locked));
+            let vault =
+                Vault::open(&root.path().join(name), PASSWORD).unwrap();
+            let tor = Tor::new(no_tor());
+            let away = connector(&Cancellation::default(), &tor);
+            let new = Client::open(vault, away).unwrap();
+            let keys = new.backup_keys().unwrap().unwrap();
+            assert!(keys.id == words(9).keys().id);
+        }
     }
 
     #[test]

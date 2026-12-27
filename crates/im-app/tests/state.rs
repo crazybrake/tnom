@@ -1,4 +1,5 @@
 use im_app::action::Action;
+use im_app::recovery;
 use im_app::state::{find, AppState, Panel, Phase, Unread};
 use im_app::view::ViewId;
 use im_app::worker::{Command, Event, UnlockFailure};
@@ -176,6 +177,299 @@ fn asked_words(state: &AppState) -> String {
     let words = form.words();
     let all: Vec<&str> = words.split(' ').collect();
     form.asked().map(|place| all[place - 1]).join(" ")
+}
+
+#[test]
+fn each_return_state_has_its_line() {
+    use im_core::client::{Problem, ReturnState, ReturnWait};
+    let line = |chat: &ChatView| recovery::return_line(chat);
+    let of = |state| ChatView {
+        restored: true,
+        returning: Some(state),
+        ..chat("r", "Old friend")
+    };
+    assert_eq!(line(&chat("a", "ann")), None);
+    for (state, text) in [
+        (ReturnState::Waiting, "Waiting for a member to come online"),
+        (
+            ReturnState::NeedsInvitation,
+            "Ask a member for a new invitation",
+        ),
+        (ReturnState::Gone, "This chat is no longer on the server"),
+    ] {
+        assert_eq!(line(&of(state)).as_deref(), Some(text));
+    }
+    // the side of a member
+    let waits = |late: &[&str]| ChatView {
+        return_waits: vec![ReturnWait {
+            name: "Alice".into(),
+            late: late.iter().map(|&name| name.into()).collect(),
+        }],
+        ..chat("a", "Team")
+    };
+    assert_eq!(
+        line(&waits(&["Carol"])).unwrap(),
+        "Alice can come back after Carol updates tnom"
+    );
+    assert_eq!(
+        line(&waits(&["Carol", "Dave", "Eve"])).unwrap(),
+        "Alice can come back after Carol, Dave, and Eve update tnom"
+    );
+    // the lost device cannot update
+    assert_eq!(
+        line(&waits(&["Alice"])).unwrap(),
+        "Alice cannot come back here. Send a new invitation"
+    );
+    // the end of a group with no proof
+    let removed = ChatView {
+        problem: Some(Problem::Removed),
+        unproved: Some("Bob".into()),
+        ..chat("a", "Team")
+    };
+    assert_eq!(
+        line(&removed).unwrap(),
+        "Removed by Bob, in a group that was not confirmed"
+    );
+    let real = ChatView { unproved: None, ..removed };
+    assert_eq!(line(&real), None);
+}
+
+#[test]
+fn the_status_counts_the_chats_that_wait() {
+    let status = |returning| {
+        let chats = Snapshot { returning, ..snapshot(Vec::new()) };
+        recovery::return_status(&chats)
+    };
+    assert_eq!(status(0), None);
+    assert_eq!(status(1).unwrap(), "Coming back to 1 chat");
+    assert_eq!(status(7).unwrap(), "Coming back to 7 chats");
+}
+
+#[test]
+fn a_replaced_profile_has_no_composer() {
+    let mut state = open(vec![chat("a", "ann")]);
+    assert_eq!(state.closed_text(), None);
+    let old =
+        Snapshot { replaced: true, ..snapshot(vec![chat("a", "ann")]) };
+    state.apply(Event::Update(old, true));
+    let text = "This profile was restored on another device";
+    assert_eq!(state.closed_text(), Some(text));
+    assert!(state.dispatch(Action::Send(secret("late"))).is_empty());
+    assert_eq!(notice(&state), text);
+    assert!(errored(&state));
+}
+
+fn shows_guide(state: &AppState) -> bool {
+    matches!(state.view().panel, Panel::ReturnGuide)
+}
+
+#[test]
+fn the_guide_opens_once_after_a_restore() {
+    let restored = |guide| Snapshot {
+        guide: Some(guide),
+        returning: 1,
+        ..snapshot(vec![ChatView { restored: true, ..chat("r", "Bob") }])
+    };
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::Ready(restored(true)));
+    assert!(shows_guide(&state));
+    let guide = state.guide();
+    assert_eq!((guide.title, guide.lines.len()), ("What happens now", 8));
+    // the chat comes back under the open guide
+    let live = Snapshot { returning: 0, ..restored(true) };
+    let live = Snapshot { chats: vec![chat("n", "Bob")], ..live };
+    state.apply(Event::Update(live, true));
+    assert!(shows_guide(&state));
+    let commands = state.dispatch(Action::ClosePanel);
+    assert!(matches!(&commands[..], [Command::CloseGuide]));
+    assert!(!shows_guide(&state));
+    // a snapshot of before the close does not open it again
+    state.apply(Event::Update(restored(true), true));
+    assert!(!shows_guide(&state));
+    state.dispatch(Action::ShowGuide);
+    assert!(shows_guide(&state));
+    state.dispatch(Action::ClosePanel);
+    // the next start
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::Ready(restored(false)));
+    assert!(!shows_guide(&state));
+    state.dispatch(Action::ShowGuide);
+    assert!(shows_guide(&state));
+    assert!(state.dispatch(Action::ClosePanel).is_empty());
+    // a profile that was never restored has none
+    let mut state = open(vec![chat("a", "ann")]);
+    state.dispatch(Action::ShowGuide);
+    assert!(!shows_guide(&state) && errored(&state));
+}
+
+#[test]
+fn a_file_of_part_1_shows_one_line_for_the_guide() {
+    let old = || vec![ChatView { restored: true, ..chat("r", "Bob") }];
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::NeedsSetup);
+    let key = im_core::backup::RecoveryKey::generate().unwrap();
+    let restore =
+        Action::Restore { file: "/b".into(), words: key.words() };
+    assert_eq!(state.dispatch(restore).len(), 1);
+    state.apply(Event::Restored(old()));
+    assert!(shows_guide(&state));
+    assert_eq!(state.guide().lines, [recovery::OLD_MESSAGES_ONLY]);
+    assert!(state.dispatch(Action::ClosePanel).is_empty());
+    state.dispatch(Action::ShowGuide);
+    assert!(shows_guide(&state));
+    state.dispatch(Action::ShowSetup);
+    assert!(!shows_guide(&state));
+    // a later start shows the chats only
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(Event::NeedsSetup);
+    state.apply(Event::Restored(old()));
+    assert!(!shows_guide(&state));
+}
+
+#[test]
+fn a_removal_in_an_unproved_group_asks_first() {
+    let mut group = group(Role::Owner, Rights::ALL);
+    group.unproved = Some("Dave".into());
+    let id = group.members[1].id.clone();
+    let name = group.members[1].name.clone();
+    let mut state = open(vec![group.clone()]);
+    let ways: [&dyn Fn() -> Action; 2] =
+        [&|| Action::Remove(name.clone()), &|| {
+            Action::RemoveMember(id.clone())
+        }];
+    for remove in ways {
+        assert!(state.dispatch(remove()).is_empty());
+        assert_eq!(
+            notice(&state),
+            "This group is not confirmed yet. Wait for a message from \
+             someone other than Dave, or the others may lose access"
+        );
+        let commands = state.dispatch(remove());
+        assert!(matches!(&commands[..], [Command::Remove(_, who)]
+            if *who == id));
+    }
+    // the yes is for one member of one group
+    let other = group.members[0].id.clone();
+    state.dispatch(Action::RemoveMember(id.clone()));
+    assert!(state.dispatch(Action::RemoveMember(other)).is_empty());
+    group.unproved = None;
+    let mut state = open(vec![group]);
+    assert_eq!(state.dispatch(Action::RemoveMember(id)).len(), 1);
+}
+
+fn shows_words(state: &AppState) -> bool {
+    matches!(state.view().panel, Panel::OldWords)
+}
+
+/// A device that took the place of a lost primary.
+fn without_words() -> AppState {
+    let mut state = open(vec![chat("a", "bob")]);
+    state.backup.key = true;
+    state.backup.stale = true;
+    state.backup.words_needed = true;
+    state.backup.without_root = 3;
+    state
+}
+
+#[test]
+fn the_old_words_come_before_a_new_key() {
+    let mut state = without_words();
+    let asked = recovery::request(&state.backup);
+    assert_eq!(asked, Some(recovery::WORDS_NEEDED));
+    for start in [
+        Action::StartRecoveryKey,
+        Action::StartLink,
+        Action::StartTakeRoots,
+    ] {
+        state.dispatch(Action::ClosePanel);
+        assert!(state.dispatch(start).is_empty());
+        assert!(shows_words(&state) && state.key_form.is_none());
+    }
+    let wrong = Action::TakeRoots(secret("abandon zoo"));
+    assert!(state.dispatch(wrong).is_empty());
+    assert!(errored(&state) && shows_words(&state));
+    let key = im_core::backup::RecoveryKey::generate().unwrap();
+    let commands = state.dispatch(Action::TakeRoots(key.words()));
+    assert!(matches!(&commands[..], [Command::TakeRoots { .. }]));
+    let failures = state.action_failures;
+    state.apply(Event::RootsTaken(Err("These words are of another one")));
+    assert!(errored(&state) && shows_words(&state));
+    assert_eq!(state.action_failures, failures + 1);
+    let roots = |chats, kept| im_core::client::Roots { chats, kept };
+    state.apply(Event::RootsTaken(Ok(roots(5, 0))));
+    assert!(!shows_words(&state) && !errored(&state));
+    assert_eq!(notice(&state), "Keys of 5 chats are back");
+    state.apply(Event::RootsTaken(Ok(roots(1, 2))));
+    assert_eq!(
+        notice(&state),
+        "Keys of 1 chat are back. 2 more chats are only in the backup"
+    );
+    // a device that needs none takes none
+    let mut state = open(vec![chat("a", "bob")]);
+    state.dispatch(Action::StartTakeRoots);
+    assert!(errored(&state) && !shows_words(&state));
+}
+
+#[test]
+fn a_key_with_a_loss_names_the_number_first() {
+    let lost = |state: &AppState| match state.view().panel {
+        Panel::KeyLoss(chats) => Some(chats),
+        _ => None,
+    };
+    // the words are gone, or there was never a key
+    let mut gone = without_words();
+    gone.dispatch(Action::StartRecoveryKey);
+    gone.dispatch(Action::LostWords);
+    let mut never = open(vec![chat("a", "bob")]);
+    never.backup.without_root = 3;
+    never.dispatch(Action::StartRecoveryKey);
+    for mut state in [gone, never] {
+        assert_eq!(lost(&state), Some(3));
+        assert!(state.key_form.is_none());
+        assert!(state.dispatch(Action::AcceptLoss).is_empty());
+        assert!(matches!(state.view().panel, Panel::RecoveryKey));
+        let right = asked_words(&state);
+        let commands =
+            state.dispatch(Action::RecoveryWords(secret(&right)));
+        assert!(matches!(
+            &commands[..],
+            [Command::RecoveryKeyWithLoss(_)]
+        ));
+        // the old words can still be found
+        assert!(!notice(&state).contains(recovery::DESTROY_OLD));
+    }
+    // no yes with no question
+    let mut state = without_words();
+    assert!(state.dispatch(Action::AcceptLoss).is_empty());
+    assert!(state.key_form.is_none());
+    assert_eq!(
+        recovery::loss_text(3),
+        "New files cannot bring back 3 chats that began on the lost \
+         device"
+    );
+    assert_eq!(
+        recovery::loss_text(1),
+        "New files cannot bring back 1 chat that began on the lost device"
+    );
+}
+
+#[test]
+fn a_new_key_in_place_of_an_old_one_says_what_to_destroy() {
+    for (old, text) in [
+        (false, "The recovery key works now"),
+        (
+            true,
+            "The recovery key works now. Destroy the old files and the \
+             old words",
+        ),
+    ] {
+        let mut state = open(vec![chat("a", "bob")]);
+        state.backup.key = old;
+        state.dispatch(Action::StartRecoveryKey);
+        let right = asked_words(&state);
+        state.dispatch(Action::RecoveryWords(secret(&right)));
+        assert_eq!(notice(&state), text);
+    }
 }
 
 #[test]

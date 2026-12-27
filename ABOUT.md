@@ -179,8 +179,16 @@ tnom reminds you once a week and after a new chat, and you save the file
 where you want.
 
 to read the messages on a new device, choose "Restore from a backup" at the
-first start, pick the file, and enter the words. it works with no server.
-the old chats are only to read; they stay beside your new chats.
+first start, pick the file, and enter the words. the old messages show at
+once, with no network. then tnom asks each chat to let you back in. nobody
+has to approve it, but one member has to be online, so it can take from
+minutes to days. until then you can only read the chat.
+
+all your other devices leave the chats after a restore. if one of them
+still works, link a new device from it instead. a chat that is newer than
+the backup, or whose keys changed after it, needs a new invitation. the
+terminal app explains all this and shows the state of each chat; the Mac
+and iPhone apps return to the chats too, but do not show it yet.
 
 ## reaching a server through Tor
 
@@ -202,12 +210,12 @@ privacy also depends on how you use tnom:
   lost last device or a forgotten password means that the profile and its
   chats are gone. a copy of your phone in iCloud or on a computer does not
   help: it holds no tnom profile.
-- a backup brings back your old messages, only to read. it does not bring
-  you back into the chats yet: for that you need a second linked device or
-  a new invitation. keep the 24 words of the recovery key on paper, apart
-  from the file. who has both can read all your messages and has the keys
-  of your chats, and with no words nobody can open the file. a message that
-  you delete later stays in the backups made before.
+- the backup file and the 24 words together give full access to your chats:
+  who has both can read all your messages and write as you. keep the words
+  on paper, apart from the file. with no words nobody can open the file.
+  after you lose a device, make a new recovery key, and destroy the old
+  files and the old words. a message that you delete later stays in the
+  backups made before.
 - remember that a server can see traffic times and which chats a connection
   accesses, so its operator can link all your chats on that server, even
   through Tor. choose an operator that you trust with this. a server that

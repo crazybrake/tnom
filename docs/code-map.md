@@ -277,7 +277,8 @@ iOS). `im-app` uses `im-server` only in its tests.
 - [`history.rs`](../crates/im-app/src/history.rs): the input history of one
   chat, in memory only.
 - [`recovery.rs`](../crates/im-app/src/recovery.rs): the check of a new
-  recovery key and the texts of the backups
+  recovery key, the texts of the backups, and the texts of a return
+  (`RETURN_GUIDE`, `return_status`, `return_line`)
 - [`search.rs`](../crates/im-app/src/search.rs): case-insensitive search
   hits.
 - [`sync_status.rs`](../crates/im-app/src/sync_status.rs): shared

@@ -144,8 +144,14 @@ pub const REGISTRY: &[CommandSpec] = &[
     spec("saved", "", "open saved messages", Availability::Always),
     spec(
         "backup",
-        "[key | folder PATH | now | later]",
+        "[key | words | folder PATH | now | later]",
         "show the backup or change it",
+        Availability::Always,
+    ),
+    spec(
+        "restore",
+        "",
+        "what happens after a restore",
         Availability::Always,
     ),
     spec(
@@ -834,13 +840,14 @@ pub fn read_bridges(text: &str) -> Result<Bridges, BridgeProblem> {
     Ok(bridges)
 }
 
-// `/backup key`, `/backup folder PATH`, `/backup now`, `/backup later`.
+// `/backup` with key, words, folder PATH, now, or later.
 fn backup_action(rest: &str) -> Option<Action> {
     let (word, tail) =
         rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     let tail = tail.trim();
     match (word, tail.is_empty()) {
         ("key", true) => Some(Action::StartRecoveryKey),
+        ("words", true) => Some(Action::StartTakeRoots),
         ("now", true) => Some(Action::BackupNow),
         ("later", true) => Some(Action::BackupLater),
         ("folder", false) => Some(Action::BackupFolder(typed_path(tail))),
@@ -893,6 +900,7 @@ fn run(spec: &'static CommandSpec, rest: &str) -> Parsed {
         ("devices", true) => Action::ShowDevices,
         ("saved", true) => Action::OpenSaved,
         ("setup", true) => Action::ShowSetup,
+        ("restore", true) => Action::ShowGuide,
         ("backup", true) => Action::ShowBackup,
         ("backup", false) => match backup_action(rest) {
             Some(action) => action,

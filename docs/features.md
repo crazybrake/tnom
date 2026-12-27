@@ -50,11 +50,15 @@ change. the state is of 2026-11-21. the file of each module is in the
   server address outside of the sealed copy; no device but the primary can
   open the copy; a primary with no roots keeps the copy (`words_needed`,
   `take_roots` with `Roots`, `DeviceProblem::NoCopy`,
-  `set_recovery_key_with_loss`, `chats_without_root`; no screen has them
-  yet). tests: `im-evidence/tests/backup.rs`,
-  `the_sample_archive_of_version_1_reads` (`samples.rs`),
-  `a_cancelled_share_does_not_count_as_a_backup`, the unit tests of these
-  modules, and the native Settings contract tests. format:
+  `set_recovery_key_with_loss`, `BackupView.without_root`); the call with a
+  loss goes only after `Panel::KeyLoss` named the number. in `im-app`:
+  `Command::TakeRoots`, `Event::RootsTaken`,
+  `Command::RecoveryKeyWithLoss`, `Panel::OldWords`; in `im-tui`:
+  `/backup words`, the forms `Wizard::old_words` and `Wizard::key_loss`,
+  and the line in `view/frame.rs` that stays. tests:
+  `im-evidence/tests/backup.rs`, `the_sample_archive_of_version_1_reads`
+  (`samples.rs`), `a_cancelled_share_does_not_count_as_a_backup`, the unit
+  tests of these modules, and the native Settings contract tests. format:
   [storage.md](storage.md#archive-of-a-profile).
 - the client state is one JSON record in the vault (`State` in
   `client/state.rs`). new fields use `#[serde(default)]`, so old profiles
@@ -2203,9 +2207,9 @@ protocol, stored state, or live acceptance marks.
   needs the root of the leaf.
 - return of a person, the restored client: `client/comeback.rs`
   (`state_of`, `comeback_at`, `is_due`, `read_answers`, `join`, `settle`,
-  `judge`), `State.returning`, `restore` in `client/restore.rs`
-  (`Restore`), `ChatView.returning` and `Client::returning` (no screen
-  shows them yet), `ChatView.unproved` (`comeback::maker`, and
+  `judge`), `State.returning`, `restore` in `client/restore.rs` (`Restore`;
+  `empty_row` for a chat that only the copy has), `ChatView.returning` and
+  `Client::returning`, `ChatView.unproved` (`comeback::maker`, and
   `kept::ended` after an end with no proof), `Client::replaced`,
   `Problem::Replaced`, `GroupEvent::CameBack`. rules: one chat stops no
   other; a request is stored before it is sent; at most 3 in 24 hours; the
@@ -2227,22 +2231,39 @@ protocol, stored state, or live acceptance marks.
   `old_devices.rs` old devices and a lost primary, `rivals.rs` two restores
   of one file, `access.rs` tokens, servers, and own devices), a part of the
   test file `comeback.rs`.
+- return of a person, the screens: the texts and rules are in
+  `im-app/src/recovery.rs` (`RETURN_GUIDE`, `OTHER_DEVICES`, `RETURN_SOON`,
+  `return_status`, `return_line`, `unproved_text`, `loss_text`,
+  `roots_text`) and `state.rs` (`Panel::ReturnGuide`, `AppState::guide`,
+  `closed_text`, `backup_page`); `worker.rs` opens the client after a
+  restore (`show_opened`). the mark of the guide is `Snapshot.guide`
+  (`return_guide` in the vault), and `Command::CloseGuide` ends it. the
+  terminal draws them in `view/frame.rs` and `view/panels.rs`
+  (`draw_guide`, `draw_backup`). rules: a removal in a group with no proof
+  asks one time; a replaced profile sends nothing. tests:
+  `a_restore_with_keys_opens_the_client`, `the_worker_takes_the_old_words`
+  (`worker.rs`), `the_guide_opens_once_after_a_restore`,
+  `each_return_state_has_its_line`,
+  `a_removal_in_an_unproved_group_asks_first`,
+  `a_key_with_a_loss_names_the_number_first` (`im-app/tests/state.rs`),
+  `the_guide_fits_and_scrolls`, `the_request_for_the_words_stays`
+  (`im-tui/tests/screen.rs`). the screens of the Mac and the iPhone are
+  open.
 - return of a person, the work of a member: `client/return_record.rs`
   (request `IMRQ`, answer `IMRA`), `client/bring_back.rs` (`note_record`,
   `bring_back_due`, `merged_return`, `queue_answer`), `Chat.returns`,
   `PendingCommit.returned`, `Held::Answer` in `client/tree_object.rs`,
   `start_by_itself` in `client/direct_tokens.rs` (each start of new tokens
   that no person asked for; `comeback::holds_start` holds it),
-  `GroupEvent::Returned`, `ChatView.return_waits` (no screen shows it yet),
-  and `waits_for_time` in `client/watch.rs`. rules: one request of each
-  person; the caps of the lost person do not count; the answer is stored
-  with the merge; each holder of the manage token rotates; a newer request
-  outlives the merge of an older return (`after_commit`); an answer goes
-  only while its leaf is in the chat (`is_waited`); a welcome that waits
-  for its tree keeps its leaf (`a_late_answer_is_not_for_a_newer_leaf`).
-  tests: `im-evidence/tests/comeback.rs`, the unit tests of
-  `return_record.rs` and `bring_back.rs`, `the_return_line_has_its_text` in
-  `client/names.rs`.
+  `GroupEvent::Returned`, `ChatView.return_waits`, and `waits_for_time` in
+  `client/watch.rs`. rules: one request of each person; the caps of the
+  lost person do not count; the answer is stored with the merge; each
+  holder of the manage token rotates; a newer request outlives the merge of
+  an older return (`after_commit`); an answer goes only while its leaf is
+  in the chat (`is_waited`); a welcome that waits for its tree keeps its
+  leaf (`a_late_answer_is_not_for_a_newer_leaf`). tests:
+  `im-evidence/tests/comeback.rs`, the unit tests of `return_record.rs` and
+  `bring_back.rs`, `the_return_line_has_its_text` in `client/names.rs`.
 - return of a person, the commit: `return_of` in `group/device.rs`,
   `comes_back` in `group/rules.rs` (`RuleError::Return`), `bring_back` and
   `judge_return` in `chat_crypto/bring_back.rs`; `ReplacedByReturn` for an

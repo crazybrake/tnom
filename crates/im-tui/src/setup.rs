@@ -35,6 +35,10 @@ enum Stage {
     KeyCheck,
     RestoreFile,
     RestoreWords,
+    /// The words of the recovery key on a device that lives.
+    OldWords,
+    /// A typed yes to a new key that loses so many chats.
+    KeyLoss(usize),
 }
 
 /// Service values from the environment in debug mode, so that a test
@@ -223,7 +227,9 @@ impl Wizard {
                 | Stage::KeyWords
                 | Stage::KeyCheck
                 | Stage::RestoreFile
-                | Stage::RestoreWords => None,
+                | Stage::RestoreWords
+                | Stage::OldWords
+                | Stage::KeyLoss(_) => None,
             };
             let Some(value) = value else {
                 return Ok(None);
@@ -252,7 +258,9 @@ impl Wizard {
     pub fn hint(&self) -> &'static str {
         if matches!(self.stage, Stage::KeyWords) {
             " Enter I wrote them down · Esc cancel"
-        } else if self.link || self.recovery {
+        } else if self.is_old_words() {
+            " Enter continue · empty: words are lost · Esc cancel"
+        } else if self.link || self.recovery || self.is_key_loss() {
             " Enter continue · Esc cancel"
         } else if self.restores() {
             " Enter continue · empty line goes back"
@@ -267,19 +275,52 @@ impl Wizard {
         matches!(self.stage, Stage::RestoreFile | Stage::RestoreWords)
     }
 
+    /// The words of the recovery key on a device that lives.
+    pub fn old_words() -> Self {
+        let mut wizard = Self::new(false);
+        wizard.stage = Stage::OldWords;
+        wizard
+    }
+
+    /// The question before a new key that loses so many chats.
+    pub fn key_loss(chats: usize) -> Self {
+        let mut wizard = Self::new(false);
+        wizard.stage = Stage::KeyLoss(chats);
+        wizard
+    }
+
+    pub fn is_old_words(&self) -> bool {
+        matches!(self.stage, Stage::OldWords)
+    }
+
+    pub fn is_key_loss(&self) -> bool {
+        matches!(self.stage, Stage::KeyLoss(_))
+    }
+
     /// A text above the input.
-    pub fn note(&self) -> Option<&'static str> {
+    pub fn note(&self) -> Option<Cow<'static, str>> {
         match self.stage {
-            Stage::KeyWords => return Some(recovery::WRITE_DOWN),
-            Stage::Endpoint if self.chats => return Some(READ_NOTE),
-            Stage::Endpoint => return Some(RESTORE_NOTE),
+            Stage::KeyWords => return Some(recovery::WRITE_DOWN.into()),
+            Stage::Endpoint if self.chats => {
+                return Some(READ_NOTE.into())
+            }
+            Stage::Endpoint => return Some(RESTORE_NOTE.into()),
+            Stage::RestoreWords => {
+                let devices = recovery::OTHER_DEVICES;
+                let soon = recovery::RETURN_SOON;
+                return Some(format!("{devices}\n{soon}").into());
+            }
+            Stage::OldWords => return Some(recovery::WORDS_NEEDED.into()),
+            Stage::KeyLoss(chats) => {
+                return Some(recovery::loss_text(chats).into());
+            }
             _ => {}
         }
         let creates = self.first && !self.link && !self.enroll;
         (creates
             && !self.incomplete
             && matches!(self.stage, Stage::Password))
-        .then_some(im_app::onboard::NO_BACKUP)
+        .then_some(im_app::onboard::NO_BACKUP.into())
     }
 
     pub fn is_incomplete(&self) -> bool {
@@ -297,8 +338,10 @@ impl Wizard {
             "Link a device"
         } else if self.enroll {
             "New enrollment secret"
-        } else if self.recovery {
+        } else if self.recovery || self.is_key_loss() {
             "Recovery key"
+        } else if self.is_old_words() {
+            "Keys of your chats"
         } else if self.restores() {
             "Restore from a backup"
         } else if self.incomplete {
@@ -322,7 +365,10 @@ impl Wizard {
                     .into();
             }
             Stage::RestoreFile => "Path of the backup file:",
-            Stage::RestoreWords => "The 24 recovery words:",
+            Stage::RestoreWords | Stage::OldWords => {
+                "The 24 recovery words:"
+            }
+            Stage::KeyLoss(_) => "Type yes to make a new key:",
             Stage::Password | Stage::LinkPassword => "Password:",
             Stage::Confirmation => "Confirm password:",
             Stage::Endpoint => {
@@ -372,13 +418,15 @@ impl Wizard {
     /// The action failed: the form takes input again.
     pub fn resume(&mut self) {
         self.working = false;
-        if self.stage == Stage::RestoreWords {
+        if matches!(self.stage, Stage::RestoreWords | Stage::OldWords) {
             // the person mends a wrong word; good words mean that the
-            // file is at fault
+            // file or the key is at fault
             if RecoveryKey::parse(&self.input).is_err() {
                 return;
             }
-            self.stage = Stage::RestoreFile;
+            if self.stage == Stage::RestoreWords {
+                self.stage = Stage::RestoreFile;
+            }
         }
         self.input.clear();
     }
@@ -425,7 +473,7 @@ impl Wizard {
 
     /// A text that needs more than one line shows in full.
     pub fn wraps(&self) -> bool {
-        self.restores()
+        self.restores() || self.is_old_words()
     }
 
     // A profile with no server: the restore needs none.
@@ -510,6 +558,20 @@ impl Wizard {
                 }
                 let file = self.file.clone();
                 return Ok(Some(Action::Restore { file, words }));
+            }
+            Stage::OldWords => {
+                let words = self.input.clone();
+                return Ok(Some(if words.trim().is_empty() {
+                    Action::LostWords
+                } else {
+                    Action::TakeRoots(words)
+                }));
+            }
+            Stage::KeyLoss(_) => {
+                if !self.input.trim().eq_ignore_ascii_case("yes") {
+                    return Err("Type yes, or Esc to keep the old key");
+                }
+                return Ok(Some(Action::AcceptLoss));
             }
             Stage::Endpoint => {
                 match self.input.trim() {
@@ -667,9 +729,56 @@ mod tests {
     #[test]
     fn the_first_start_says_what_a_backup_is_for() {
         let wizard = Wizard::new(true);
-        assert_eq!(wizard.note(), Some(im_app::onboard::NO_BACKUP));
+        let note = wizard.note();
+        assert_eq!(note.as_deref(), Some(im_app::onboard::NO_BACKUP));
         // an unlock of an existing profile says nothing of it
         assert_eq!(Wizard::new(false).note(), None);
+    }
+
+    #[test]
+    fn the_restore_form_warns_about_the_other_devices() {
+        let note = Wizard::restore_from("/b".into()).note().unwrap();
+        let (devices, soon) = note.split_once('\n').unwrap();
+        assert_eq!(devices, recovery::OTHER_DEVICES);
+        assert_eq!(soon, recovery::RETURN_SOON);
+    }
+
+    #[test]
+    fn the_devices_form_takes_the_old_words() {
+        let mut wizard = Wizard::old_words();
+        assert_eq!(wizard.note().as_deref(), Some(recovery::WORDS_NEEDED));
+        wizard.paste("one two");
+        assert!(matches!(
+            wizard.submit(),
+            Ok(Some(Action::TakeRoots(words)))
+                if words.as_str() == "one two"
+        ));
+        assert!(wizard.is_working());
+        // the person mends a wrong word
+        wizard.resume();
+        assert_eq!(wizard.input.as_str(), "one two");
+        // good words of another key go
+        let key = RecoveryKey::generate().unwrap();
+        wizard.input = key.words();
+        assert!(wizard.submit().is_ok());
+        wizard.resume();
+        assert!(wizard.input.is_empty());
+        assert!(matches!(wizard.submit(), Ok(Some(Action::LostWords))));
+    }
+
+    #[test]
+    fn a_loss_needs_a_typed_yes() {
+        let mut wizard = Wizard::key_loss(3);
+        let note = wizard.note();
+        assert_eq!(note, Some(recovery::loss_text(3).into()));
+        for text in ["", "no"] {
+            wizard.input.clear();
+            wizard.paste(text);
+            assert!(wizard.submit().is_err(), "{text}");
+        }
+        wizard.input.clear();
+        wizard.paste(" Yes ");
+        assert!(matches!(wizard.submit(), Ok(Some(Action::AcceptLoss))));
     }
 
     #[test]

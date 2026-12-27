@@ -29,7 +29,10 @@ pub(super) fn draw(
     // a note above the input, wrapped by words to the room of the form
     let mut note: Vec<String> = form
         .note()
-        .map(|text| wrap(text, width.saturating_sub(4) as usize))
+        .map(|text| {
+            let room = width.saturating_sub(4) as usize;
+            text.lines().flat_map(|part| wrap(part, room)).collect()
+        })
         .unwrap_or_default();
     if !form.grid().is_empty() {
         note.push(String::new());
@@ -117,7 +120,7 @@ fn input_rows(form: &Wizard, room: usize) -> (Vec<String>, u16, u16) {
 }
 
 /// The words of `text` in lines of at most `width` cells.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match lines.last_mut() {

@@ -162,7 +162,7 @@ fn contact_takes_a_name_and_a_note() {
 
 #[test]
 fn every_registry_entry_parses_to_an_action() {
-    assert_eq!(REGISTRY.len(), 36);
+    assert_eq!(REGISTRY.len(), 37);
     for spec in REGISTRY {
         let sample = match spec.name {
             "revoke" | "approve" | "reject" => "1",
@@ -211,7 +211,7 @@ fn every_registry_entry_is_in_help_output() {
 
 #[test]
 fn suggestions_match_prefix_and_availability() {
-    assert_eq!(names("/re", true, false), ["rename"]);
+    assert_eq!(names("/re", true, false), ["rename", "restore"]);
     assert!(!names("/", false, false).contains(&"verify"));
     assert!(names("/", true, false).contains(&"verify"));
     assert!(!names("/de", true, false).contains(&"debug"));
@@ -1154,6 +1154,12 @@ fn backup_takes_its_words() {
     assert!(matches!(run("/backup"), Some(Action::ShowBackup)));
     assert!(matches!(run("/backup key"), Some(Action::StartRecoveryKey)));
     assert!(matches!(run("/backup now"), Some(Action::BackupNow)));
+    let words = run("/backup words");
+    assert!(matches!(words, Some(Action::StartTakeRoots)));
+    assert!(matches!(run("/restore"), Some(Action::ShowGuide)));
+    // words on the command line would show
+    assert!(matches!(parse("/backup words one"), Parsed::Usage(_)));
+    assert!(matches!(parse("/restore file"), Parsed::Usage(_)));
     assert!(matches!(run("/backup later"), Some(Action::BackupLater)));
     assert!(matches!(run("/backup folder /my disk/tnom"),
         Some(Action::BackupFolder(path))

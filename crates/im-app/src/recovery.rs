@@ -1,9 +1,13 @@
 //! The recovery key while a person writes it down, and the texts of the
 //! backups that the clients share.
 
+use crate::text::clean_text;
 use anyhow::Result;
 use im_core::backup::RecoveryKey;
-use im_core::client::{BackupProblem, BackupView};
+use im_core::client::{
+    BackupProblem, BackupView, ChatView, Problem, ReturnState, Roots,
+    Snapshot,
+};
 use zeroize::Zeroizing;
 
 /// A new recovery key that does not work yet: it starts to work after
@@ -12,6 +16,8 @@ pub struct KeyForm {
     key: RecoveryKey,
     /// The places of the asked words, from 1, in order.
     asked: [usize; 3],
+    /// The person accepted that new files cannot bring back some chats.
+    loss: bool,
 }
 
 impl KeyForm {
@@ -26,7 +32,15 @@ impl KeyForm {
             *place = left.remove(at as usize);
         }
         asked.sort_unstable();
-        Ok(Self { key, asked })
+        Ok(Self { key, asked, loss: false })
+    }
+
+    pub(crate) fn with_loss(self, loss: bool) -> Self {
+        Self { loss, ..self }
+    }
+
+    pub(crate) fn loses_chats(&self) -> bool {
+        self.loss
     }
 
     /// The 24 words with one space between them.
@@ -55,6 +69,8 @@ impl KeyForm {
 
 pub const WRONG_WORDS: &str =
     "These are not the asked words. Look at your paper";
+pub const NOT_NEEDED: &str =
+    "This device has the keys of its chats. It needs no words";
 pub const NOT_THE_KEY: &str =
     "These are not 24 recovery words. Look for a wrong or missing word";
 pub const KEY_WORKS: &str = "The recovery key works now";
@@ -68,8 +84,154 @@ pub const REMIND: &str =
 /// Above the 24 words.
 pub const WRITE_DOWN: &str =
     "Write these 24 words on paper, in this order. They show only once. \
-     Who has them and a backup file can read all your messages. Keep \
-     them apart from the file.";
+     The file and these words together give full access to your chats. \
+     Keep them apart from the file.";
+/// The two notes of a restore, before the words are typed.
+pub const OTHER_DEVICES: &str =
+    "All your other devices leave the chats. If one still works, link a \
+     new device from it instead";
+pub const RETURN_SOON: &str =
+    "Your old messages show at once. Then tnom returns to your chats by \
+     itself; this can take from minutes to days.";
+/// In place of the guide, after the restore of a file with no keys.
+pub const OLD_MESSAGES_ONLY: &str =
+    "This file has the old messages only. Ask a member of each chat for \
+     a new invitation.";
+/// After a new key took the place of an old one.
+pub const DESTROY_OLD: &str = "Destroy the old files and the old words";
+/// What a backup cannot do, where a person sets it up.
+pub const LIMITS: &str =
+    "A chat comes back when another member is online; a chat newer than \
+     the last file needs a new invitation";
+/// It stays on the screen until the words were typed.
+pub const WORDS_NEEDED: &str =
+    "Type your 24 recovery words now. Until then new backup files cannot \
+     bring your chats back";
+
+/// A text that a person reads one time.
+pub struct Guide {
+    pub title: &'static str,
+    pub lines: &'static [&'static str],
+}
+
+/// What a person sees after a restore, and why.
+pub const RETURN_GUIDE: Guide = Guide {
+    title: "What happens now",
+    lines: &[
+        "Your old messages are here. You can read them without a network.",
+        "tnom asks each chat to let you back in. Nobody has to approve \
+         it, but one member has to be online. This can take from minutes \
+         to days.",
+        "Until then you can read a chat, but not write in it. You can \
+         close tnom; it goes on at the next start.",
+        "Your other devices leave the chats. Link them again from this \
+         one.",
+        "Messages between the last backup and your return do not come \
+         back.",
+        "In a group, wait until a second member writes before you remove \
+         somebody. Then you know that the group is the real one. A \
+         device that you link gets the group after that, too.",
+        "If a chat says \"Ask a member for a new invitation\", its keys \
+         changed after the backup. The old messages stay here. A chat \
+         that is newer than the backup is not here.",
+        "When your chats are back, make a new recovery key. The lost \
+         device knows the old one.",
+    ],
+};
+
+/// The state of all returns of this client, while some of them wait.
+pub fn return_status(snapshot: &Snapshot) -> Option<String> {
+    match snapshot.returning {
+        0 => None,
+        1 => Some("Coming back to 1 chat".to_owned()),
+        count => Some(format!("Coming back to {count} chats")),
+    }
+}
+
+/// What the person must know about the return into this chat: the own
+/// one, or the one of another member.
+pub fn return_line(chat: &ChatView) -> Option<String> {
+    if let Some(state) = chat.returning {
+        let text = match state {
+            ReturnState::Waiting => "Waiting for a member to come online",
+            ReturnState::NeedsInvitation => {
+                "Ask a member for a new invitation"
+            }
+            ReturnState::Gone => "This chat is no longer on the server",
+        };
+        return Some(text.to_owned());
+    }
+    if chat.problem == Some(Problem::Removed) {
+        let maker = clean_text(chat.unproved.as_ref()?);
+        return Some(format!(
+            "Removed by {maker}, in a group that was not confirmed"
+        ));
+    }
+    let wait = chat.return_waits.first()?;
+    let name = clean_text(&wait.name);
+    let late: Vec<String> = wait
+        .late
+        .iter()
+        // the lost device of the person never updates
+        .filter(|one| **one != wait.name)
+        .map(|one| clean_text(one))
+        .collect();
+    let others = match late.as_slice() {
+        [] => {
+            return Some(format!(
+                "{name} cannot come back here. Send a new invitation"
+            ));
+        }
+        [one] => format!("{one} updates"),
+        [one, two] => format!("{one} and {two} update"),
+        [first @ .., last] => {
+            format!("{}, and {last} update", first.join(", "))
+        }
+    };
+    Some(format!("{name} can come back after {others} tnom"))
+}
+
+/// The question before a new key that loses `chats` live chats.
+pub fn loss_text(chats: usize) -> String {
+    let count = match chats {
+        // the chats of the copy that do not live here
+        0 => {
+            return "New files cannot bring back the chats that are only \
+                    in the old backup"
+                .to_owned();
+        }
+        1 => "1 chat".to_owned(),
+        count => format!("{count} chats"),
+    };
+    format!(
+        "New files cannot bring back {count} that began on the lost device"
+    )
+}
+
+/// The answer to good words on a device that lives.
+pub fn roots_text(roots: Roots) -> String {
+    let chats = |count, more: &str| match count {
+        1 => format!("1 {more}chat"),
+        count => format!("{count} {more}chats"),
+    };
+    let mut text = format!("Keys of {} are back", chats(roots.chats, ""));
+    if roots.kept > 0 {
+        let be = if roots.kept == 1 { "is" } else { "are" };
+        let more = chats(roots.kept, "more ");
+        text.push_str(&format!(". {more} {be} only in the backup"));
+    }
+    text
+}
+
+/// The question before a removal in a group that `maker` can have
+/// invented.
+pub fn unproved_text(maker: &str) -> String {
+    format!(
+        "This group is not confirmed yet. Wait for a message from someone \
+         other than {}, or the others may lose access",
+        clean_text(maker)
+    )
+}
 
 pub fn problem_text(problem: BackupProblem) -> &'static str {
     match problem {
@@ -83,6 +245,9 @@ pub fn problem_text(problem: BackupProblem) -> &'static str {
 
 /// What the client asks of the person now, if it asks anything.
 pub fn request(view: &BackupView) -> Option<&'static str> {
+    if view.words_needed {
+        return Some(WORDS_NEEDED);
+    }
     match (view.offer || view.remind, view.key) {
         (false, _) => None,
         (true, false) => Some(KEY_OFFER),
@@ -105,15 +270,26 @@ pub fn last_text(last: Option<u64>, now: u64) -> String {
 
 /// The state of the recovery key in one line.
 pub fn key_text(view: &BackupView) -> String {
+    if view.words_needed {
+        return WORDS_NEEDED.to_owned();
+    }
     match (view.key, &view.primary) {
         (true, _) if view.stale => STALE_OFFER.to_owned(),
         (true, _) => "Recovery key: made".to_owned(),
         (false, Some(name)) => format!(
             "Recovery key: none. Make it on {}, your main device",
-            crate::text::clean_text(name)
+            clean_text(name)
         ),
         (false, None) => "Recovery key: none".to_owned(),
     }
+}
+
+/// The page of the backups: their state, what the client asks, and what
+/// a backup cannot do.
+pub fn page(view: &BackupView, now: u64) -> Vec<String> {
+    let mut page = lines(view, now);
+    page.push(LIMITS.to_owned());
+    page
 }
 
 /// All lines of the state of the backups.
@@ -122,7 +298,7 @@ pub fn lines(view: &BackupView, now: u64) -> Vec<String> {
         || "Folder: none".to_owned(),
         |path| {
             let path = path.display().to_string();
-            format!("Folder: {}", crate::text::clean_text(&path))
+            format!("Folder: {}", clean_text(&path))
         },
     );
     let mut lines = vec![key_text(view), folder];

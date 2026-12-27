@@ -1,6 +1,7 @@
 mod common;
 
 use common::*;
+use im_app::state::AppState;
 use im_core::client::{
     ChatView, Delivery, DeviceView, InviteView, LinkView, MemberView,
     Problem, Setup, TransferState, TransferView, Verification,
@@ -1652,4 +1653,172 @@ fn restored_chats_show_no_server_and_no_connection() {
     assert!(text.contains("● no server · "), "{text}");
     assert!(!text.contains("connecting"), "{text}");
     assert!(!text.contains("·  ·"), "{text}");
+}
+
+fn restored_snapshot() -> im_core::client::Snapshot {
+    let old = im_core::client::ChatView {
+        restored: true,
+        returning: Some(im_core::client::ReturnState::Waiting),
+        messages: vec![message("long ago", false, Delivery::PeerReceived)],
+        ..chat("a", "Old friend")
+    };
+    im_core::client::Snapshot {
+        returning: 1,
+        guide: Some(true),
+        ..common::snapshot(vec![old])
+    }
+}
+
+fn at_start(snapshot: im_core::client::Snapshot) -> AppState {
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(im_app::worker::Event::Ready(snapshot));
+    state
+}
+
+/// The text of the innermost frame of each row, with one space between
+/// the words.
+fn words_of(lines: &[String]) -> String {
+    let inner = |line: &String| {
+        let parts = line.split('│').filter(|part| !part.is_empty());
+        parts.max_by_key(|part| part.chars().count()).map(str::to_owned)
+    };
+    let text: Vec<String> = lines.iter().filter_map(inner).collect();
+    let text = text.join(" ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_guide_fits_and_scrolls() {
+    use im_app::recovery::RETURN_GUIDE;
+    let state = at_start(restored_snapshot());
+    let mut ui = im_tui::view::UiState::new(true);
+    let (mut seen, mut last) = (String::new(), String::new());
+    for _ in 0..40 {
+        let lines = screen(80, 24, &state, &mut ui);
+        let text = words_of(&lines);
+        assert!(text.contains(RETURN_GUIDE.title), "{text}");
+        assert!(text.contains("Esc close"), "{text}");
+        if text == last {
+            break;
+        }
+        seen.push_str(&text);
+        last = text;
+        ui.panel_scroll += 1;
+    }
+    for line in RETURN_GUIDE.lines {
+        // a row at the edge shows one part of a long line at a time
+        for part in line.split(". ") {
+            assert!(seen.contains(part), "{part}");
+        }
+    }
+    // a small window scrolls to the end too
+    ui.panel_scroll = 1000;
+    let text = words_of(&screen(40, 12, &state, &mut ui));
+    assert!(text.contains("device knows the old one."), "{text}");
+}
+
+#[test]
+fn a_return_shows_its_state_and_its_chat() {
+    use im_app::action::Action;
+    let mut state = at_start(restored_snapshot());
+    state.dispatch(Action::ClosePanel);
+    let mut ui = im_tui::view::UiState::new(true);
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    assert!(text.contains("Coming back to 1 chat · /restore"), "{text}");
+    assert!(
+        text.contains("Waiting for a member to come online"),
+        "{text}"
+    );
+    assert!(text.contains("long ago"), "{text}");
+    // a member's side, in a normal chat
+    let mut live = chat("a", "Team");
+    live.return_waits = vec![im_core::client::ReturnWait {
+        name: "Alice".into(),
+        late: vec!["Carol".into()],
+    }];
+    let (state, mut ui) = open(vec![live]);
+    let text = screen(80, 16, &state, &mut ui).join("\n");
+    let line = "Alice can come back after Carol updates tnom";
+    assert!(text.contains(line), "{text}");
+    assert!(!text.contains("Coming back"), "{text}");
+}
+
+#[test]
+fn a_replaced_profile_shows_no_composer() {
+    let mut snapshot = common::snapshot(vec![chat("a", "bob")]);
+    snapshot.replaced = true;
+    let state = at_start(snapshot);
+    let mut ui = im_tui::view::UiState::new(true);
+    let text = words_of(&screen(80, 16, &state, &mut ui));
+    let line = "› This profile was restored on another device";
+    assert!(text.contains(line), "{text}");
+    assert!(text.contains("/ for commands"), "{text}");
+}
+
+#[test]
+fn the_request_for_the_words_stays() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.backup.words_needed = true;
+    for _ in 0..2 {
+        let text = words_of(&screen(80, 24, &state, &mut ui));
+        assert!(text.contains(im_app::recovery::WORDS_NEEDED), "{text}");
+        assert!(text.contains("/backup words"), "{text}");
+        // a key press takes a notice away
+        state.notice = None;
+    }
+    state.backup.words_needed = false;
+    let text = words_of(&screen(80, 24, &state, &mut ui));
+    assert!(!text.contains("recovery words"), "{text}");
+}
+
+#[test]
+fn a_long_notice_shows_in_full() {
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    let long = im_app::recovery::unproved_text("Dave");
+    state.notice = Some(im_app::state::Notice {
+        text: long.clone(),
+        error: true,
+        hint: Some("/remove again removes the member anyway"),
+    });
+    let text = words_of(&screen(80, 24, &state, &mut ui));
+    assert!(text.contains(&long), "{text}");
+    assert!(text.contains("removes the member anyway"), "{text}");
+}
+
+#[test]
+fn the_backup_page_shows_the_limits_and_the_guide() {
+    use im_app::action::Action;
+    use im_app::recovery;
+    let mut state = at_start(restored_snapshot());
+    let mut ui = im_tui::view::UiState::new(true);
+    state.dispatch(Action::ClosePanel);
+    state.dispatch(Action::ShowBackup);
+    let text = words_of(&screen(80, 24, &state, &mut ui));
+    assert!(text.contains("Folder: none"), "{text}");
+    assert!(text.contains(recovery::LIMITS), "{text}");
+    assert!(text.contains("/restore"), "{text}");
+    let (mut state, mut ui) = open(vec![chat("a", "bob")]);
+    state.dispatch(Action::ShowBackup);
+    let text = words_of(&screen(80, 24, &state, &mut ui));
+    assert!(!text.contains("/restore"), "{text}");
+}
+
+#[test]
+fn the_restore_and_the_words_forms_fit() {
+    use im_tui::setup::Wizard;
+    let mut state = AppState::new(false, "/p".into(), false);
+    state.apply(im_app::worker::Event::NeedsSetup);
+    state.notice = None;
+    let mut ui = UiState::new(true);
+    let forms = [
+        (Wizard::restore_from("/b".into()), "minutes to days."),
+        (Wizard::old_words(), "bring your chats back"),
+        (Wizard::key_loss(3), "began on the lost device"),
+    ];
+    for (form, end) in forms {
+        let hint = form.hint().trim().to_owned();
+        ui.form = Some(form);
+        let text = words_of(&screen(80, 24, &state, &mut ui));
+        assert!(text.contains(end) && text.contains(&hint), "{text}");
+    }
 }

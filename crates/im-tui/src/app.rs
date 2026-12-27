@@ -665,9 +665,10 @@ impl App {
             }
         } else if new.written > old.written && old.key {
             state.notice = notice("The backup is written", false, None);
-        } else if let Some(text) =
-            recovery::request(new).filter(|text| self.asked != Some(*text))
-        {
+        } else if let Some(text) = recovery::request(new).filter(|text| {
+            // the words have a line that stays
+            !new.words_needed && self.asked != Some(*text)
+        }) {
             self.asked = Some(text);
             let hint = if text == recovery::REMIND {
                 "/backup folder PATH"
@@ -770,8 +771,23 @@ impl App {
                     self.ui.form = Some(Wizard::recovery(key));
                 }
             }
+            Phase::Open
+                if matches!(state.view().panel, Panel::OldWords) =>
+            {
+                let form = self.ui.form.as_ref();
+                if !form.is_some_and(Wizard::is_old_words) {
+                    self.ui.form = Some(Wizard::old_words());
+                }
+            }
             Phase::Open | Phase::Reading | Phase::Stopped => {
-                self.ui.form = None;
+                if let Panel::KeyLoss(chats) = state.view().panel {
+                    let form = self.ui.form.as_ref();
+                    if !form.is_some_and(Wizard::is_key_loss) {
+                        self.ui.form = Some(Wizard::key_loss(chats));
+                    }
+                } else {
+                    self.ui.form = None;
+                }
             }
         }
         if matches!(state.view().panel, Panel::None) {
@@ -1346,6 +1362,43 @@ mod tests {
         type_line(&mut app, "", |app| {
             matches!(app.session.state.phase, Phase::Reading)
         });
+        app.perform(Action::Quit);
+    }
+
+    #[test]
+    fn the_old_words_and_the_loss_have_their_forms() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = app(&root);
+        app.session.state.notice = None;
+        app.session.state.backup.words_needed = true;
+        app.session.state.backup.stale = true;
+        app.session.state.backup.offer = true;
+        app.session.state.backup.without_root = 2;
+        // the request has its own line, so no notice hides it
+        app.note_backup();
+        assert!(app.session.state.notice.is_none());
+        let label = |app: &App| {
+            app.ui.form.as_ref().map(|form| form.label().to_string())
+        };
+        app.perform(Action::StartRecoveryKey);
+        app.sync();
+        assert_eq!(label(&app).as_deref(), Some("The 24 recovery words:"));
+        app.ui.form.as_mut().unwrap().paste("abandon");
+        app.submit_form();
+        assert!(!app.ui.form.as_ref().unwrap().is_working());
+        app.ui.form.as_mut().unwrap().input.clear();
+        app.submit_form();
+        app.sync();
+        let yes = Some("Type yes to make a new key:");
+        assert_eq!(label(&app).as_deref(), yes);
+        app.ui.form.as_mut().unwrap().paste("yes");
+        app.submit_form();
+        app.sync();
+        assert!(app.ui.form.as_ref().is_some_and(Wizard::is_recovery));
+        app.perform(Action::ClosePanel);
+        app.sync();
+        assert!(app.ui.form.is_none());
+        assert!(app.session.state.key_form.is_none());
         app.perform(Action::Quit);
     }
 

@@ -2249,6 +2249,20 @@ server. its notes go through the server of the self group, and no screen
 says which one. show it in the Info of Saved messages (item 10 of the iOS
 review of 2026-12-16).
 
+## a reminder for each chat that comes back later
+
+found by the review of 2026-12-27. after a restore the client asks for a
+new backup until the first file is written. a chat that comes back after
+this file, or a group that changes its tokens later, has the old tokens in
+it. with no folder (always on the iPhone) only the weekly reminder follows,
+so a second loss in that time needs a new invitation to such a chat.
+
+- idea: show the reminder again when a chat came back, or changed its
+  tokens, after the last file.
+- a file that was started before the first return and confirmed after it
+  also ends the reminder. store the time of the first return and compare it
+  with the time of the file.
+
 ## device removal residuals
 
 found while building the removal of a device (2026-12-04):

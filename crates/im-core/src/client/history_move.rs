@@ -1168,6 +1168,7 @@ mod tests {
             code_warning: true,
             returning: Vec::new(),
             replaced_at: None,
+            kept: Vec::new(),
         };
         let gid = Blob::new(vec![3; 32]).unwrap();
         let chats = chat_list(&state);

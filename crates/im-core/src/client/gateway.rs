@@ -423,6 +423,7 @@ mod tests {
             code_warning: true,
             returning: Vec::new(),
             replaced_at: None,
+            kept: Vec::new(),
             own: None,
         }
     }

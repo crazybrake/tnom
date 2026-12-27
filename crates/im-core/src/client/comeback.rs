@@ -204,9 +204,7 @@ pub(super) fn give_up(
         for ask in &one.asks {
             forget_ask(conn, state, ask)?;
         }
-        if !state.chats.iter().any(|chat| chat.own == one.root) {
-            forget_signer(conn, &one.root)?;
-        }
+        super::kept::forget_root(conn, state, &one.root)?;
     }
     Ok(())
 }
@@ -337,8 +335,9 @@ pub(super) fn unproved(state: &State, index: usize) -> bool {
     maker(state, chat).is_some() || (chat.lost && waits())
 }
 
-/// The maker of the welcome of a live chat with no proof. It is what
-/// the person sees of `unproved`: a chat that is lost has its own state.
+/// The maker of the welcome of a live chat with no proof, or of a chat
+/// that ended before the proof. It is what the person sees of
+/// `unproved`: a chat that waits again has its own state.
 pub(super) fn maker<'a>(
     state: &'a State,
     chat: &Chat,
@@ -346,7 +345,9 @@ pub(super) fn maker<'a>(
     let gid = chat.group.as_deref();
     let of_chat =
         |one: &&Returning| one.joined && gid == Some(one.gid.data());
-    state.returning.iter().find(of_chat)?.maker.as_ref()
+    let live = state.returning.iter().find(of_chat);
+    let ended = || super::kept::ended(state, gid)?.maker.as_ref();
+    live.and_then(|one| one.maker.as_ref()).or_else(ended)
 }
 
 /// Whether a departing chat waits with its leave: the leave would go
@@ -410,7 +411,10 @@ pub(super) fn known_manage(state: &State, chat: &Chat) -> Option<Token> {
 pub(super) fn hidden<'a>(state: &'a State, gid: &Blob) -> &'a [MemberId] {
     let mut all = state.returning.iter();
     let one = all.find(|one| one.maker.is_some() && one.gid == *gid);
-    one.map_or(&[], |one| &one.known)
+    let ended = || super::kept::ended(state, Some(gid.data()));
+    one.map(|one| &one.known)
+        .or_else(|| ended().map(|one| &one.known))
+        .map_or(&[], Vec::as_slice)
 }
 
 /// The highest number of a request of this client in a chat; 0 when it
@@ -432,6 +436,7 @@ pub(super) fn state_of(conn: &Connection, copy: KeyCopy) -> Result<State> {
         code_warning: true,
         returning: Vec::new(),
         replaced_at: None,
+        kept: Vec::new(),
     };
     let mut ids = Vec::new();
     for server in copy.servers {
@@ -782,7 +787,11 @@ fn next_step(state: &State, gid: &Blob, now: u64) -> Result<Next> {
     let one = find(state, gid)?;
     let index = chat_of(state, gid.data());
     let chat = index.map(|index| &state.chats[index]);
-    let Some(chat) = chat.filter(|chat| !chat.replaced) else {
+    // `kept` has what a later return needs of a closed one
+    let goes_on = |chat: &&Chat| {
+        !chat.replaced && !matches!(chat.stage, Stage::Closed)
+    };
+    let Some(chat) = chat.filter(goes_on) else {
         return Ok(Next::End);
     };
     // a false group can start new tokens, or hide that the person is a

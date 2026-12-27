@@ -16,6 +16,7 @@ mod group;
 mod history;
 mod history_move;
 mod join;
+mod kept;
 mod key_copy;
 mod keycheck;
 mod names;
@@ -48,6 +49,7 @@ pub use gateway::{
 pub use gateways::{single, Connector};
 pub use group::{ChatServerDown, GroupProblem, InviteOptions};
 pub use history_move::{HistoryPhase, HistoryView};
+pub use kept::Roots;
 #[cfg(feature = "test-hooks")]
 pub use key_copy::open_key_copy;
 pub use restore::{delete_restored, restore, restored_views, Restore};
@@ -945,6 +947,7 @@ impl Client {
             code_warning: true,
             returning: Vec::new(),
             replaced_at: None,
+            kept: Vec::new(),
             own: None,
         };
         let mut mailboxes = Mailboxes::new(connector);
@@ -1066,6 +1069,7 @@ impl Client {
             code_warning: true,
             returning: Vec::new(),
             replaced_at: None,
+            kept: Vec::new(),
             own: None,
         }
     }

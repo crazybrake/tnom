@@ -74,6 +74,33 @@ impl Client {
         })
     }
 
+    /// The commit that takes a person out of the false group of this
+    /// client. A bad member changes no token on the server.
+    pub fn removal_in_false_group(
+        &mut self,
+        id: &str,
+        member: &MemberId,
+    ) -> Result<Blob> {
+        self.vault.transaction(|conn| {
+            let state = State::load(conn)?;
+            let chat = &state.chats[state.chat_index(id)?];
+            let gid = chat.group.as_ref().ok_or_else(invalid)?;
+            let mut next = chat_crypto::state(conn, gid)?;
+            next.roles.remove(member);
+            let plan = chat_crypto::Plan {
+                adds: Vec::new(),
+                removes: vec![member.clone()],
+                remove_leaves: Vec::new(),
+                state: Some(next),
+                own_name: None,
+            };
+            let signer = load_signer(conn, chat.own_leaf())?;
+            let made =
+                chat_crypto::commit(conn, gid, &signer, plan, usize::MAX)?;
+            Blob::new(made.commit)
+        })
+    }
+
     /// Notes a member as a person whose welcome found its answer slot
     /// answered: the next sync removes it.
     pub fn note_refused_joiner(

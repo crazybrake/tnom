@@ -330,10 +330,15 @@ fn accepts(
 
 /// A chat that a new device can join: a ready direct chat or group,
 /// on any gateway (the offer names a gateway that is not the first).
-/// A departing chat is hidden and goes to no device; a lost chat can
-/// add no device.
+/// A lost chat can add no device.
 pub(super) fn transferable(chat: &Chat) -> bool {
-    if chat.departing || chat.lost {
+    !chat.lost && joinable(chat)
+}
+
+/// The same with a lost chat. A departing chat is hidden and goes to no
+/// device.
+pub(super) fn joinable(chat: &Chat) -> bool {
+    if chat.departing {
         return false;
     }
     let joinable = match chat.kind {
@@ -765,6 +770,7 @@ fn left(conn: &Connection, state: &mut State, gid: &[u8]) -> Result<()> {
     // `delete_chat` needs it to erase the root of a maker.
     let mut keep_adopt = false;
     let comes_back = super::comeback::can_come_back(state, gid);
+    super::kept::forget(conn, state, gid)?;
     if let Some(index) = chat_of(state, gid) {
         let chat = &mut state.chats[index];
         let id = chat.id.clone();
@@ -838,6 +844,7 @@ pub(super) fn lost(state: &mut State, index: usize) -> Result<()> {
     let gid = chat.group.clone().ok_or_else(invalid)?;
     chat.lost = true;
     chat.pending_commit = None;
+    super::kept::note_unproved(state, index)?;
     drop_sealed(state, index);
     let Some(own) = state.own.as_mut() else { return Ok(()) };
     // no device adds the primary again
@@ -876,6 +883,7 @@ pub(super) fn replaced(
     drop_sealed(state, index);
     drop_queued(state, index);
     state.replaced_at.get_or_insert(now()?);
+    super::kept::forget(conn, state, &gid)?;
     super::comeback::give_up(conn, state, &gid)
 }
 
@@ -2682,6 +2690,7 @@ pub(super) mod tests {
             code_warning: true,
             returning: Vec::new(),
             replaced_at: None,
+            kept: Vec::new(),
             own: Some(own),
         }
     }

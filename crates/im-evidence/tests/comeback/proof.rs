@@ -6,7 +6,8 @@ use super::lies::{
 };
 use super::repeat::{append, requests};
 use super::*;
-use crate::{four, Four};
+use crate::common::devices::settle;
+use crate::{four, records, Four};
 use im_core::client::{FalseAnswer, Problem};
 use im_wire::Blob;
 
@@ -133,6 +134,51 @@ fn a_removal_by_the_maker_ends_the_chat() -> Result<()> {
     assert_eq!(chat.problem, Some(Problem::Removed));
     assert!(chat.returning.is_none());
     Ok(())
+}
+
+/// The maker takes the person out of its false group. The chat ends with
+/// no new request, as an honest manager can do the same.
+#[test]
+fn a_removal_in_a_false_group_keeps_the_way_back() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (mut back, four) = lost_member(&fixture)?;
+    let Four { mut bob, mut carol, mut dave, ids, .. } = four;
+    let request = records(&fixture, b"IMRQ").pop().expect("a request");
+    let kind = FalseAnswer::Pair;
+    let lie = bob.go_into_false_group(&ids[1], request.data(), kind)?;
+    append(&fixture, (&mut bob, &ids[1]), lie)?;
+    settle(&mut [&mut back, &mut bob])?;
+    let team = named_chat(&back, "Team")?;
+    let maker = team.unproved.clone();
+    assert!(maker.is_some());
+    let gone = back.root_of_chat(&team.id)?;
+    let commit = bob.removal_in_false_group(&ids[1], &gone)?;
+    append(&fixture, (&mut bob, &ids[1]), commit)?;
+    settle(&mut [&mut back])?;
+    three_texts(&mut carol, &ids[2])?;
+    settle(&mut [&mut back])?;
+    drop(back);
+    let mut back = fixture.reopen("new")?;
+    back.sync()?;
+    assert_eq!((requests(&fixture), back.returning()?), (1, 0));
+    let chat = view(&back, &team.id)?;
+    assert_eq!(chat.problem, Some(Problem::Removed));
+    assert_eq!(chat.unproved, maker, "it names the maker");
+    let file = file_of(&back)?;
+    drop(back);
+    let (mut third, done) = restored(&fixture, "third", &file, &words(7))?;
+    assert_eq!(done.returning, 1);
+    third.sync()?;
+    carol.sync()?;
+    settle(&mut [&mut third])?;
+    let id = named_chat(&third, "Team")?.id;
+    dave.sync()?;
+    dave.send(ids[3].clone(), "welcome back")?;
+    settle(&mut [&mut dave, &mut third, &mut carol])?;
+    assert_eq!(third.returning()?, 0);
+    assert_eq!(named_chat(&third, "Team")?.unproved, None);
+    both_talk((&mut dave, &ids[3]), (&mut third, &id))
 }
 
 #[test]

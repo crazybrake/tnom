@@ -1434,6 +1434,7 @@ fn device_failure_message(error: &anyhow::Error) -> Option<&'static str> {
             DeviceProblem::RemoveSelf.description()
         }
         DeviceProblem::NoRoots => DeviceProblem::NoRoots.description(),
+        DeviceProblem::NoCopy => DeviceProblem::NoCopy.description(),
     })
 }
 

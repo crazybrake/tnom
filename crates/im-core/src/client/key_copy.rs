@@ -3,11 +3,11 @@
 //! words of the recovery key open it (docs/storage.md, "the copy of the
 //! keys").
 
-use super::gateway::GatewayId;
-use super::state::{Chat, State};
-use super::transfer::transferable;
+use super::gateway::{Gateway, GatewayId};
+use super::state::{Chat, State, MAX_CHATS};
+use super::transfer::{joinable, transferable};
 use crate::backup::{BackupKeys, FileError, Secret32};
-use crate::chat_crypto::{keep_signer, raw_private, root_signer};
+use crate::chat_crypto::raw_private;
 use crate::group::{load_signer, GroupKind, LogRef, MemberId};
 use anyhow::{anyhow, Result};
 use chacha20poly1305::aead::{Aead, Payload};
@@ -16,6 +16,7 @@ use im_wire::{Blob, Fixed, Hash, Token};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use zeroize::Zeroizing;
 
 const LABEL: &[u8] = b"tnom-key-copy-v1";
@@ -30,7 +31,7 @@ pub(super) struct KeyCopy {
     pub chats: Vec<CopiedChat>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct CopiedServer {
     pub endpoint: String,
     pub pin: Token,
@@ -60,6 +61,17 @@ pub(super) struct CopiedChat {
     pub number: u64,
 }
 
+impl CopiedServer {
+    pub fn of(gateway: &Gateway) -> Self {
+        Self {
+            endpoint: gateway.connection.endpoint.clone(),
+            pin: gateway.connection.pin.clone(),
+            name: gateway.name.clone(),
+            registration: gateway.registration.clone(),
+        }
+    }
+}
+
 impl CopiedChat {
     /// The public key of `root`: the person in this chat.
     pub fn public_root(&self) -> MemberId {
@@ -85,6 +97,12 @@ pub(super) fn copied_chats(state: &State) -> impl Iterator<Item = &Chat> {
     state.chats.iter().filter(|chat| !chat.saved && transferable(chat))
 }
 
+/// Whether a commit took this device from a chat of the person. A return
+/// can still bring the person back into it.
+pub(super) fn is_lost(chat: &Chat) -> bool {
+    chat.lost && !chat.replaced && !chat.saved && joinable(chat)
+}
+
 /// The number of chats whose root is not on this device: they stay out
 /// of each copy that it makes, and it can add no device to them.
 pub(super) fn without_root(conn: &Connection, state: &State) -> usize {
@@ -93,29 +111,6 @@ pub(super) fn without_root(conn: &Connection, state: &State) -> usize {
 }
 
 impl KeyCopy {
-    /// Stores the root of each chat of this profile that the copy has.
-    /// It gives the number of these chats.
-    pub fn keep_roots(
-        &self,
-        conn: &Connection,
-        state: &State,
-    ) -> Result<usize> {
-        let mut count = 0;
-        for one in &self.chats {
-            let root = one.public_root();
-            let gid = Some(one.gid.data());
-            let here = state.chats.iter().any(|chat| {
-                chat.own == root && chat.group.as_deref() == gid
-            });
-            if here {
-                let signer = root_signer(one.root.bytes(), &root)?;
-                keep_signer(conn, &signer)?;
-                count += 1;
-            }
-        }
-        Ok(count)
-    }
-
     /// The copy of this moment. A chat whose root is not on this device
     /// stays out.
     pub fn of(conn: &Connection, state: &State) -> Result<Self> {
@@ -143,7 +138,7 @@ impl KeyCopy {
             let at = gateways.iter().position(|one| one.id == id)?;
             at.try_into().ok()
         };
-        let live = copied_chats(state).filter_map(|chat| {
+        let of_chat = |chat: &Chat| {
             let gid = Blob::new(chat.group.clone()?).ok()?;
             let asked = super::comeback::asked(state, gid.data());
             Some(CopiedChat {
@@ -157,7 +152,8 @@ impl KeyCopy {
                 creator: chat.creator.clone(),
                 number: chat.link_number.max(asked),
             })
-        });
+        };
+        let live = copied_chats(state).filter_map(of_chat);
         // a second loss before the return must lose no chat
         let returning = state.returning.iter().filter(|one| !one.joined);
         let returning = returning.filter_map(|one| {
@@ -175,15 +171,43 @@ impl KeyCopy {
                 number: one.number,
             })
         });
-        let chats = live.chain(returning).collect();
-        let servers = gateways
-            .iter()
-            .map(|gateway| CopiedServer {
-                endpoint: gateway.connection.endpoint.clone(),
-                pin: gateway.connection.pin.clone(),
-                name: gateway.name.clone(),
-                registration: gateway.registration.clone(),
+        let mut servers: Vec<_> =
+            gateways.iter().map(|one| CopiedServer::of(one)).collect();
+        let kept = state.kept.iter();
+        let kept =
+            kept.filter(|one| !super::kept::is_over(state, &one.gid));
+        let kept: Vec<_> = kept
+            .filter_map(|one| {
+                let at =
+                    servers.iter().position(|s| s.pin == one.server.pin);
+                let at = at.unwrap_or_else(|| {
+                    servers.push(one.server.clone());
+                    servers.len() - 1
+                });
+                Some(CopiedChat {
+                    gid: one.gid.clone(),
+                    kind: one.kind,
+                    server: at.try_into().ok()?,
+                    root: root(&one.root)?,
+                    log: one.log.clone(),
+                    manage: one.manage.clone(),
+                    peer: one.peer.clone(),
+                    creator: one.creator.clone(),
+                    number: one.number,
+                })
             })
+            .collect();
+        let lost = state.chats.iter().filter(|chat| is_lost(chat));
+        let lost = lost.filter_map(of_chat);
+        // the first entry of a chat is the newest one. a profile holds
+        // no more chats, and the envelope of a copy neither
+        let mut seen = BTreeSet::new();
+        let chats = live
+            .chain(returning)
+            .chain(kept)
+            .chain(lost)
+            .filter(|one| seen.insert(one.gid.data().to_vec()))
+            .take(MAX_CHATS)
             .collect();
         Ok(Self { servers, chats })
     }
@@ -289,7 +313,7 @@ mod tests {
             creator: Some(MemberId(token())),
             number: u64::MAX,
         };
-        let chats = (0..super::super::state::MAX_CHATS).map(chat);
+        let chats = (0..MAX_CHATS).map(chat);
         KeyCopy {
             servers: (0..8).map(server).collect(),
             chats: chats.collect(),

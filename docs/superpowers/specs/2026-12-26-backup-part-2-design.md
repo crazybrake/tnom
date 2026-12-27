@@ -166,6 +166,8 @@ one new case in `rules.rs`, for groups and direct chats:
 - the device that lives removes the lost primary, as today, and becomes the
   primary with no roots. it has the sealed copy already: now it asks for
   the 24 words and opens it. it can then link devices.
+- a chat that only the copy has stays in each later copy, so a restore of a
+  later file comes back into it.
 - the chats do not change, as the device is still in each of them.
 
 ## what does not come back

@@ -64,6 +64,8 @@ pub enum DeviceProblem {
     /// hold the root of each chat: it cannot bring a new device in, and
     /// its copy of the keys would have fewer chats.
     NoRoots,
+    /// No copy of the keys came from the removed primary.
+    NoCopy,
 }
 
 impl DeviceProblem {
@@ -88,6 +90,10 @@ impl DeviceProblem {
             Self::NoRoots => {
                 "This device does not have the keys of all chats: they \
                  were on the removed primary"
+            }
+            Self::NoCopy => {
+                "This device has no copy of the keys, so the recovery key \
+                 cannot help here"
             }
             Self::RemoveSelf => {
                 "A device cannot remove itself; \
@@ -502,6 +508,7 @@ impl Client {
                 code_warning: true,
                 returning: Vec::new(),
                 replaced_at: None,
+                kept: Vec::new(),
                 own: None,
             }
             .save(conn)

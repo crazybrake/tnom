@@ -2216,11 +2216,20 @@ review of 2026-12-16).
 found while building the removal of a device (2026-12-04):
 
 - a device that removed the primary gets the roots with the words of the
-  recovery key (`take_roots`). a chat that only the lost primary had is in
-  the copy, but not on this device: the client does not come back into it,
-  and the next copy does not have it. it could make a return
-  (`State.returning`) for such a chat, but it must not come back into a
-  chat that the person left.
+  recovery key (`take_roots`). a chat that only the lost primary had stays
+  in the copies (`State.kept`), but only a restore of a later file comes
+  back into it. this device could make a return (`State.returning`) for
+  such a chat itself, but it must not come back into a chat that the person
+  left.
+- until the words are typed there, the copy in the files of the new primary
+  has the tokens of before the removal. the removal changes the tokens of
+  most chats, so a restore of such a file needs a new invitation for these
+  chats.
+- a replaced old device (`State.replaced_at`) goes on with its backups. its
+  newer files do not have the keys of the chats into which the person came
+  back on the new device, and nothing says so on the old one. open: stop
+  the backups there, or show it at the file; and whether `keep last two`
+  may then delete the last good file.
 - a removed device keeps its own server registration; the server cannot
   tell it from others (anonymous tokens).
 - a removed device of a member with write but no manage keeps the write

@@ -616,7 +616,9 @@ after you remove a device, make a new key, as the removed device knows the
 old one. when the removed one was your main device, this version cannot
 make a new key on the device that took its place, if it has a chat from
 before: that device does not have the keys of these chats. its old key and
-its backups go on.
+its backups go on. a device whose chats came back on another one goes on
+with its backups too, but its newer files do not have the keys of these
+chats: keep the files of the new device.
 
 to restore in the terminal, start a new profile with the file:
 `tnom -p new --restore ~/Backups/FILE.tnombackup`. it asks for a new

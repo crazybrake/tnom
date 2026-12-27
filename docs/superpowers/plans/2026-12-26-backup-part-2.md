@@ -450,9 +450,10 @@ the code showed four gaps. the spec gets these lines in task 1.
 - Produces:
   - `State.replaced_at: Option<u64>`;
     `Client::replaced(&self) -> Result<bool>`.
-  - `Client::take_roots(&mut self, key: &RecoveryKey) -> Result<usize>`:
-    the primary with no roots opens its copy; gives the number of chats, or
-    `FileError::OtherKey`.
+  - `Client::take_roots(&mut self, key: &RecoveryKey) -> Result<Roots>`:
+    the primary with no roots opens its copy; gives `Roots { chats, kept }`
+    (`kept`: the chats that only a later restore brings back), or
+    `FileError::OtherKey`, or `DeviceProblem::NoCopy`.
   - `Client::chats_without_root(&self) -> Result<usize>`;
     `BackupView.words_needed: bool`.
   - `Client::set_recovery_key_with_loss(&mut self, key: &RecoveryKey) -> Result<()>`;
@@ -502,7 +503,7 @@ the code showed four gaps. the spec gets these lines in task 1.
 - Consumes: `Restore`, `ReturnState`, `Client::returning`, `replaced`,
   `take_roots`, `return_waits`.
 - Produces: `Command::TakeRoots { key: RecoveryKey }`,
-  `Event::RootsTaken(Result<usize, &'static str>)`,
+  `Event::RootsTaken(Result<Roots, &'static str>)`,
   `Snapshot.returning: usize`, `Snapshot.replaced: bool`, and the functions
   `return_line(&ChatView) -> Option<String>` and
   `return_status(&Snapshot) -> Option<String>`, so that the three clients

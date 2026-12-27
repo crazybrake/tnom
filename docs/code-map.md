@@ -60,6 +60,8 @@ iOS). `im-app` uses `im-server` only in its tests.
   own devices, and when a new copy of the keys is due (`refresh_copy`)
 - [`client/key_copy.rs`](../crates/im-core/src/client/key_copy.rs): the
   copy of the root keys and log tokens for each archive, and its seal
+- [`client/kept.rs`](../crates/im-core/src/client/kept.rs): the chats that
+  do not live here and stay in the next copies of the keys
 - [`client/restore.rs`](../crates/im-core/src/client/restore.rs): the
   restore of an archive with the profile that comes back, the read-only
   chats, and their way into live chats

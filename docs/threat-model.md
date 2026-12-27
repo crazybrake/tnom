@@ -224,6 +224,11 @@ authenticity in that case.
   answer and its proof. a direct chat has no such wait: its only other
   member made the welcome. the only manager of a group changes the tokens
   after the return only when a second member wrote that the archive knows.
+- limit: the maker of a false group can take the person out of it. the chat
+  then closes, and the client makes no new request, as an honest manager
+  can have removed the person. the client still names the maker
+  (`ChatView.unproved`), and the later copies of the keys keep the chat
+  with the tokens of the last request, so another restore can ask again.
 - limit: for a person with no manage token, in the chat and in the copy of
   the keys, this wait ends with no proof after 14 days. then the chat, also
   one of a false group, goes to the other own devices, and a leave goes
@@ -256,6 +261,8 @@ authenticity in that case.
 - limit: who has the root key of a chat (the file and the words, or an
   unlocked primary) can make a valid return. it can also sign the highest
   number, and then no later return of that person works in the chat.
+- limit: an old device that a return put out goes on with its backups, and
+  its newer files do not have the keys of these chats.
 - limit: a removed own device knows the archive key and can open each file
   made before a new recovery key. the client offers a new key after the
   removal.
@@ -615,8 +622,10 @@ defines the selected architecture. no push implementation is present yet.
   removed primary leaves the new primary with no roots until the person
   types the words of the recovery key there (`take_roots`). then this
   device holds the roots and the key that opens the copy, as each primary.
-  with no words, a new recovery key needs a consent to the loss, as it
-  drops the only copy of the old roots.
+  the chats that only the copy has stay in its later copies. a chat that
+  the person left before the loss can be among them: a return into it is
+  refused, as the person is no member. with no words, a new recovery key
+  needs a consent to the loss, as it drops the only copy of the old roots.
 - evidence: `the_removed_device_leaves_each_chat`,
   `a_removed_device_cannot_append`,
   `a_peer_manager_rotates_after_a_device_removal`,

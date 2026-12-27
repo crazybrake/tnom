@@ -1,3 +1,4 @@
+use super::kept::Kept;
 use super::{
     chain::ChainPoint,
     comeback::Returning,
@@ -58,6 +59,9 @@ pub(super) struct State {
     /// one.
     #[serde(default)]
     pub replaced_at: Option<u64>,
+    /// The chats of the copies of the keys that do not live here.
+    #[serde(default)]
+    pub kept: Vec<Kept>,
 }
 
 fn warning_on() -> bool {
@@ -87,6 +91,8 @@ struct StoredState {
     returning: Vec<Returning>,
     #[serde(default)]
     replaced_at: Option<u64>,
+    #[serde(default)]
+    kept: Vec<Kept>,
 }
 
 impl From<StoredState> for State {
@@ -106,6 +112,7 @@ impl From<StoredState> for State {
             code_warning: old.code_warning,
             returning: old.returning,
             replaced_at: old.replaced_at,
+            kept: old.kept,
         };
         state.close_old_joins();
         for chat in &mut state.chats {
@@ -2071,6 +2078,7 @@ mod tests {
             code_warning: true,
             returning: Vec::new(),
             replaced_at: None,
+            kept: Vec::new(),
         };
         let mut json = serde_json::to_value(&state).unwrap();
         json["chats"] = serde_json::json!([value]);

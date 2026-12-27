@@ -589,6 +589,7 @@ mod tests {
             code_warning: true,
             returning: Vec::new(),
             replaced_at: None,
+            kept: Vec::new(),
             own: Some(OwnDevices {
                 gid: Some(vec![9; 16]),
                 leaf: id(9),

@@ -263,6 +263,7 @@ fn remove(conn: &Connection, id: &str) -> Result<()> {
     if let (Some(one), true) = (gone, has_state) {
         // with the history of the live chats, which the save writes
         let mut state = State::load(conn)?;
+        super::kept::forget(conn, &mut state, one.chat.gid.data())?;
         comeback::give_up(conn, &mut state, one.chat.gid.data())?;
         state.save(conn)?;
     }

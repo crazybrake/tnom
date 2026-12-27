@@ -5,7 +5,7 @@ use super::rivals::problem_of;
 use super::*;
 use crate::common::devices::{contact, group_of, link, settle};
 use im_core::backup::FileError;
-use im_core::client::{open_key_copy, DeviceProblem, Problem};
+use im_core::client::{open_key_copy, DeviceProblem, Problem, Roots};
 use std::time::Duration;
 
 /// Alice with a second device, a direct chat with Bob, and a group with
@@ -216,7 +216,7 @@ fn the_words_make_a_living_device_a_full_primary() -> Result<()> {
     let linked = device_problem(phone.link_device(PASSWORD));
     assert_eq!(linked, Some(DeviceProblem::NoRoots));
 
-    assert_eq!(phone.take_roots(&words(7))?, 2);
+    assert_eq!(phone.take_roots(&words(7))?, Roots { chats: 2, kept: 0 });
     assert_eq!(roots(phone)?, [true, true]);
     assert!(!phone.backup_view()?.words_needed);
     assert_eq!(phone.chats_without_root()?, 0);
@@ -249,7 +249,8 @@ fn a_closed_chat_does_not_stop_a_link() -> Result<()> {
     settle(&mut [&mut two.alice, &mut two.phone])?;
     let mut two = promoted_of(two)?;
     // the copy does not have the root of the closed chat
-    assert_eq!(two.phone.take_roots(&words(7))?, 2);
+    let taken = two.phone.take_roots(&words(7))?;
+    assert_eq!(taken, Roots { chats: 2, kept: 0 });
     let closed = named_chat(&two.phone, "Chat")?;
     assert_eq!(closed.problem, Some(Problem::PeerLeft));
     assert!(!two.phone.holds_root(&closed.id)?);
@@ -298,5 +299,113 @@ fn a_primary_with_no_roots_keeps_the_good_copy() -> Result<()> {
     assert_eq!(phone.chats_without_root()?, 2);
     let linked = device_problem(phone.link_device(PASSWORD));
     assert_eq!(linked, Some(DeviceProblem::NoRoots));
+    Ok(())
+}
+
+/// The first primary is lost before the phone got its last chat, the one
+/// with Dave. The phone has that chat in the copy only.
+fn with_a_chat_in_the_copy(
+    fixture: &Fixture,
+) -> Result<(Two, Client, String)> {
+    let mut two = two(fixture)?;
+    let (mut dave, own) = contact(fixture, &mut two.alice, "d")?;
+    settle(&mut [&mut two.alice, &mut dave])?;
+    two.phone.sync()?;
+    let two = promoted_of(two)?;
+    assert_eq!(two.phone.snapshot()?.chats.len(), 2);
+    assert_eq!(count(&copied(&two.phone, 7)?), 3);
+    Ok((two, dave, own))
+}
+
+#[test]
+fn a_new_key_does_not_drop_a_chat_of_the_copy() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let Pair { mut alice, mut bob, .. } = pair(&fixture)?;
+    alice.set_link_pause(Duration::ZERO);
+    let mut phone = fixture.client("phone")?;
+    link(&mut alice, &mut phone, &mut [&mut bob], "Phone")?;
+    settle(&mut [&mut alice, &mut phone, &mut bob])?;
+    let (mut dave, _) = contact(&fixture, &mut alice, "d")?;
+    settle(&mut [&mut alice, &mut dave])?;
+    phone.sync()?;
+    let devices = phone.snapshot()?.devices;
+    let lost = devices.iter().find(|one| one.primary).unwrap();
+    phone.remove_device(&lost.leaf, PASSWORD)?;
+    settle(&mut [&mut phone, &mut bob])?;
+    // no chat is left that the count could see
+    let id = named_chat(&phone, "Bob")?.id;
+    phone.delete_here(id)?;
+    assert_eq!(phone.chats_without_root()?, 0);
+    assert!(phone.backup_view()?.words_needed);
+    let good = copied(&phone, 7)?;
+    assert_eq!(count(&good), 2);
+    let refused = device_problem(phone.set_recovery_key(&words(8)));
+    assert_eq!(refused, Some(DeviceProblem::NoRoots));
+    assert_eq!(copied(&phone, 7)?, good);
+    phone.set_recovery_key_with_loss(&words(8))?;
+    assert_eq!(count(&copied(&phone, 8)?), 0);
+    assert!(!phone.backup_view()?.words_needed);
+    Ok(())
+}
+
+#[test]
+fn a_chat_that_only_the_copy_has_comes_back() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let (two, mut dave, own) = with_a_chat_in_the_copy(&fixture)?;
+    let Two { mut phone, mut bob, mut carol, .. } = two;
+    let taken = phone.take_roots(&words(7))?;
+    assert_eq!(taken, Roots { chats: 2, kept: 1 });
+    settle(&mut [&mut phone, &mut bob, &mut carol])?;
+    assert_eq!(count(&copied(&phone, 7)?), 3);
+    phone.set_recovery_key(&words(8))?;
+    assert_eq!(count(&copied(&phone, 8)?), 3);
+    drop(phone);
+    let mut phone = fixture.reopen("phone")?;
+    settle(&mut [&mut phone, &mut bob, &mut carol])?;
+    assert_eq!(count(&copied(&phone, 8)?), 3);
+    let file = file_of(&phone)?;
+    drop(phone);
+    let (mut back, done) = restored(&fixture, "third", &file, &words(8))?;
+    // the file has no history of the third one
+    assert_eq!((done.chats, done.returning), (2, 3));
+    settle(&mut [&mut back, &mut bob, &mut carol, &mut dave])?;
+    assert_eq!(back.returning()?, 0);
+    let chats = back.snapshot()?.chats;
+    let new = chats.iter().find(|one| !CHATS.contains(&&*one.label));
+    let id = new.expect("the chat with dave").id.clone();
+    both_talk((&mut dave, &own), (&mut back, &id))?;
+    assert_eq!(dave.leaf_count(&own)?, 2);
+    assert_eq!(count(&copied(&back, 8)?), 3);
+    Ok(())
+}
+
+#[test]
+fn a_replaced_device_needs_no_words() -> Result<()> {
+    wait(0);
+    let fixture = Fixture::new()?;
+    let mut two = two(&fixture)?;
+    came_back(&fixture, &mut two)?;
+    two.phone.sync()?;
+    assert!(two.phone.replaced()?);
+    let devices = two.phone.snapshot()?.devices;
+    let lost = devices.iter().find(|one| one.primary).unwrap();
+    two.phone.remove_device(&lost.leaf, PASSWORD)?;
+    settle(&mut [&mut two.phone])?;
+    let view = two.phone.backup_view()?;
+    assert_eq!(view.primary, None);
+    assert!(two.phone.backup_keys()?.unwrap().roots.is_none());
+    assert!(!view.words_needed);
+    Ok(())
+}
+
+#[test]
+fn a_device_with_no_copy_says_so() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut alice = fixture.voucher_client("a")?;
+    let problem = device_problem(alice.take_roots(&words(7)));
+    assert_eq!(problem, Some(DeviceProblem::NoCopy));
+    assert!(alice.backup_keys()?.is_none());
     Ok(())
 }

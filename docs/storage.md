@@ -249,10 +249,14 @@ its plain form is JSON:
   the one of the opened copy when the chat has none), the peer and the
   creator, and the highest link number of the person (0 when all links have
   version 1; the chat record keeps it as `link_number`, so a look at the
-  copy reads no MLS group). saved messages and closed, lost, and departing
-  chats stay out, and so does a chat whose root is not on the primary. a
-  chat into which a restored client did not come back yet is also in it, in
-  each state, so a second loss before the return loses no chat.
+  copy reads no MLS group). saved messages and closed, replaced, and
+  departing chats stay out, and so does a chat whose root is not on the
+  primary. a lost chat stays in, as a return can bring the person back into
+  it. a chat into which a restored client did not come back yet is also in
+  it, in each state, so a second loss before the return loses no chat. the
+  kept chats (below) follow, with their servers. a chat is in the copy one
+  time, and the copy has at most 128 chats, as many as a profile: live ones
+  first, then the ones that wait, the kept, and the lost ones.
 
 the sealed form has `id` (the key ID), `at` (the time in seconds), and
 `sealed`: a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext.
@@ -271,9 +275,11 @@ new copy comes.
 a device that removed a lost primary is the primary, but it has no key of
 the roots and no root of the old chats. it makes no copy and keeps the last
 one, which stays in its files. with the words it opens this copy, stores
-the roots of the chats that it has, and makes the next copy itself. a new
-recovery key is refused while a chat has no root here, or, with the consent
-of the person, it replaces the copy with one that has fewer chats.
+the roots of the chats that it has, keeps the other chats of the copy, and
+makes the next copy itself. a new recovery key is refused while a live chat
+has no root here or the device cannot open the copy that it holds (the copy
+can have chats that do not live here), or, with the consent of the person,
+it replaces the copy with one that has fewer chats.
 
 ### the restored chats
 
@@ -331,7 +337,8 @@ one entry for each chat into which the client comes back:
 the entry goes when this work ended. with more than one request it stays
 until 14 days after the last one, with the leaf keys of all requests; a
 request of more than 14 days goes when a new one is made. while `rotate`
-waits, the entry stays with no request. it also goes when the person
+waits, the entry stays with no request. it also goes when the chat closed
+(a group with no proof goes to the kept chats first), or when the person
 removes the restored chat or joins the group again by an invitation, and
 the root key goes with it when no live chat has it. the leaf key of a live
 chat stays.
@@ -341,6 +348,27 @@ back on another device. such a chat is also `lost`, its entry in
 `State.returning` is gone, and only a new join of this device clears the
 mark. `State.replaced_at` (default: none) is the time when this device
 first saw such a return in a chat; it stays.
+
+### the kept chats
+
+`State.kept` (default: empty; `Kept` in `client/kept.rs`) has the chats
+that no live chat brings into the next copy of the keys:
+
+- a chat that only the opened copy had, or that is lost on this device
+  (`take_roots`);
+- a group that ended (closed or lost) before it had a proof after a return,
+  as the maker of a false group can take the person out of it.
+
+an entry has the fields of a chat in the copy, with `root` as the public
+key and `server` as the whole server entry, because the profile may not
+have this server; and `maker` and `known` of a return with no proof
+(default: none), which `ChatView.unproved` and the archive show. its tokens
+are the ones that the log took from the last request, not the ones of the
+maker. the private root key is in the store of the MLS keys. an entry goes,
+with its root key if nothing else has it, when a chat with the same group
+ID lives here with its root, when the person deletes the chat, or when the
+person came back into it on another device. a newer entry takes the place
+of an older one.
 
 ### how the old entries move
 

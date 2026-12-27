@@ -3,11 +3,12 @@
 //! the sealed copy of the roots to the other own devices, and each
 //! device tells of its archives.
 
+use super::kept::Roots;
 use super::key_copy::{copied_chats, without_root, KeyCopy, SealedCopy};
 use super::state::{invalid, now, OwnDevices, Stage, State};
 use super::transfer::{Secret, SelfApp, EVENT_VERSION};
 use super::{Client, DeviceProblem};
-use crate::backup::{BackupKeys, FileError, RecoveryKey, Secret32};
+use crate::backup::{BackupKeys, RecoveryKey, Secret32};
 use crate::group::{MemberId, SelfState};
 use crate::vault::{cached_get, cached_put};
 use anyhow::{ensure, Result};
@@ -89,6 +90,13 @@ impl BackupState {
             let mut leaves = list.leaves().into_iter();
             leaves.all(|one| one == own.leaf || self.told.contains(&one))
         })
+    }
+
+    /// Whether this device holds a copy and no key that opens it. Only
+    /// the words of the recovery key do.
+    fn is_locked(&self) -> bool {
+        let keys = self.keys.as_ref();
+        self.copy.is_some() && keys.is_none_or(|k| k.roots.is_none())
     }
 
     fn has_id(&self, id: &[u8]) -> bool {
@@ -271,7 +279,8 @@ fn chat_ids(state: &State) -> BTreeSet<Vec<u8>> {
 fn copy_is_old(conn: &Connection, state: &State) -> Result<bool> {
     let backup = load(conn)?;
     Ok(backup.keys.is_some()
-        && (backup.chats != chat_ids(state)
+        && (super::kept::any_live(conn, state)
+            || backup.chats != chat_ids(state)
             || new_print(&backup, state)?.is_some()))
 }
 
@@ -286,6 +295,7 @@ pub(super) fn refresh_copy(
     if backup.keys.is_none() {
         return Ok(());
     }
+    super::kept::drop_live(conn, state)?;
     let chats = chat_ids(state);
     if !chats.is_subset(&backup.chats) {
         backup.chat_at = Some(now);
@@ -423,15 +433,16 @@ impl Client {
     /// Starts to use a recovery key that the person wrote down. It
     /// replaces the old one; the old archives need the old words. The
     /// copy of the roots comes at once, for the first archive. When a
-    /// chat has no root here it gives `DeviceProblem::NoRoots`, as the
-    /// new copy would have fewer chats than the old one.
+    /// chat has no root here, or this device cannot open the copy that
+    /// it holds, it gives `DeviceProblem::NoRoots`: the new copy could
+    /// have fewer chats than the old one.
     pub fn set_recovery_key(&mut self, key: &RecoveryKey) -> Result<()> {
         self.set_key(key, false)
     }
 
-    /// The same, also when a chat has no root here (`chats_without_root`
-    /// tells how many): the new files cannot bring such a chat back, and
-    /// the copy that could do it goes.
+    /// The same with a loss (`chats_without_root` counts the live chats
+    /// of it): the new files cannot bring such a chat back, and the copy
+    /// that could do it goes.
     pub fn set_recovery_key_with_loss(
         &mut self,
         key: &RecoveryKey,
@@ -443,15 +454,17 @@ impl Client {
         let keys = key.keys();
         self.vault.transaction(|conn| {
             let state = State::load(conn)?;
+            let old = load(conn)?;
             ensure!(
                 other_primary(&state).is_none(),
                 DeviceProblem::NotPrimary
             );
             ensure!(
-                loss || without_root(conn, &state) == 0,
+                loss || !old.is_locked()
+                    && without_root(conn, &state) == 0,
                 DeviceProblem::NoRoots
             );
-            let mut backup = load(conn)?.with_keys(keys, &state);
+            let mut backup = old.with_keys(keys, &state);
             make_copy(conn, &state, &mut backup, now()?)?;
             // each file with this key has the copy: it makes none due
             backup.copy_at = None;
@@ -461,28 +474,33 @@ impl Client {
 
     /// The primary that took the role from a lost one opens its copy
     /// with the words, and gets the roots of its chats and the key of
-    /// the roots. It gives the number of these chats. Other words give
-    /// `FileError::OtherKey` and change nothing.
-    pub fn take_roots(&mut self, key: &RecoveryKey) -> Result<usize> {
+    /// the roots. The chats that only the copy has stay for the next
+    /// copies. Other words give `FileError::OtherKey`, a device with no
+    /// copy `DeviceProblem::NoCopy`, and both change nothing.
+    pub fn take_roots(&mut self, key: &RecoveryKey) -> Result<Roots> {
         let keys = key.keys();
         self.vault.transaction(|conn| {
-            let state = State::load(conn)?;
+            let mut state = State::load(conn)?;
             ensure!(
                 other_primary(&state).is_none(),
                 DeviceProblem::NotPrimary
             );
             let mut backup = load(conn)?;
-            let copy = backup.copy.as_ref().ok_or(FileError::OtherKey)?;
-            let count = copy.open(&keys)?.keep_roots(conn, &state)?;
+            let copy = backup.copy.as_ref();
+            let copy = copy.ok_or(DeviceProblem::NoCopy)?;
+            let roots = copy.open(&keys)?.keep_roots(conn, &mut state)?;
+            state.save(conn)?;
             backup.keys = Some(keys);
             // the next pass makes the copy of this device
             backup.copy_of = None;
             save(conn, &backup)?;
-            Ok(count)
+            Ok(roots)
         })
     }
 
-    /// The number of chats whose root is not on this device.
+    /// The number of live chats whose root is not on this device. It can
+    /// be 0 while `BackupView::words_needed` is true: the copy can also
+    /// have chats that do not live here.
     pub fn chats_without_root(&self) -> Result<usize> {
         let state = self.state()?;
         self.vault.read(|conn| Ok(without_root(conn, &state)))
@@ -593,8 +611,8 @@ impl Client {
         let key = backup.keys.is_some();
         // the words open the copy one time, and then the key is here
         let words_needed = primary.is_none()
-            && backup.copy.is_some()
-            && backup.keys.as_ref().is_some_and(|k| k.roots.is_none());
+            && state.replaced_at.is_none()
+            && backup.is_locked();
         // the first chat makes the profile worth a backup
         let chat = state.chats.iter().any(|chat| {
             !chat.saved

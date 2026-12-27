@@ -5,11 +5,11 @@ use crate::vault::Vault;
 
 const GID: [u8; 32] = [5; 32];
 
-fn id(byte: u8) -> MemberId {
+pub(in crate::client) fn id(byte: u8) -> MemberId {
     MemberId(Fixed([byte; 32]))
 }
 
-fn gid() -> Blob {
+pub(in crate::client) fn gid() -> Blob {
     Blob::new(GID.to_vec()).unwrap()
 }
 
@@ -30,7 +30,7 @@ fn ask(leaf: u8, at: u64) -> Ask {
 }
 
 /// A joined group chat of root 1 with one request of the time 0.
-fn joined(root: &MemberId) -> State {
+pub(in crate::client) fn joined(root: &MemberId) -> State {
     let mut state = crate::client::transfer::tests::primary_state(root);
     let mut chat = Chat::new(root.clone(), Stage::Ready, 0).unwrap();
     chat.group = Some(GID.to_vec());
@@ -277,9 +277,12 @@ fn a_copy_of_an_unproved_group_keeps_the_manage_token() -> Result<()> {
     vault.transaction(|conn| {
         let (_, _, root) = new_identity(conn)?;
         let mut state = joined(&root);
-        state.chats[0].kind = GroupKind::Direct;
-        state.chats[0].peer = Some(id(2));
+        state.chats[0].kind = GroupKind::Group;
+        let LogRef { log, read, .. } = log();
+        let group = GroupState::group(log, read, "Team", id(2))?;
+        state.chats[0].group_state = Some(group);
         state.chats[0].manage = None;
+        state.returning[0].kind = GroupKind::Group;
         state.returning[0].manage = Some(Fixed([4; 32]));
         state.returning[0].maker = Some(id(2));
         let manage = |state: &State| -> Result<_> {
@@ -392,4 +395,15 @@ fn only_a_record_of_a_known_epoch_counts() -> Result<()> {
         assert!(!counts(&gid, 0, &commit)?, "its epoch is over");
         Ok(())
     })
+}
+
+#[test]
+fn a_closed_chat_ends_its_return() {
+    let mut state = joined(&id(1));
+    let one = &mut state.returning[0];
+    one.maker = Some(id(2));
+    one.manage = Some(Fixed([4; 32]));
+    assert_ne!(next(&state, 9), Next::End);
+    state.chats[0].stage = Stage::Closed;
+    assert_eq!(next(&state, 9), Next::End);
 }

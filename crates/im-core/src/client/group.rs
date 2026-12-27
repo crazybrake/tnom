@@ -1069,6 +1069,7 @@ pub(super) fn delete_chat(
     if let (Some(gid), false) = (&chat.group, shared) {
         chat_crypto::forget(conn, gid)?;
         super::own_data::forget_chat(state, gid);
+        super::kept::forget(conn, state, gid)?;
         super::comeback::give_up(conn, state, gid)?;
         let making = chat.leaf.is_none()
             && state.own.as_ref().is_some_and(|own| {
@@ -1457,6 +1458,7 @@ fn merged(
         chat.stage = Stage::Closed;
         chat.problem = Some(Problem::Removed);
         chat.pending_commit = None;
+        super::kept::note_unproved(state, index)?;
         state.outbox.retain(|item| item.chat != chat_id);
         return Ok(());
     }
@@ -2513,6 +2515,7 @@ mod tests {
                     code_warning: true,
                     returning: Vec::new(),
                     replaced_at: None,
+                    kept: Vec::new(),
                     own: None,
                 };
                 Ok((state, leaf))

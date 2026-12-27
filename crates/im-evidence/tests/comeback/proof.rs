@@ -121,6 +121,9 @@ fn a_removal_by_the_maker_ends_the_chat() -> Result<()> {
     bob.sync()?;
     bob.remove_member(ids[1].clone(), &gone)?;
     sync_all(&mut [&mut bob, &mut carol, &mut dave])?;
+    // the texts are of an epoch that alice never sees
+    carol.set_own_name(ids[2].clone(), Some("Carol"))?;
+    sync_all(&mut [&mut bob, &mut carol, &mut dave])?;
     three_texts(&mut carol, &ids[2])?;
     three_texts(&mut dave, &ids[3])?;
     back.sync()?;

@@ -619,6 +619,9 @@ types; `views/`, `bridge.rs`, and `main.rs` use GPUI.
   each build ([release.md](release.md), "release steps").
 - `samples/archive-1.tnombackup`: a backup file of version 1 with a key for
   tests; each later client must read it.
+- `samples/archive-1-keys.tnombackup`: the same with the sealed copy of the
+  keys; each later client must open it and wait for its chats. the keys are
+  of a test server that is gone.
 
 ## links and references
 

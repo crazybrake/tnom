@@ -41,8 +41,8 @@ struct Cli {
     /// webtunnel line each, # starts a comment; the profile keeps them
     #[arg(long, value_name = "FILE")]
     bridges: Option<std::path::PathBuf>,
-    /// Read the old chats of a backup FILE in a new profile; the program
-    /// then asks for the 24 recovery words
+    /// Make a new profile from a backup FILE and come back into its
+    /// chats; the program then asks for the 24 recovery words
     #[arg(long, value_name = "FILE")]
     restore: Option<std::path::PathBuf>,
     #[command(flatten)]

@@ -436,8 +436,8 @@ through a transfer log of the server; the old device can go offline after
 the upload. saved messages ("New" menu of `tnom-gui`, or `/saved`) keep
 notes to self on each own device and move with the history. the removal of
 a device is in (see above). with no device left, a
-[backup](#backup-and-restore) gives the history, but not the membership in
-the chats.
+[backup](#backup-and-restore) gives the history, and the client comes back
+into the chats.
 
 each own device can remove another own device of the profile, after the
 password: Remove in Settings of `tnom-gui`, or `/device remove NAME` in
@@ -615,8 +615,9 @@ in
    once, then one each 7 days while it runs, and keeps the last two. after
    a new chat or another change of access the next one comes within about
    two hours. default: no folder and no backup.
-1. keep the words apart from the file. who has both can read all messages
-   and has the keys of your chats. with no words nobody can open the file.
+1. keep the words apart from the file. who has both can read all messages,
+   write as you, and put your devices out of the chats; nothing stops it.
+   the file alone or the words alone give nothing.
 
 each own device writes its own files with the same key. a new recovery key
 does not open the old files: keep the old words as long as you keep them.
@@ -680,13 +681,29 @@ a file of an older version has no keys. it brings only the messages back:
 invitation to each chat. when you link this profile to a device that you
 still have, each old chat joins its live chat.
 
-limits: a chat comes back when another member is online. a chat that is
-newer than the last file, or whose keys changed after it, needs a new
-invitation. messages between the last backup and the return do not come
-back. a message that you delete later stays in each file made before. a
-restore shows it again, also when the restored chat joins its live chat. a
-device that you link later does not get the restored chats. a very long
-text is in the file as a short note.
+with the messages come the names, the verified marks, the saved messages,
+and the access to your servers, if you had it. in a group you have the same
+role as before. what does not come back:
+
+- messages between the last backup and the return.
+- a chat that is newer than the last file, or whose keys changed after it,
+  and a group that you could only read. each needs a new invitation.
+- a chat in which nobody else is left, a direct chat whose other person
+  lost all devices too, and a chat on a server that is gone or that deleted
+  its log after 8 weeks with no use.
+
+versions: a return needs this version on all devices of the person and with
+the other members. an older client of a member who can write holds the
+return, and the other members see in the chat who must update. an older
+client of a member who can only read, or on another device of a person
+whose other device is new, is not noticed: it cannot read the chat after
+the return and needs a new invitation.
+
+limits: a chat comes back when another member is online. a message that you
+delete later stays in each file made before. a restore shows it again, also
+when the restored chat joins its live chat. a device that you link later
+does not get the restored chats. a very long text is in the file as a short
+note.
 
 ## the terminal client
 
@@ -900,7 +917,7 @@ removes the box characters and line breaks from such a selection.
 | `--password-file PATH`, env `TNOMD_PASSWORD_FILE` | `tnomd` | read the password from a file (no default); for systemd, launchd, Docker, see [tnomd as a service](server-service.md); example: `tnomd --password-file /etc/tnomd/password` |
 | `--snowflake` | `tnom` | reach onion servers through the built-in Snowflake bridge; the profile keeps it (default: no bridge) |
 | `--bridges FILE` | `tnom` | reach onion servers through the bridge lines of FILE (default: none); example: `tnom --bridges bridges.txt` |
-| `--restore FILE` | `tnom` | read the old chats of a backup file in a new profile; the program asks for the 24 words (default: no restore); example: `tnom -p new --restore old.tnombackup` |
+| `--restore FILE` | `tnom` | make a new profile from a backup file: the old chats show, and the client comes back into them; the program asks for the 24 words (default: no restore); example: `tnom -p new --restore old.tnombackup` |
 | env `TNOM_PT_DIR` | `tnom`, `tnom-gui` | folder of the bridge programs (default: the folder of the executable); example: `TNOM_PT_DIR=target/pt/aarch64-apple-darwin` |
 | `--completions SHELL` | both | print shell completion |
 | `--man` | both | print the manual page |

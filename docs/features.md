@@ -57,8 +57,11 @@ change. the state is of 2026-11-21. the file of each module is in the
   `/backup words`, the forms `Wizard::old_words` and `Wizard::key_loss`,
   and the line in `view/frame.rs` that stays. tests:
   `im-evidence/tests/backup.rs`, `the_sample_archive_of_version_1_reads`
-  (`samples.rs`), `a_cancelled_share_does_not_count_as_a_backup`, the unit
-  tests of these modules, and the native Settings contract tests. format:
+  and `the_sample_archive_of_part_2_reads` (`samples.rs`),
+  `no_secret_goes_into_a_log` (`logs.rs`: a restore and a return by the
+  worker, with the log of `-vvv` in a file),
+  `a_cancelled_share_does_not_count_as_a_backup`, the unit tests of these
+  modules, and the native Settings contract tests. format:
   [storage.md](storage.md#archive-of-a-profile).
 - the client state is one JSON record in the vault (`State` in
   `client/state.rs`). new fields use `#[serde(default)]`, so old profiles
@@ -2296,9 +2299,12 @@ protocol, stored state, or live acceptance marks.
   and `ComposerView::enter` sends nothing; the focus comes back after the
   sheet. Enter closes a sheet that only informs (`only_informs`: Status,
   the guide of a restore), and answers no question. a sheet with a field of
-  its own keeps its Enter. an error that a sheet shows has
-  `Notice.in_sheet`, so Info and the composer do not show it
-  (`fail_in_sheet` in `im-app/src/state.rs`). tests: `dialog_tests` in
+  its own keeps its Enter. Cmd-1 to Cmd-9 and Ctrl-Tab change no chat
+  behind a sheet (`sheet_open`; test
+  `no_key_changes_the_chat_behind_a_sheet`). an error that a sheet shows
+  has `Notice.in_sheet`, so Info and the composer do not show it; an answer
+  that comes after the sheet closed shows there (`fail_in_sheet` and
+  `LinkFailed` in `im-app/src/state.rs`). tests: `dialog_tests` in
   `views/shell_keys.rs`, `the_error_of_a_sheet_belongs_to_it`
   (`im-app/tests/state.rs`).
 - return of a person, the work of a member: `client/return_record.rs`

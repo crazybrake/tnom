@@ -207,7 +207,7 @@ do not read whole directories. read only the lines that the task needs.
 | commands and state | [`commands.rs`](crates/im-app/src/commands.rs), [`state.rs`](crates/im-app/src/state.rs) |
 | worker thread | [`crates/im-app/src/worker.rs`](crates/im-app/src/worker.rs) |
 | watchers: wait for news of a server | [`watcher.rs`](crates/im-app/src/watcher.rs), [`client/watch.rs`](crates/im-core/src/client/watch.rs) |
-| options and logs | [`crates/im-cli/src/`](crates/im-cli/src/) |
+| options and logs | [`crates/im-cli/src/`](crates/im-cli/src/); no secret in a log: [`logs.rs`](crates/im-evidence/tests/logs.rs) |
 | product name, paths | [`brand.rs`](crates/im-core/src/brand.rs), [`paths.rs`](crates/im-core/src/paths.rs) |
 | tests across crates | [`crates/im-evidence/tests/`](crates/im-evidence/tests/) |
 | GUI check with live data | [`tools/gui-stand/README.md`](tools/gui-stand/README.md) |

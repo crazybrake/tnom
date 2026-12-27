@@ -186,7 +186,8 @@ authenticity in that case.
   no password to guess. a part cannot move in the file or to another file,
   and a cut file is refused.
 - control: the client shows the 24 words one time and keeps neither the
-  words nor the recovery key; no log or error has them.
+  words nor the recovery key; no log or error has them, and no log has a
+  root key, a token, or a voucher (`no_secret_goes_into_a_log`).
 - control: the file holds no MLS state. the root keys, tokens, and server
   addresses are in it only as a copy that is sealed one more time, with a
   key from the words. a device that only writes files, and who knows the
@@ -271,6 +272,42 @@ authenticity in that case.
   write.
 - limit: an unlocked, compromised device holds the archive key.
 
+### a thief and the return of a person
+
+the [return](protocol.md#return-of-a-person) has no waiting time and no
+approval by an old device: who has the file and the words is almost always
+the owner. the price:
+
+- attack: a thief has the file and the words. they become the person in
+  each chat of the file at once, with the role of the person, and put the
+  own devices of the person out. nothing in the system stops it.
+- control: the members see the line that the person came back with a
+  recovery key, and the own devices show that the profile was restored on
+  another device. the verified mark stays, as the identity key is the same,
+  so the mark does not warn. the person must tell the members in another
+  way. a stolen root key needs a new identity: a second restore only takes
+  the place back until the thief does the same.
+- attack: a thief has the lost phone, unlocked. they can read and write as
+  the person until the return. after it the phone is in no chat that came
+  back; it stays in a chat that is newer than the file, and in a chat that
+  waits.
+- limit: such a phone was perhaps the primary, and then it has each root
+  key. see the limits above for what a root key can do.
+- limit: a new recovery key does not change the root keys. each old file
+  stays a key to the identity for who has its words. the client says to
+  destroy the old files and words after the first file with a new key, or
+  to keep them when they can hold more chats. it cannot check either.
+- control: the file alone gives its name, date, and size, and the words
+  alone give nothing: no server holds a copy. the archive key, which each
+  own device has, opens the history of a file and not the keys in it.
+- limit: a bad member can answer with a false welcome of its own group. the
+  records of the other members then do not open, and the client asks again.
+  the bad member cannot act as the person in the real group. the limits of
+  this check are above.
+- limit: a member that reads only, and an own device beside a newer one,
+  name no old client. after a return they cannot read the chat and need a
+  new invitation.
+
 ### i1: database, journal, temporary file, or log disclosure
 
 - attack: an offline reader finds message text, identities, credentials, or
@@ -296,7 +333,9 @@ authenticity in that case.
 - accepted exposure: a log file is not encrypted, so that it stays readable
   when a profile does not open. it exists only after `--log-file`, has mode
   0600, and contains no user data. its hashes use a new key in each
-  process. evidence: `log_has_no_user_data` and `disk_has_no_user_data`.
+  process. evidence: `log_has_no_user_data`, `disk_has_no_user_data`, and
+  `no_secret_goes_into_a_log` (the log at `trace` through a restore and a
+  return).
 - text that starts as a slash command can hold an invitation code, so it is
   never stored as a draft. evidence: `slash_text_is_not_stored`.
 

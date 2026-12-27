@@ -137,7 +137,8 @@ overwrite an existing profile during creation or failed unlock.
 
 the first version has no password-reset or key-recovery service. a lost
 password can mean loss of the profile. an [archive](#archive-of-a-profile)
-gives back the history only; server ciphertext is no backup.
+gives back the history, and with its copy of the keys the way back into the
+chats; server ciphertext is no backup.
 
 the non-secret device-local `gui.json` also stores `theme`: `system`
 (default), `light`, or `dark`. for example, `"theme":"dark"` selects the
@@ -166,10 +167,9 @@ no step. the server tables of `tnomd` have a version of their own (see
 
 status: all clients make a recovery key, write archives, and restore the
 history. a file with a copy of the keys also makes a profile that comes
-back into its chats by itself; the terminal shows that state, and the Mac
-and the iPhone do not yet. on iOS the share sheet takes the file: the
-client writes it to a temporary directory and removes it after the sheet
-closes or the profile closes.
+back into its chats by itself, and each client shows that state. on iOS the
+share sheet takes the file: the client writes it to a temporary directory
+and removes it after the sheet closes or the profile closes.
 
 the vault record `backup` (`client/backup_state.rs`) holds the archive key,
 the key ID, on the primary also the key of the roots, the folder, the times

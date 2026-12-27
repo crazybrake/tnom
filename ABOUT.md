@@ -178,16 +178,40 @@ new file each week and soon after a new chat, while it runs. on iPhone,
 tnom reminds you once a week and after a new chat, and you save the file
 where you want.
 
-to read the messages on a new device, choose "Restore from a backup" at the
-first start, pick the file, and enter the words. the old messages show at
-once, with no network. then tnom asks each chat to let you back in. nobody
-has to approve it, but one member has to be online, so it can take from
-minutes to days. until then you can only read the chat.
+when you lost all your devices, choose "Restore from a backup" at the first
+start of a new one, pick the file, and enter the words. the old messages
+show at once, with no network. then tnom asks each chat to let you back in.
+nobody has to approve it, but one other member has to be online, so it can
+take from minutes to days. until then you can only read the chat. a guide
+"What happens now" tells each step, and you can open it again. each chat
+shows what it waits for.
 
-all your other devices leave the chats after a restore. if one of them
-still works, link a new device from it instead. a chat that is newer than
-the backup, or whose keys changed after it, needs a new invitation. each
-app explains all this after the restore and shows the state of each chat.
+what comes back:
+
+- the messages of the file, your saved messages, the names, and the marks
+  of the persons that you verified;
+- your place in each chat, with the same role in a group, and the right to
+  write;
+- your access to the servers, if you had it.
+
+what does not come back:
+
+- messages between the last backup and your return;
+- a chat that is newer than the backup, a chat whose keys changed after it,
+  and a group that you could only read: ask a member for a new invitation;
+- a chat in which nobody else is left, or whose only other person lost all
+  devices too, and a chat on a server that is gone or that deleted it after
+  8 weeks with no use. the old messages stay.
+
+all your other devices leave the chats after a restore, and such a device
+says "This profile was restored on another device". if one of them still
+works, do not restore: link a new device from it.
+
+for this, all your devices and the other members need the new version of
+tnom. while a member who can write has an older one, your return waits, and
+the other members see who must update. nobody notices an older version of a
+member who can only read, or on a second device of a member: it loses the
+chat at your return and needs a new invitation.
 
 ## reaching a server through Tor
 
@@ -210,12 +234,13 @@ privacy also depends on how you use tnom:
   chats are gone. a copy of your phone in iCloud or on a computer does not
   help: it holds no tnom profile.
 - the backup file and the 24 words together give full access to your chats:
-  who has both can read all your messages and write as you. keep the words
-  on paper, apart from the file. with no words nobody can open the file.
-  after you lose a device, make a new recovery key. when tnom has written a
-  file with the new key, destroy the old files and the old words, if tnom
-  does not say to keep them: they can hold more chats. a message that you
-  delete later stays in the backups made before.
+  who has both can read all your messages, write as you, and put your own
+  devices out of the chats, and tnom cannot stop it. keep the words on
+  paper, apart from the file. with no words nobody can open the file. after
+  you lose a device, make a new recovery key. when tnom has written a file
+  with the new key, destroy the old files and the old words, if tnom does
+  not say to keep them: they can hold more chats. a message that you delete
+  later stays in the backups made before.
 - remember that a server can see traffic times and which chats a connection
   accesses, so its operator can link all your chats on that server, even
   through Tor. choose an operator that you trust with this. a server that

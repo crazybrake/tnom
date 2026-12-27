@@ -99,7 +99,8 @@ explanation of the effect on your own devices. see the
   [GitHub Issues](https://github.com/crazybrake/tnom/issues).
 
 - after a restore, a chat comes back when another member is online. a chat
-  that is newer than the backup needs a new invitation. with no backup, the
+  that is newer than the backup needs a new invitation. all your devices
+  and the other members need the new version for this. with no backup, the
   messages and the chats are gone. see
   [backup and restore](docs/usage.md#backup-and-restore).
 - no program is published as a binary: build each one from the source, the

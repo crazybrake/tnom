@@ -4,11 +4,9 @@
 
 design of part 2 of the
 [profile backup](2026-12-25-profile-backup-design.md), 2026-12-26,
-accepted. the [plan](../plans/2026-12-26-backup-part-2.md) is in work on
-`feat/backup-1`: the sealed copy, the link of version 2, the commit rule,
-the work of the member that brings the person back, the restored client,
-the old devices with a lost primary, and the screens of the terminal are
-implemented. the screens of the Mac and the iPhone are next.
+accepted. implemented on `feat/backup-1` in all three clients by its
+[plan](../plans/2026-12-26-backup-part-2.md), not merged; the live check is
+open.
 
 ## goal
 

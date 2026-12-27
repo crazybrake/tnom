@@ -38,7 +38,10 @@ it.
   rules of a group commit.
 - tests across crates: [`crates/im-evidence/tests/`][evidence]. they start
   a real server on a loopback port and real client libraries, and check a
-  full flow: a direct chat, a group, devices, gateways, access.
+  full flow: a direct chat, a group, devices, gateways, access, a backup
+  and the return after it. `logs.rs` is a process of its own: it runs a
+  restore and a return with the log at `trace` in a file and searches it
+  for each secret.
 - terminal proof: [`scripts/prove_first_chat.py`][proof] starts `tnomd` and
   two `tnom` clients in pseudo-terminals and checks what a person sees. a
   full run ends with `PASS first_chat_complete`.

@@ -64,9 +64,9 @@ plan or a change to release scope. the reported defects (items 1, 3, 6, 8,
   the keyboard, the search interface, or both, and which gesture does it.
 - item 16: search in chats. clarify the missing capability and whether this
   means one chat, all chats, or finding a chat in the list.
-- item 17: backup and restore: the iPhone has the page Backup in Settings
-  and the restore at the first start; the return into the chats is open
-  ([task](#a-backup-of-a-profile-and-its-restore)).
+- item 17: backup and restore: the iPhone has the page Backup in Settings,
+  the restore at the first start, and the return into the chats; the live
+  check is open ([task](#a-backup-of-a-profile-and-its-restore)).
 - item 19: text formatting. define supported formatting and editing,
   display, and cross-client behavior before choosing a stored format.
 - item 22: remove manual shortcut handling in favor of standard platform
@@ -2039,13 +2039,38 @@ group.
 
 ## a backup of a profile and its restore
 
-part 1 is implemented on `feat/backup-1` (live check open): a recovery key,
-an archive file, and the history only to read
-([usage](usage.md#backup-and-restore)). part 2, the return of the person
-into the chats, works in the core and shows in all three clients (live
-check open); the
-[design](superpowers/specs/2026-12-25-profile-backup-design.md) is the
-current text and replaces the points below where they differ.
+both parts are implemented on `feat/backup-1`, not merged, live checks
+open: a recovery key and an archive file with the history, and the return
+of the person into the chats ([usage](usage.md#backup-and-restore)). the
+[design](superpowers/specs/2026-12-25-profile-backup-design.md) and its two
+parts are the current text and replace the points below where they differ.
+
+open design points, found while building part 2 (2026-12-27):
+
+- a new own device waits with no end for a chat in which an old member
+  never updates, though a device link of version 1 would work there. its
+  key package ends after about 3 months, and then the transfer of this chat
+  is over for good. decide: offer a link of version 1 after some time, or
+  say in the chat for whom it waits.
+- a return box on the server for each person and chat: it would bring back
+  a reader, and a person whose tokens changed after the last file. it
+  changes the wire, the server, and its limits. do it only if this happens
+  often.
+- the copy of a group that is live and has no proof yet has the write token
+  of the member that made the welcome. in a false group this token can be
+  false too. decide whether the copy keeps the token of before until the
+  proof.
+- a chat that only the copy has (`State.kept`): the members that the
+  archive knew (`Kept.known`) are not in the next copy, so a later restore
+  has a weaker proof for this group.
+- the limit of a copy is 128 chats, with no limit on its servers. say in
+  the backup page when a chat has no place, and set a limit for servers.
+- when another own device writes the first file with a new recovery key, no
+  device says "Destroy the old files and the old words". decide: tell it by
+  the self event `backup_made`.
+- no limit on the returns of one person: a thief with the root key and the
+  write token can make one about each 10 seconds
+  ([threat model](threat-model.md#a-thief-and-the-return-of-a-person)).
 
 what the archive holds and what a restore gives:
 
@@ -2194,10 +2219,10 @@ profile.
 - records: a device was linked, a device was removed, a device became the
   primary, a new recovery key was made. each has the name of the device and
   the time, and a way to Devices.
-- a restore of part 1 goes with no server, so the other devices cannot
-  learn of it; its record comes with part 2 of the backup, when the
-  restored profile comes back into the chats. the chat must not promise
-  more than this.
+- a restore goes with no server first, so the other devices learn of it
+  only when the restored profile comes back into a chat
+  (`State.replaced_at`), and a restore of a file with no keys is never
+  seen. the chat must not promise more than this.
 - it replaces the device events in each chat (the section above).
 - the chat shows in the list only when it has a record; an important record
   counts as unread.

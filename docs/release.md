@@ -99,11 +99,10 @@ the owner decided on 2026-11-21:
   runs behind a standard `tor` program. an async client core stays out.
 - backup (2026-12-25): a backup of a profile and its restore as a new
   device of the same person are in 0.1
-  ([design](superpowers/specs/2026-12-25-profile-backup-design.md)). part 1
-  is implemented on `feat/backup-1` in all three clients, not merged, live
-  check open: a recovery key, an archive file, and the history only to
-  read. part 2, the return into the chats, works in the core and has its
-  screens in all three clients; its live check is open.
+  ([design](superpowers/specs/2026-12-25-profile-backup-design.md)). both
+  parts are implemented on `feat/backup-1` in all three clients, not
+  merged, live checks open: a recovery key, an archive file, and the old
+  history (part 1), and the return into the chats (part 2).
 
 out of 0.1: "remove this device and sign out" ([backlog](backlog.md)), the
 iOS client in the App Store, servers of other operators as a main path,
@@ -147,7 +146,7 @@ values: yes, part (a part of the scenario is covered), no.
 | 13 | a new user learns at the first start and in the documents that with no backup a lost device is a lost profile | release data, backup | yes (`the_first_start_says_what_a_backup_is_for` in `im-gui` and `im-tui`; README.md) | no | the owner's look at the first start |
 | 14 | a friend keeps an older client of 0.1.x after the server is updated, and the chats go on; a new feature asks for an update of the client | release data | yes (`each_stored_frame_parses_and_gets_a_reply`, `an_unknown_operation_gets_invalid_and_the_connection_stays`) | no | the frames of 0.1.0 at the release |
 | 15 | a friend in a network that blocks Tor reaches the onion server of the owner with Snowflake or own bridges (terminal, macOS); the server host stays hidden | Tor | yes (onion path: `im-net`, `im-app` worker, `server_process.rs`; live onion and Snowflake: `crates/im-tor/tests/live.rs`, ignored) | part: onion `tnomd` on Linux behind `tor`, macOS GUI, direct Tor, setup by voucher and a chat (2026-12-11, `c8927a3`) | Snowflake in a network that blocks Tor; the terminal client |
-| 16 | a person who lost all own devices reads the old chats on a new device with a backup file and 24 words, with no server | backup, part 1 | yes (`im-evidence` `backup.rs`, `the_sample_archive_of_version_1_reads`) | no | a key on the primary, an archive on the Mac, a restore into a new profile with the network off, the same file on the iPhone |
+| 16 | a person who lost all own devices reads the old chats on a new device with a backup file and 24 words, with no server, and comes back into a direct chat and a group after one other member came online; the lost devices are out of both | backup, parts 1 and 2 | yes (`im-evidence`: `backup.rs`, `comeback.rs` with `a_full_loss_and_a_full_return`, `the_sample_archive_of_version_1_reads`, `the_sample_archive_of_part_2_reads`) | no | a key on the primary, an archive on the Mac, a restore into a new profile with the network off, the same file on the iPhone; then with the network and one member online: the return into a direct chat and a group, a text in each direction, the line on an old device that still runs |
 
 ## live check reports of 2026-12-12
 
@@ -365,9 +364,12 @@ compatibility fixtures remain in scope.
    each later build must open it.
 3. run `cargo test -q -p im-evidence --test samples`.
 
-a new version of the backup file gets a stored file too:
-`TNOM_ARCHIVE_OUT=$PWD/samples/archive-VERSION.tnombackup cargo test -q -p im-evidence --test samples make_archive -- --ignored`.
-never change an old one.
+a new version of the backup file, or a new part in it, gets a stored file
+too:
+`TNOM_ARCHIVE_OUT=$PWD/samples/archive-NAME.tnombackup cargo test -q -p im-evidence --test samples make_archive -- --ignored`.
+never change an old one. `archive-1` is of part 1 and has no keys;
+`archive-1-keys` is of 2026-12-27 and has the copy of the keys. the
+recovery key of both is a value in the test, and their server was a test.
 
 a new schema step of the server or of a vault comes with its test on the
 samples ([storage.md](storage.md)). `samples/0.1.0-pre` is made from the
@@ -401,8 +403,9 @@ found on 2026-11-21:
    of each released profile and database, with tests that the new build
    opens them (the same idea as "protocol rules for the release" in the
    [backlog](backlog.md)).
-1. scenario 16: the return into the chats (part 2 of the backup) works in
-   the core and shows in all three clients. its live check is open.
+1. scenario 16: the automatic tests cover both parts of the backup. the
+   live check of the return, with real devices and a second person, is
+   open.
 1. scenario 14: version 4 of the protocol has `hello`, named features, and
    the code `upgrade`, so a new feature can ask for an update. no test
    keeps the frames of a released client and checks that a new server takes
@@ -431,9 +434,9 @@ are merged. the order of the work up to the release:
    ([design](superpowers/specs/2026-12-10-tor-design.md)).
 6. the backup of a profile and its restore
    ([design](superpowers/specs/2026-12-25-profile-backup-design.md)): part
-   1 (the history) is implemented, its live check is open; part 2 (the
-   return into the chats) is in work by its plan. it changes the group
-   rules and the threat model.
+   1 (the history) and part 2 (the return into the chats) are implemented
+   on `feat/backup-1`; the live checks and the merge are open. part 2
+   changes the group rules, so each member needs the new version.
 7. the live checks of the owner, scenario by scenario (a list of steps for
    each).
 8. the release steps below.

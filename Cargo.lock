@@ -4621,6 +4621,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "im-app",
+ "im-cli",
  "im-core",
  "im-net",
  "im-server",
@@ -4631,10 +4632,13 @@ dependencies = [
  "openmls_traits",
  "rand 0.8.8",
  "rcgen",
+ "rustls",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tls_codec",
+ "tokio",
+ "tracing",
  "zeroize",
 ]
 
